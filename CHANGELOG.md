@@ -16,6 +16,10 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ## [Unreleased]
 
+### Changed
+
+- **New application icon: a spark on a scattering curve.** It is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. The 1024 px PNG replaces the old blue "A" in `src/aida/ui/qt/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.
+
 ## [1.1.3] - 2026-11-26
 
 AIDA notices when a long agent run goes in circles and asks the model to
