@@ -55,6 +55,7 @@ _CODE_FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 NUDGE_REASONS = {
     "length": "reply cut off at the output limit",
     "stall": "agent stopped mid-task",
+    "leaked_call": "tool call written as text, not sent",
     "loop": "agent repeating itself without progress",
 }
 

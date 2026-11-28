@@ -16,6 +16,10 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ## [Unreleased]
 
+### Added
+
+- **AIDA now says so when a model writes its tool call as text instead of making one.** Some model builds (seen with a fine-tuned Inkling 2 Mini GGUF) produce a tool-call format the server does not recognise, so replies like `<|message_model|>search_papers<|content_invoke_tool_json|>{...}` reached the chat, nothing ran, and the turn ended without explanation. AIDA now detects such a reply (tool-call markup or `<|...|>` control tokens that name an offered tool, outside code fences), asks the model once to send the call properly, and otherwise stops the turn with a message saying the model build or its serving is at fault and to try another build or provider. The control tokens are removed from the saved reply so they cannot corrupt later prompts. The tool-call check on the reasoning also now recognises `"args"` and `"input"` keys. See [When the agent stops in the middle of a task](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/reference/context-and-limits.html).
+
 ### Changed
 
 - **New application icon: a spark on a scattering curve.** It is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. The 1024 px PNG replaces the old blue "A" in `src/aida/ui/qt/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.

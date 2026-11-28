@@ -5,14 +5,17 @@ import pytest
 from aida.artifacts.base import FileArtifact, ImageArtifact, TextArtifact
 from aida.core.agent import (
     CANCELLED_TOOL_RESULT,
+    LEAKED_TOOL_CALL_NUDGE,
     LENGTH_NUDGE,
     MAX_STALL_NUDGES,
     STALL_NUDGE,
     STALL_NUDGE_CALL_IN_REASONING,
     AgentLoop,
+    find_leaked_tool_call,
     has_tool_call_markup,
     is_stall,
     looks_like_announced_step,
+    strip_template_tokens,
     unknown_tool_message,
 )
 from aida.core.events import (
@@ -1297,3 +1300,110 @@ async def test_a_garbled_tool_name_is_not_run_but_explained():
     )
     result = next(m for m in messages if m.role == "tool")
     assert "Did you mean 'get_current_time'?" in result.content
+
+
+# --- tool calls written as text instead of sent (2026-11-28) -----------------
+
+#: The reply seen from a fine-tuned Inkling GGUF whose tool-call format the
+#: server passed through as text.
+LEAKED_INKLING_CALL = (
+    "<|message_model|>get_current_time<|content_invoke_tool_json|>"
+    '{"name":"get_current_time","args":{"zone":"UTC"}}<|end_message|>'
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        LEAKED_INKLING_CALL,
+        '<tool_call>{"name": "get_current_time", "arguments": {}}</tool_call>',
+        'Checking. {"name": "get_current_time", "args": {}}',
+        "<function=get_current_time>{}</function>",
+        '<|tool_call|>{"name": "get_current_time", "input": {}}',
+    ],
+)
+def test_leaked_tool_call_forms_are_found(text):
+    assert find_leaked_tool_call(text, ["get_current_time"]) == "get_current_time"
+
+
+def test_leaked_mcp_call_by_short_name_returns_the_offered_name():
+    text = '{"name": "search_papers", "args": {"query": "SAXS"}}'
+    assert find_leaked_tool_call(text, ["papers__search_papers"]) == "papers__search_papers"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I will call get_current_time next.",  # names a tool, no markup
+        '{"name": "other_tool", "arguments": {}}',  # markup, unknown tool
+        "Done. The time is 12:00 UTC.",
+        # An example call shown to the user in a code fence.
+        'Call it like this:\n```json\n{"name": "get_current_time", "args": {}}\n```',
+        "",
+    ],
+)
+def test_text_that_is_not_a_leaked_call_is_not_found(text):
+    assert find_leaked_tool_call(text, ["get_current_time"]) is None
+
+
+def test_strip_template_tokens_removes_only_control_tokens():
+    stripped = strip_template_tokens(LEAKED_INKLING_CALL)
+    assert "<|" not in stripped
+    assert '"name":"get_current_time"' in stripped
+    assert strip_template_tokens("a <b> c") == "a <b> c"
+
+
+@pytest.mark.asyncio
+async def test_leaked_call_on_the_first_reply_gets_one_nudge_then_the_turn_continues():
+    events, messages, provider = await _run(
+        [MockTurn(text=LEAKED_INKLING_CALL), _tool_round(), MockTurn(text="It is 00:00 UTC.")]
+    )
+    assert [e.reason for e in events if isinstance(e, TurnNudged)] == ["leaked_call"]
+    assert len(provider.calls) == 3
+    nudge_index = next(i for i, m in enumerate(messages) if m.content == LEAKED_TOOL_CALL_NUDGE)
+    # The leaked reply is kept, without the control tokens.
+    leaked = messages[nudge_index - 1]
+    assert leaked.role == "assistant" and "<|" not in leaked.content
+    assert not any(isinstance(e, AgentError) for e in events)
+
+
+@pytest.mark.asyncio
+async def test_a_second_leaked_call_ends_the_turn_with_an_explanation():
+    events, messages, provider = await _run(
+        [
+            _tool_round(),
+            MockTurn(text=LEAKED_INKLING_CALL),
+            MockTurn(text=LEAKED_INKLING_CALL),
+            MockTurn(text="never reached"),
+        ]
+    )
+    assert len(provider.calls) == 3
+    assert [e.reason for e in events if isinstance(e, TurnNudged)] == ["leaked_call"]
+    errors = [e for e in events if isinstance(e, AgentError)]
+    assert len(errors) == 1 and "plain text" in errors[0].message
+    assert messages[-1].role == "assistant"
+
+
+@pytest.mark.asyncio
+async def test_leaked_call_with_nudges_disabled_ends_the_turn_with_an_explanation():
+    events, _, provider = await _run(
+        [MockTurn(text=LEAKED_INKLING_CALL)], auto_continue_on_stall=False
+    )
+    assert len(provider.calls) == 1
+    assert not any(isinstance(e, TurnNudged) for e in events)
+    errors = [e for e in events if isinstance(e, AgentError)]
+    assert len(errors) == 1 and "not with AIDA" in errors[0].message
+
+
+@pytest.mark.asyncio
+async def test_leaked_call_is_logged_as_a_warning(caplog):
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="aida")
+    await _run([MockTurn(text=LEAKED_INKLING_CALL), MockTurn(text="ok")])
+    assert any("written as text" in r.getMessage() for r in caplog.records)
+
+
+def test_reasoning_markup_accepts_args_and_input_keys():
+    assert has_tool_call_markup('{"name": "edit_file", "args": {}}')
+    assert has_tool_call_markup('{"name": "edit_file", "input": {}}')

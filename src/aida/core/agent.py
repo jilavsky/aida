@@ -19,7 +19,7 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 
 from aida.artifacts.base import Artifact, FileArtifact, ImageArtifact
 from aida.config.logging_setup import get_logger
@@ -90,8 +90,17 @@ STALL_NUDGE_CALL_IN_REASONING = (
     "finished, say so in one sentence."
 )
 
+#: Sent when the visible reply contains a tool call written out as text
+#: (``find_leaked_tool_call``). Once per turn (``MAX_LEAKED_CALL_NUDGES``).
+LEAKED_TOOL_CALL_NUDGE = (
+    "[Sent automatically by AIDA] Your last reply contains a tool call written as plain text, "
+    "so it was not run. Send it again as a real tool call, not as text. If the task is "
+    "already finished, say so in one sentence."
+)
+
 MAX_LENGTH_RECOVERIES = 1
 MAX_STALL_NUDGES = 2
+MAX_LEAKED_CALL_NUDGES = 1
 
 #: A reply longer than this is a real answer, not a stalled announcement.
 STALL_MAX_CHARS = 300
@@ -103,12 +112,27 @@ STALL_MAX_CHARS = 300
 STALL_MIN_REASONING_CHARS = 3000
 STALL_REASONING_RATIO = 10
 
-#: Tool-call markup a model may write inside its reasoning instead of sending
-#: the call: Qwen/Hermes ``<tool_call>``, the XML ``<function=...>`` form, or
-#: an OpenAI-style ``{"name": ..., "arguments": ...}`` object.
+#: Tool-call markup a model may write as text instead of sending the call:
+#: Qwen/Hermes ``<tool_call>``, the XML ``<function=...>`` form, or a
+#: ``{"name": ..., "arguments"/"parameters"/"args"/"input": ...}`` object.
 _TOOL_CALL_MARKUP = re.compile(
-    r'<tool_call>|<function=|"name"\s*:\s*"[^"]+"\s*,\s*"(?:arguments|parameters)"\s*:'
+    r'<tool_call>|<function=|"name"\s*:\s*"[^"]+"\s*,\s*"(?:arguments|parameters|args|input)"\s*:'
 )
+
+#: A chat-template control token such as ``<|end_message|>`` or
+#: ``<|im_start|>``. In a reply it means the server passed the model's own
+#: tool-call format through as text instead of converting it.
+_TEMPLATE_TOKEN = re.compile(r"<\|[A-Za-z][\w.-]{0,40}\|>")
+
+#: Fenced code blocks, ignored by ``find_leaked_tool_call``: a model showing
+#: an example call to the user puts it in a fence.
+_CODE_FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+
+#: How AIDA joins an MCP server name to its tool names (``aida.mcp.manager``
+#: ``NAMESPACE_SEPARATOR``). Repeated here because this module imports
+#: nothing from ``aida.mcp``; a model writing a call as text often uses only
+#: the part after it.
+_MCP_NAMESPACE_SEPARATOR = "__"
 
 _ANNOUNCES_STEP = re.compile(
     r"\b(let me|let's|i'll|i will|i am going to|i'm going to|now i|next,? i|writing|"
@@ -162,6 +186,42 @@ def is_stall(text: str, reasoning_chars: int) -> bool:
 def has_tool_call_markup(reasoning: str) -> bool:
     """Whether ``reasoning`` contains something written like a tool call."""
     return bool(_TOOL_CALL_MARKUP.search(reasoning))
+
+
+def find_leaked_tool_call(text: str, tool_names: Iterable[str]) -> str | None:
+    """The tool a reply tried to call by writing the call out as text.
+
+    A reply counts when, outside fenced code blocks, it contains tool-call
+    markup (``has_tool_call_markup``) or a chat-template control token
+    (``<|...|>``) *and* names one of ``tool_names``, either in full or by
+    the part after the MCP namespace separator. Both parts are required, so
+    a reply that only mentions a tool, or quotes markup without naming one,
+    never counts.
+
+    Args:
+        text: The visible reply.
+        tool_names: Names of the tools offered in this turn.
+
+    Returns:
+        The tool name as offered, or ``None``.
+    """
+    unfenced = _CODE_FENCE.sub("", text)
+    if not (_TEMPLATE_TOKEN.search(unfenced) or has_tool_call_markup(unfenced)):
+        return None
+    for name in tool_names:
+        short = name.rpartition(_MCP_NAMESPACE_SEPARATOR)[2]
+        for candidate in {name, short}:
+            if candidate and re.search(rf"(?<![\w-]){re.escape(candidate)}(?![\w-])", unfenced):
+                return name
+    return None
+
+
+def strip_template_tokens(text: str) -> str:
+    """``text`` without chat-template control tokens. A server that
+    tokenizes the rendered prompt with special-token parsing (llama.cpp
+    does) would otherwise read a leaked ``<|end_message|>`` in the history
+    as a real control token and corrupt every later prompt."""
+    return _TEMPLATE_TOKEN.sub(" ", text).strip()
 
 
 def unknown_tool_message(name: str, tools: dict[str, NativeTool]) -> str:
@@ -362,6 +422,7 @@ class AgentLoop:
         iterations = 0
         length_cutoffs = 0
         stall_nudges = 0
+        leaked_call_nudges = 0
         loop_nudges = 0
         progress = ProgressMonitor(threshold=self.loop_nudge_threshold)
         previous_round_had_tools = False
@@ -524,6 +585,28 @@ class AgentLoop:
                     yield self._nudge(messages, "length", LENGTH_NUDGE)
                     previous_round_had_tools = False
                     continue
+                leaked_tool = None if cut_off else find_leaked_tool_call(assistant_text, self.tools)
+                if leaked_tool is not None:
+                    # The call never reached AIDA as a tool call, so a nudge
+                    # helps only if the model can still send it properly;
+                    # otherwise the turn ends with a message that says why.
+                    logger.warning(
+                        "reply contains a tool call to %s written as text, not sent as a tool "
+                        "call (the server did not parse this model's tool-call format); "
+                        "reply: %r",
+                        leaked_tool,
+                        assistant_text[:500],
+                    )
+                    messages.append(
+                        Message(role="assistant", content=strip_template_tokens(assistant_text))
+                    )
+                    if self.auto_continue_on_stall and leaked_call_nudges < MAX_LEAKED_CALL_NUDGES:
+                        leaked_call_nudges += 1
+                        yield self._nudge(messages, "leaked_call", LEAKED_TOOL_CALL_NUDGE)
+                        previous_round_had_tools = False
+                        continue
+                    yield AgentError(layer="core", message=_LEAKED_TOOL_CALL_MESSAGE)
+                    return
                 messages.append(Message(role="assistant", content=assistant_text))
                 if cut_off:
                     yield AgentError(layer="core", message=_REPEATED_CUTOFF_MESSAGE)
@@ -757,19 +840,30 @@ _REPEATED_CUTOFF_MESSAGE = (
     "or ask for the work in smaller steps."
 )
 
+_LEAKED_TOOL_CALL_MESSAGE = (
+    "The model wrote its tool call as plain text instead of making a real tool call, so "
+    "nothing was run and the turn stopped. This is a problem with the model build or its "
+    "serving, not with AIDA: the server does not recognise this model's tool-call format. "
+    "Use another build or quantisation of the model, or another provider."
+)
+
 
 __all__ = [
     "CANCELLED_TOOL_RESULT",
     "DEFAULT_MAX_ITERATIONS",
+    "LEAKED_TOOL_CALL_NUDGE",
     "LENGTH_NUDGE",
+    "MAX_LEAKED_CALL_NUDGES",
     "MAX_LENGTH_RECOVERIES",
     "MAX_LOOP_NUDGES",
     "MAX_STALL_NUDGES",
     "STALL_NUDGE",
     "STALL_NUDGE_CALL_IN_REASONING",
     "AgentLoop",
+    "find_leaked_tool_call",
     "has_tool_call_markup",
     "is_stall",
     "looks_like_announced_step",
+    "strip_template_tokens",
     "unknown_tool_message",
 ]

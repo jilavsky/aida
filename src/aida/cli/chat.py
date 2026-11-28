@@ -122,6 +122,7 @@ def print_event(event: AgentEvent) -> None:
         why = {
             "length": "reply cut off at the output limit",
             "loop": "agent repeating itself",
+            "leaked_call": "tool call written as text, not sent",
         }.get(event.reason, "agent stalled")
         print(f"\n[aida] {why}; sent automatically: {event.text}")
     elif isinstance(event, SteeringMessageDelivered):

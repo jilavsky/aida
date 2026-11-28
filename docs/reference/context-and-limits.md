@@ -230,6 +230,22 @@ its own. That message is shown in the chat as a user message marked
   auto_continue_on_stall: false
   ```
 
+- **A tool call written as text.** Some model builds, often fine-tuned or
+  re-packaged GGUFs, write their tool calls in a format the server does not
+  recognise. The server then passes the call through as ordinary reply
+  text, and you see something like
+  `<|message_model|>search_papers<|content_invoke_tool_json|>{...}` or
+  `{"name": "search_papers", "args": {...}}` in the chat while nothing runs.
+  AIDA spots such a reply when it contains tool-call markup or chat-template
+  control tokens (`<|...|>`) *and* names one of the offered tools. Example
+  calls inside a fenced code block are ignored. It asks the model once to
+  send the call properly. If the next reply does the same, the turn stops
+  with an error saying the model build or its serving is at fault. That is
+  not something AIDA can fix: use another build or quantisation of the
+  model (another GGUF of the same model often works), or another provider.
+  The one nudge follows the same **Nudge the agent when it stalls
+  mid-task** setting; with it off, the turn stops on the first such reply.
+
 (context-and-limits-loops)=
 ## When the agent goes in circles
 
