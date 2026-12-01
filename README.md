@@ -78,7 +78,7 @@ See [AIDA with pyIrena](https://jilavsky-docs.readthedocs.io/projects/aida/en/la
 [AIDA with Bernardyn](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/bernardyn.html) for the compatibility details and
 the GUI equivalents.
 
-From a git checkout, for development:
+From a git checkout, for development use conda (suggest using https://github.com/conda-forge/miniforge) :
 
 ```bash
 git clone https://github.com/jilavsky/aida.git
