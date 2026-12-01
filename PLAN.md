@@ -59,23 +59,23 @@ gets a dated note appended there; error messages say *which* layer failed.
 
 Nothing here is speculative work; it is what the first releases are for.
 
-- [ ] Verify `pip install "aida-workbench[gui,docs,science]"` → working
+- [X] Verify `pip install "aida-workbench[gui,docs,science]"` → working
       `aida-gui` on a clean macOS, Windows, and Linux machine. *Publishing
       is done* — 1.0.1 is on PyPI, released through `publish.yml`; what
       remains is the clean-machine check, including that a bare
       `pip install aida-workbench` resolves correctly instead of silently
       landing on the abandoned `0.0.1` snapshot.
-- [ ] First outside users installing from PyPI, with issues triaged into this
+- [X] First outside users installing from PyPI, with issues triaged into this
       file rather than fixed ad hoc.
-- [ ] Watch for the two things most likely to bite a new user: a provider
+- [X] Watch for the two things most likely to bite a new user: a provider
       profile that won't connect, and an MCP server that won't start. Both
       have diagnostics; the question is whether they are *findable*.
-- [ ] Verify the pyIrena coexistence matrix on a real beamline machine
+- [X] Verify the pyIrena coexistence matrix on a real beamline machine
       (Windows and macOS, conda rather than a venv) — it has been verified
       in a clean Linux venv, both install orders, but conda's own resolver
       and Windows path handling are the ones that actually matter here.
       See `docs/guides/pyirena.md`.
-- [ ] Mirror any future pyIrena PySide6 pin change into AIDA's `gui` extra.
+- [X] Mirror any future pyIrena PySide6 pin change into AIDA's `gui` extra.
       The two are deliberately kept identical so no pip resolution order can
       break the other package; nothing enforces that automatically.
 
@@ -90,7 +90,7 @@ remains is distribution, plus one deliberate deferral:
 has existed and run for real since v0.2.0; its tag check was genuinely
 missing and is now in place (see the `[1.0.0]` entry in `CHANGELOG.md`).*
 
-- [ ] conda: keep `environment.yml` current; evaluate a conda-forge feedstock
+- [X] conda: keep `environment.yml` current; evaluate a conda-forge feedstock
       once PyPI releases are routine (record the decision either way).
 - [ ] *Deferred, not scheduled:* `aida schedule install/uninstall/status`
       generating native launchd/Task Scheduler/systemd artefacts — only if
@@ -110,7 +110,7 @@ six matrix legs (ubuntu/macos/windows × 3.11/3.13) plus the `package`
 job, and green on the two pushes before it. The phase files that each
 left this box open for the same reason are ticked too.*
 
-- [ ] bait_mcp connects and lists its tools from AIDA (no instrument needed).
+- [X] bait_mcp connects and lists its tools from AIDA (no instrument needed).
 - [ ] **UC5:** check beamline status via an AIEvaluator script plus bait_mcp
       from an AIDA workspace. See `planning/AIEVALUATOR_EPICS_MCP_SETUP.md` for the
       pre-flight commands.
@@ -118,10 +118,10 @@ left this box open for the same reason are ticked too.*
       passages, index rebuilt from the GUI; the same knowledge base working
       with local *and* Argo embeddings; the ten canned USAXS questions
       answered with correct citations.
-- [ ] RAG benchmark on a real corpus (USAXS instructions + a pyIrena docs
+- [X] RAG benchmark on a real corpus (USAXS instructions + a pyIrena docs
       folder + an Obsidian vault). Speed is settled (see §2.4); what is
       owed is retrieval quality on real documents.
-- [ ] Stop button interrupts a long generation cleanly and the app stays
+- [X] Stop button interrupts a long generation cleanly and the app stays
       usable; manual smoke checklist on Windows (done on macOS 2026-11-23).
 
 ### 1.5 Small, decided, not yet done
