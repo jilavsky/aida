@@ -92,6 +92,30 @@ def test_start_unknown_profile_fires_startup_failed(
     assert bridge.session is None
 
 
+def test_start_unexpected_error_fires_startup_failed(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """An exception outside the known startup errors must reach the window
+    as ``startup_failed``, not stay in the future with the window waiting."""
+
+    async def broken_start_session(*_args, **_kwargs):
+        raise OSError(63, "File name too long")
+
+    monkeypatch.setattr("aida.ui.qt.bridge.start_session", broken_start_session)
+    settings = _settings_with_profile()
+
+    bridge = ChatBridge(loop_thread)
+    failed = []
+    bridge.startup_failed.connect(failed.append)
+
+    bridge.start(settings, profile_name="mock-profile")
+    assert pump_until(qapp, lambda: failed), "startup_failed never fired"
+    assert "File name too long" in failed[0]
+    assert bridge.session is None
+
+    bridge.shutdown()
+
+
 def test_send_emits_events_in_order_and_turn_finished(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
 ):

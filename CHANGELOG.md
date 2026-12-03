@@ -24,6 +24,11 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 - **New application icon: a spark on a scattering curve.** It is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. The 1024 px PNG replaces the old blue "A" in `src/aida/ui/qt/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.
 
+### Fixed
+
+- **A workspace with a long system prompt now starts.** A prompt longer than 255 characters on one line, with no `/`, failed the check for whether the prompt names a file ("File name too long"), and the session never started. Such text is now used as the prompt, as shorter text always was.
+- **A session that fails to start now says why.** An unexpected startup error used to leave the GUI on "Starting session…" with nothing in the log, and New Chat then reopened the previous workspace. It now shows the "Could Not Start Session" dialog and writes the traceback to `aida.log`.
+
 ## [1.1.3] - 2026-11-26
 
 AIDA notices when a long agent run goes in circles and asks the model to

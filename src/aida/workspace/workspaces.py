@@ -60,6 +60,21 @@ def _system_prompt_file_path(value: str) -> Path:
     return candidate
 
 
+def _is_existing_file(path: Path) -> bool:
+    """``path.is_file()``, but ``False`` for a value that cannot be a path.
+
+    A literal prompt is checked as a path too, and ``Path.is_file()`` only
+    swallows "no such file" errors: prompt text longer than the OS limit
+    for one path component (255 bytes on macOS and Linux) raises
+    ``OSError(ENAMETOOLONG)``, and a NUL character raises ``ValueError``.
+    Either one means the value is text, not a file reference.
+    """
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def resolve_system_prompt(system_prompt: str | None) -> str | None:
     """A workspace's ``system_prompt`` can be either literal text (what
     ``aida workspace new --system-prompt`` documents: "Extra system prompt
@@ -75,7 +90,7 @@ def resolve_system_prompt(system_prompt: str | None) -> str | None:
     if not system_prompt:
         return system_prompt
     path = _system_prompt_file_path(system_prompt)
-    if path.is_file():
+    if _is_existing_file(path):
         return path.read_text(encoding="utf-8")
     return system_prompt
 
@@ -150,7 +165,7 @@ def validate_workspace(
         workspace.system_prompt
     ):
         prompt_path = _system_prompt_file_path(workspace.system_prompt)
-        if not prompt_path.is_file():
+        if not _is_existing_file(prompt_path):
             warnings.append(
                 f"system_prompt {workspace.system_prompt!r} looks like a file reference but no "
                 f"such file was found (expected {prompt_path}) — its literal text will be used as "

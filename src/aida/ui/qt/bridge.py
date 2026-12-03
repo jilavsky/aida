@@ -276,6 +276,16 @@ class ChatBridge(QObject):
         except _STARTUP_ERRORS as exc:
             self._emit_unless_closing(self.startup_failed, str(exc))
             return
+        except Exception as exc:  # noqa: BLE001 - must reach the user, not die in the future
+            # Nothing reads this coroutine's future except shutdown(), so an
+            # exception left in it is invisible: no log line, no dialog, and
+            # the window stays on "Starting session…" forever.
+            logger.exception("session startup failed")
+            self._emit_unless_closing(
+                self.startup_failed,
+                f"Unexpected error while starting the session: {type(exc).__name__}: {exc}",
+            )
+            return
         self.session = session
         self.mcp_manager = mcp_manager
         # Post-turn events (e.g. ConversationTitled) arrive via this hook.

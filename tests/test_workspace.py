@@ -161,6 +161,20 @@ def test_resolve_system_prompt_falls_back_to_literal_when_file_missing(
     assert resolve_system_prompt("prompts/pyirena.md") == "prompts/pyirena.md"
 
 
+def test_resolve_system_prompt_literal_text_longer_than_a_path_component(
+    aida_home: Path, records_home: Path
+):
+    # Prompt text is also checked as a file name; one longer than the OS
+    # limit for a path component (255 bytes) raised ENAMETOOLONG.
+    long_prompt = "We are helping a mineralogist evaluate rock thin sections. " * 6
+    assert len(long_prompt) > 255 and "/" not in long_prompt
+    assert resolve_system_prompt(long_prompt) == long_prompt
+
+
+def test_resolve_system_prompt_literal_text_with_nul_character(aida_home: Path, records_home: Path):
+    assert resolve_system_prompt("prompt\x00text") == "prompt\x00text"
+
+
 def test_validate_workspace_warns_on_missing_system_prompt_file(
     aida_home: Path, records_home: Path
 ):
