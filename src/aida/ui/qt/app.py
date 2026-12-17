@@ -42,6 +42,17 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mcp", default="", help="Comma-separated MCP server names to enable directly"
     )
+    # Set by the File ▸ New Window action's spawned process (spawn_new_window)
+    # rather than by a person: a --new-window instance skips restoring the
+    # saved window geometry (it would land exactly on top of the window that
+    # spawned it) and skips persisting geometry back to config.yaml on close
+    # (the saved position belongs to the primary window). Everything else —
+    # session, scheduler, shared ~/.aida — is identical to a primary launch.
+    parser.add_argument(
+        "--new-window",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     return parser
 
 
@@ -88,7 +99,9 @@ def main(argv: list[str] | None = None) -> int:
     loop_thread.wait_until_ready()
 
     start_kwargs = _resolve_start_kwargs(args, settings)
-    window = MainWindow(settings, loop_thread, start_kwargs=start_kwargs)
+    window = MainWindow(
+        settings, loop_thread, start_kwargs=start_kwargs, is_new_window=args.new_window
+    )
     window.show()
 
     exit_code = app.exec()

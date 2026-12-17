@@ -92,6 +92,7 @@ from aida.ui.qt.icon import app_icon
 from aida.ui.qt.input_box import InputBox
 from aida.ui.qt.knowledge_management_dialog import KnowledgeManagementDialog
 from aida.ui.qt.mcp_management_dialog import McpManagementDialog
+from aida.ui.qt.new_window import spawn_new_window
 from aida.ui.qt.notes_panel import NotesPanel
 from aida.ui.qt.onboarding_dialog import OnboardingDialog
 from aida.ui.qt.profiles_dialog import ProfilesDialog
@@ -112,6 +113,7 @@ from aida.ui.qt.users_dialog import UsersDialog
 from aida.ui.qt.window_state import (
     DEFAULT_WINDOW_SIZE,
     apply_font_size,
+    apply_new_window_geometry,
     apply_window_state,
     capture_window_state,
 )
@@ -218,11 +220,21 @@ class MainWindow(QMainWindow):
         *,
         start_kwargs: dict | None = None,
         parent: QWidget | None = None,
+        is_new_window: bool = False,
     ) -> None:
         super().__init__(parent)
         self.settings = settings
         self._logger = get_logger("ui")
         self._loop_thread = loop_thread
+        #: True for a process launched by File ▸ New Window (the hidden
+        #: ``--new-window`` flag in aida.ui.qt.app). Such a window is
+        #: placed by ``apply_new_window_geometry`` instead of the saved
+        #: geometry, and ``closeEvent`` must not persist its geometry back
+        #: to config.yaml — the saved position/size belongs to the primary
+        #: window. Everything else (session, scheduler, shared ~/.aida) is
+        #: identical; the cross-process machinery in aida.core.proc_lock and
+        #: the WAL database already guard concurrent use.
+        self._is_new_window = is_new_window
         self._current_workspace_config: WorkspaceConfig | None = None
         #: Name of the tool call currently in flight, or None. Only used to
         #: tell the user what a pending Stop is waiting on (see
@@ -281,8 +293,13 @@ class MainWindow(QMainWindow):
 
         self.scheduler_bridge.start()
 
-        apply_window_state(self, settings.app)
-        # After apply_window_state, never before: the saved column widths
+        if self._is_new_window:
+            # The saved geometry would place this window exactly on top of
+            # the one that spawned it (see apply_new_window_geometry).
+            apply_new_window_geometry(self)
+        else:
+            apply_window_state(self, settings.app)
+        # After applying window state, never before: the saved column widths
         # are only meaningful against the window width they were saved at,
         # and the default proportions are computed from the live width.
         self._restore_splitter_sizes()
@@ -546,6 +563,16 @@ class MainWindow(QMainWindow):
         # ownership on the C++ side on every supported PySide6.
         file_menu = QMenu("&File", self.menuBar())
         self.menuBar().addMenu(file_menu)
+        # A second, independent AIDA GUI process (see the new_window
+        # module). Ctrl+Shift+N, not Ctrl+N: Ctrl+N is New Chat, and two
+        # window actions on one key make Qt fire neither.
+        new_window_action = QAction("New Window", self)
+        new_window_action.setShortcut(QKeySequence("Ctrl+Shift+N"))
+        new_window_action.triggered.connect(self._on_new_window)
+        file_menu.addAction(new_window_action)
+
+        file_menu.addSeparator()
+
         open_config_action = QAction("Open Config Folder", self)
         open_config_action.triggered.connect(self._on_open_config_folder)
         file_menu.addAction(open_config_action)
@@ -798,6 +825,18 @@ class MainWindow(QMainWindow):
 
     def _on_focus_input_shortcut(self) -> None:
         self.input_box.focus_input()
+
+    def _on_new_window(self) -> None:
+        """File ▸ New Window — start a second, independent AIDA GUI process.
+
+        How the process is started lives in ``aida.ui.qt.new_window``; the
+        child gets ``--new-window`` and places itself at 75% of the screen
+        instead of on top of this one. Shared ~/.aida state (WAL database,
+        config write locks, scheduler lock) needs nothing here.
+        """
+        error = spawn_new_window()
+        if error is not None:
+            QMessageBox.warning(self, "AIDA — New Window", error)
 
     def _on_open_config_folder(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(config_dir())))
@@ -3035,11 +3074,15 @@ class MainWindow(QMainWindow):
         # so quitting immediately after the last keystroke would otherwise
         # drop that keystroke on the floor.
         self.notes_panel.flush()
-        capture_window_state(self, self.settings.app)
-        # The debounce timer may still be pending from a drag the user made
-        # a moment before quitting.
-        self.settings.app.splitter_sizes = self._splitter.sizes()
-        save_app_config(self.settings.app)
+        if not self._is_new_window:
+            # A --new-window window never owned the saved geometry: writing
+            # its (deliberately smaller) state back would move the
+            # *primary* window's remembered position every time it was closed.
+            capture_window_state(self, self.settings.app)
+            # The debounce timer may still be pending from a drag the user
+            # made a moment before quitting.
+            self.settings.app.splitter_sizes = self._splitter.sizes()
+            save_app_config(self.settings.app)
         conversation_id = self._active_conversation_id(self.bridge)
         # Phase 10: stopped *before* the chat bridge, not after. The
         # scheduler outlives every bridge replacement (nothing else ever
