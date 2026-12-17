@@ -120,3 +120,48 @@ def test_install_skills_from_copies_folder_skills_whole(aida_home, tmp_path):
     (target / "SKILL.md").write_text("# edited\n", encoding="utf-8")
     assert paths.install_skills_from(source) == []  # never overwrites
     assert (target / "SKILL.md").read_text(encoding="utf-8") == "# edited\n"
+
+
+# --- normalize_pasted_path ---------------------------------------------------
+
+_ICLOUD = "/Users/jan/Library/Mobile Documents/iCloud~md~obsidian/Documents/MyNotes"
+
+
+def test_normalize_pasted_path_removes_shell_escapes_on_posix():
+    escaped = r"/Users/jan/Library/Mobile\ Documents/iCloud\~md\~obsidian/Documents/MyNotes"
+    assert paths.normalize_pasted_path(escaped, posix=True) == _ICLOUD
+
+
+def test_normalize_pasted_path_keeps_backslashes_on_windows():
+    assert paths.normalize_pasted_path(r"C:\Users\jan\My Notes", posix=False) == (
+        r"C:\Users\jan\My Notes"
+    )
+
+
+@pytest.mark.parametrize("posix", [True, False])
+def test_normalize_pasted_path_strips_matching_quotes(posix: bool):
+    assert paths.normalize_pasted_path(f'"{_ICLOUD}"', posix=posix) == _ICLOUD
+    assert paths.normalize_pasted_path(f"  '{_ICLOUD}'  ", posix=posix) == _ICLOUD
+
+
+def test_normalize_pasted_path_windows_copy_as_path_keeps_separators():
+    assert paths.normalize_pasted_path(r'"C:\Users\jan\My Notes"', posix=False) == (
+        r"C:\Users\jan\My Notes"
+    )
+
+
+def test_normalize_pasted_path_keeps_backslashes_inside_single_quotes():
+    assert paths.normalize_pasted_path(r"'/data/a\ b'", posix=True) == r"/data/a\ b"
+
+
+def test_normalize_pasted_path_leaves_unescaped_paths_alone():
+    assert paths.normalize_pasted_path(f"  {_ICLOUD}\n", posix=True) == _ICLOUD
+    assert paths.normalize_pasted_path("~/data", posix=True) == "~/data"
+    assert paths.normalize_pasted_path(r"/data/a\b", posix=True) == r"/data/a\b"
+
+
+def test_normalize_pasted_path_decodes_file_uri():
+    assert (
+        paths.normalize_pasted_path("file:///Users/jan/USAXS%20notes") == "/Users/jan/USAXS notes"
+    )
+    assert paths.normalize_pasted_path("file:///C:/Users/jan/notes") == "C:/Users/jan/notes"

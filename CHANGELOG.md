@@ -26,6 +26,7 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ### Fixed
 
+- **Folder paths pasted into the workspace form now work.** A path copied on macOS can come with shell escapes (`Mobile\ Documents/iCloud\~md\~obsidian`), and Windows Explorer's "Copy as path" wraps it in quotes. The Workspaces form saved such text unchanged, so the folder was reported as "not currently reachable" even though it exists. AIDA now removes quotes, shell escapes and a `file://` prefix from the source and target folders, the Python interpreter and the scripting folders, in the GUI and in `aida workspace new`/`edit`; knowledge-base source folders get the same clean-up. For a workspace saved with such a path, the warning now names the cleaned path; open it with **Edit…** and press OK to fix it. See [Workspaces](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/workspaces.html).
 - **A workspace with a long system prompt now starts.** A prompt longer than 255 characters on one line, with no `/`, failed the check for whether the prompt names a file ("File name too long"), and the session never started. Such text is now used as the prompt, as shorter text always was.
 - **A session that fails to start now says why.** An unexpected startup error used to leave the GUI on "Starting session…" with nothing in the log, and New Chat then reopened the previous workspace. It now shows the "Could Not Start Session" dialog and writes the traceback to `aida.log`.
 

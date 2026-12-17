@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from aida.config.paths import normalize_pasted_path
 from aida.config.settings import Settings
 from aida.core.context import list_skills
 from aida.mcp.groups import known_group_names
@@ -377,11 +378,11 @@ class WorkspaceFormDialog(QDialog):
             name=self._name_edit.text().strip(),
             profile=None if profile == "(none)" else profile,
             source_folders=[
-                line.strip()
+                normalize_pasted_path(line)
                 for line in self._source_folders_edit.toPlainText().splitlines()
                 if line.strip()
             ],
-            target_folder=self._target_folder_edit.text().strip() or None,
+            target_folder=normalize_pasted_path(self._target_folder_edit.text()) or None,
             sidecar_folder_name=self._sidecar_edit.text().strip() or "figures",
             mcp_group=mcp_group or NO_MCP_GROUP_LABEL,
             skills=self._checked_items(self._skills_list),
@@ -393,11 +394,11 @@ class WorkspaceFormDialog(QDialog):
                 for line in self._command_allowlist_edit.toPlainText().splitlines()
                 if line.strip()
             ],
-            python_interpreter=self._interpreter_edit.text().strip() or None,
+            python_interpreter=normalize_pasted_path(self._interpreter_edit.text()) or None,
             scripting_enabled=self._scripting_checkbox.isChecked(),
             script_timeout_seconds=float(self._script_timeout_spin.value()),
-            templates_dir=self._templates_dir_edit.text().strip() or None,
-            saved_scripts_dir=self._saved_scripts_dir_edit.text().strip() or None,
+            templates_dir=normalize_pasted_path(self._templates_dir_edit.text()) or None,
+            saved_scripts_dir=normalize_pasted_path(self._saved_scripts_dir_edit.text()) or None,
             # Not editable in this form — preserved, not reset:
             quick_tasks=list(original.quick_tasks) if original else [],
             notes=original.notes if original else "",

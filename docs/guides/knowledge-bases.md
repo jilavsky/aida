@@ -87,11 +87,10 @@ blocked with a warning dialog if no embedding profile is configured yet.
 The form behind **Add…** and **Edit…** (here editing `usaxs-notes`).
 ```
 
-A source folder pasted as a `file://` URI (e.g. Obsidian's "Copy as URI"
-action) is automatically normalized to a plain path, both in the CLI's
-`--source-folders` and the GUI's source-folders field — this used to fail
-silently (the folder just didn't resolve, with no error), so both entry
-points now fix it up before saving.
+A source folder pasted as a `file://` URI (for example Obsidian's "Copy as
+URI" action), in quotes, or with shell backslash escapes (`Mobile\ Documents`)
+is saved as the plain path it names. This applies to the CLI's
+`--source-folders` and to the GUI's source-folders field.
 
 (knowledge-bases-indexed)=
 ## What gets indexed

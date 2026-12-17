@@ -156,6 +156,16 @@ The only two fields it does not edit are `quick_tasks` and `notes`, each of
 which has its own panel in the main window; both survive an edit here
 untouched.
 
+You can paste folder paths into the form exactly as you copied them. When
+you press OK, AIDA removes the extras that copying adds: surrounding quotes
+(Windows Explorer's "Copy as path"), shell backslash escapes on macOS and
+Linux (`Mobile\ Documents` becomes `Mobile Documents`), and a `file://`
+prefix. This applies to the source and target folders, the Python
+interpreter and both scripting folders, and also to `aida workspace new`
+and `aida workspace edit`. If a workspace saved before this still holds
+such a path, its "not currently reachable" warning names the cleaned path.
+Open the workspace with **Edit…** and press OK to save it.
+
 (workspaces-example)=
 ## Full example
 

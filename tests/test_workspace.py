@@ -110,6 +110,14 @@ def test_validate_workspace_unreachable_source_folder_warns(aida_home: Path, rec
     assert any("/no/such/folder/anywhere" in w for w in result.warnings)
 
 
+def test_validate_workspace_suggests_the_cleaned_path_for_an_escaped_folder(
+    aida_home: Path, records_home: Path
+):
+    settings = _settings()
+    result = validate_workspace(settings, _workspace(source_folders=['"/no/such/My Notes"']))
+    assert any("did you mean /no/such/My Notes" in w for w in result.warnings)
+
+
 def test_validate_workspace_unknown_safety_mode_warns(aida_home: Path, records_home: Path):
     settings = _settings()
     result = validate_workspace(settings, _workspace(safety="yolo"))

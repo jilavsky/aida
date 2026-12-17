@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 
+from aida.config.paths import normalize_pasted_path
 from aida.config.settings import Settings, WorkspaceConfig, load_settings
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
 from aida.workspace.workspaces import (
@@ -27,6 +28,11 @@ from aida.workspace.workspaces import (
 
 def _split_csv(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _split_paths(value: str) -> list[str]:
+    """Comma-separated folders, each normalized like a pasted GUI path."""
+    return [normalize_pasted_path(item) for item in value.split(",") if item.strip()]
 
 
 def _print_workspace(ws: WorkspaceConfig) -> None:
@@ -95,8 +101,8 @@ def cmd_new(args: argparse.Namespace) -> int:
     ws = WorkspaceConfig(
         name=args.name,
         profile=args.profile or None,
-        source_folders=_split_csv(args.source_folders),
-        target_folder=args.target_folder or None,
+        source_folders=_split_paths(args.source_folders),
+        target_folder=normalize_pasted_path(args.target_folder or "") or None,
         sidecar_folder_name=args.sidecar_folder_name,
         mcp_group=args.mcp_group,
         skills=_split_csv(args.skills),
@@ -138,9 +144,9 @@ def cmd_edit(args: argparse.Namespace) -> int:
     if args.profile is not None:
         updates["profile"] = args.profile
     if args.source_folders is not None:
-        updates["source_folders"] = _split_csv(args.source_folders)
+        updates["source_folders"] = _split_paths(args.source_folders)
     if args.target_folder is not None:
-        updates["target_folder"] = args.target_folder
+        updates["target_folder"] = normalize_pasted_path(args.target_folder) or None
     if args.sidecar_folder_name is not None:
         updates["sidecar_folder_name"] = args.sidecar_folder_name
     if args.mcp_group is not None:

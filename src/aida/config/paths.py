@@ -15,9 +15,11 @@ with nothing on disk yet, must succeed and create what's missing.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 APP_DIR_ENV_VAR = "AIDA_HOME"
 DEFAULT_RECORDS_DIRNAME = "Aida"
@@ -292,3 +294,63 @@ def unique_destination(path: Path) -> Path:
         if not candidate.exists():
             return candidate
         counter += 1
+
+
+_WINDOWS_DRIVE_URI_PATH = re.compile(r"^/[A-Za-z]:/")
+_SHELL_ESCAPE = re.compile(r"\\([^A-Za-z0-9])")
+
+
+def normalize_pasted_path(raw: str, *, posix: bool | None = None) -> str:
+    """Turn a path as a user pasted it into the plain filesystem path it names.
+
+    File managers and terminals put paths on the clipboard in several
+    shapes, and a typed-in path field stores whatever it is given. Each of
+    these is reduced to a plain path; anything else is returned stripped
+    of surrounding whitespace and otherwise unchanged:
+
+    - ``"C:\\Users\\jan\\My Notes"`` or ``'/Users/jan/My Notes'``: one
+      pair of matching surrounding quotes is removed (Windows Explorer's
+      "Copy as path" adds double quotes).
+    - ``/Users/jan/Mobile\\ Documents/iCloud\\~md\\~obsidian``: on POSIX,
+      shell backslash escapes are removed (macOS can put the escaped form
+      on the clipboard). Only a backslash before a non-alphanumeric
+      character is treated as an escape, and never inside single quotes,
+      where a shell keeps backslashes literally. On Windows the backslash
+      is the path separator and is left alone.
+    - ``file:///Users/jan/USAXS%20notes``: the URI path is extracted and
+      percent-decoded ("Copy as URI", Obsidian's "Copy path"). For a
+      Windows drive URI (``file:///C:/...``) the leading slash before the
+      drive letter is dropped, so the result is an absolute Windows path.
+
+    No filesystem access happens here, so it is safe on slow or absent
+    network mounts. ``~`` is not expanded; callers keep calling
+    ``Path.expanduser()`` as before.
+
+    Args:
+        raw: The pasted or typed text.
+        posix: Whether to apply POSIX shell un-escaping. ``None`` means
+            "this platform is not Windows".
+
+    Returns:
+        The normalized path string.
+    """
+    if posix is None:
+        posix = os.name != "nt"
+    text = raw.strip()
+    single_quoted = False
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        single_quoted = text[0] == "'"
+        text = text[1:-1].strip()
+    if text.startswith("file://"):
+        path = unquote(urlparse(text).path)
+        if _WINDOWS_DRIVE_URI_PATH.match(path):
+            path = path[1:]
+        # A malformed file:// string can leave urlparse with an empty path
+        # (for example f"file://{windows_path}" glues backslashes onto the
+        # scheme, so the remainder parses as netloc). Path("") would resolve
+        # to the current directory; returning the text unchanged makes the
+        # caller report it as missing instead.
+        return path or text
+    if posix and not single_quoted:
+        text = _SHELL_ESCAPE.sub(r"\1", text)
+    return text

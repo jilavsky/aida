@@ -147,6 +147,18 @@ def test_workspace_form_result_config_reflects_edited_fields(qapp, aida_home: Pa
     assert config.command_allowlist == ["git status", "git log *"]
 
 
+def test_workspace_form_cleans_up_pasted_folder_paths(qapp, aida_home: Path):
+    settings = _settings_with_a_profile(aida_home)
+    dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
+    dialog._name_edit.setText("notes")
+    dialog._source_folders_edit.setPlainText('"/data/My Notes"\nfile:///data/USAXS%20runs')
+    dialog._target_folder_edit.setText("  '/data/My Output'  ")
+
+    config = dialog.result_config()
+    assert config.source_folders == ["/data/My Notes", "/data/USAXS runs"]
+    assert config.target_folder == "/data/My Output"
+
+
 def test_workspace_form_none_profile_selection_maps_to_none(qapp, aida_home: Path):
     settings = _settings_with_a_profile(aida_home)
     dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")

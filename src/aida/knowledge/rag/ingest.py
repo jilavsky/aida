@@ -11,14 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
 from aida.artifacts.base import JsonArtifact, TableArtifact, TextArtifact
 from aida.config.logging_setup import get_logger
+from aida.config.paths import normalize_pasted_path
 from aida.config.settings import KnowledgeBaseConfig
 from aida.documents.readers import read_document
 from aida.knowledge.rag import index as kb_index
@@ -105,43 +104,14 @@ def _extract_text(path: Path) -> str:
     return "\n\n".join(parts)
 
 
-_WINDOWS_DRIVE_URI_PATH = re.compile(r"^/[A-Za-z]:/")
-
-
 def normalize_source_folder(raw: str) -> str:
-    """Accept a plain filesystem path or a ``file://`` URI. Several file
-    managers' "Copy as URI"/"Copy Path" actions (Obsidian's among them)
-    produce a ``file://...`` string rather than a plain path — pasted
-    verbatim into a source-folders field, ``Path("file:///Users/...")``
-    silently fails ``.is_dir()`` (it's not a valid relative path, but it's
-    not an error either), so the whole folder was skipped with zero
-    indication why. Percent-decoded too, since a real OS-generated URI
-    encodes spaces/unicode in the path.
+    """A knowledge-base source folder as the plain path it names.
 
-    A Windows file URI (``file:///C:/Users/...``) needs one more step:
-    ``urlparse().path`` keeps the URI's leading slash, giving
-    ``/C:/Users/...`` — ``PureWindowsPath`` parses that as a *relative*
-    path with a folder literally named ``C:``, not the ``C:`` drive, since
-    the leading slash isn't a drive marker. Stripped here so a Windows
-    user's pasted URI round-trips to a real absolute path instead of
-    silently becoming un-discoverable the same way the un-normalized URI
-    used to be."""
-    raw = raw.strip()
-    if raw.startswith("file://"):
-        path = unquote(urlparse(raw).path)
-        if _WINDOWS_DRIVE_URI_PATH.match(path):
-            path = path[1:]
-        # A malformed file:// string can leave urlparse with an empty
-        # path — found via a Windows CI test bug (f"file://{windows_path}"
-        # glues backslashes straight onto the scheme with no "/" boundary,
-        # so urlparse reads the whole remainder as netloc, not path).
-        # Path("") silently resolves to the current working directory —
-        # returning the original string instead means it fails
-        # _folder_is_usable and gets reported as missing, rather than
-        # silently ingesting whatever directory the process happens to be
-        # running in.
-        return path or raw
-    return raw
+    Thin wrapper over ``aida.config.paths.normalize_pasted_path`` (quotes,
+    shell escapes, ``file://`` URIs), kept under this name because the CLI,
+    the GUI and tests import it from here.
+    """
+    return normalize_pasted_path(raw)
 
 
 def _resolved_folder(folder: str) -> Path:

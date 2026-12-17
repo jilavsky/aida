@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aida.config.paths import config_dir, skills_dir
+from aida.config.paths import config_dir, normalize_pasted_path, skills_dir
 from aida.config.settings import McpServerConfig, Settings, WorkspaceConfig, save_workspaces_config
 from aida.core.context import skill_exists
 from aida.mcp.groups import known_group_names, resolve_group
@@ -95,6 +95,20 @@ def resolve_system_prompt(system_prompt: str | None) -> str | None:
     return system_prompt
 
 
+def _pasted_path_hint(folder: str) -> str:
+    """Suffix for a missing-folder warning when the saved value still has
+    quotes, shell escapes or a ``file://`` prefix around a path, which
+    happens when one was pasted into a hand-edited ``workspaces.yaml`` or
+    saved before the GUI and CLI normalized pasted paths."""
+    cleaned = normalize_pasted_path(folder)
+    if cleaned == folder.strip():
+        return ""
+    return (
+        f" (this looks like a pasted, escaped path; did you mean {cleaned}? "
+        f"Open the workspace in Workspaces… and press OK to clean it up)"
+    )
+
+
 def validate_workspace(
     settings: Settings, workspace: WorkspaceConfig, *, skills_root: Path | None = None
 ) -> WorkspaceValidation:
@@ -141,11 +155,14 @@ def validate_workspace(
 
     for folder in workspace.source_folders:
         if not Path(folder).expanduser().exists():
-            warnings.append(f"source folder not currently reachable: {folder}")
+            warnings.append(
+                f"source folder not currently reachable: {folder}{_pasted_path_hint(folder)}"
+            )
 
     if workspace.target_folder and not Path(workspace.target_folder).expanduser().exists():
         warnings.append(
-            f"target folder doesn't exist yet (created on first write): {workspace.target_folder}"
+            f"target folder doesn't exist yet (created on first write): "
+            f"{workspace.target_folder}{_pasted_path_hint(workspace.target_folder)}"
         )
 
     if workspace.safety not in SAFETY_MODES:
