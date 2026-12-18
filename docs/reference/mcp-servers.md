@@ -10,7 +10,7 @@
 **Related:** [workspaces.md](../guides/workspaces.md) · [safety-and-permissions.md](safety-and-permissions.md) · [context-and-limits.md](context-and-limits.md)
 
 
-## Shortcut: pyIrena and Bernardyn
+## Shortcut: pyIrena, Bernardyn and Matilda
 
 If pyIrena is what you're here for, skip the manual setup below —
 `aida mcp add-pyirena` (or the MCP dialog's **Add pyIrena…** button) finds
@@ -21,6 +21,11 @@ it and configures the server, its group, and its skills in one step. See
 [Bernardyn](https://github.com/jilavsky/Bernardyn)'s five publication-figure
 tools — see [bernardyn.md](../guides/bernardyn.md). On the first-run onboarding
 screen, one button adds whichever of the two it detects.
+
+`aida mcp add-matilda` configures [Matilda](https://github.com/APS-USAXS/Matilda)'s
+server: re-reducing USAXS/SAXS/WAXS data, instrument checks and tune scans,
+with its Channel Access and data-root settings and its skills — see
+[matilda.md](../guides/matilda.md). It has no GUI button yet.
 
 The rest of this file covers adding any other MCP server by hand.
 

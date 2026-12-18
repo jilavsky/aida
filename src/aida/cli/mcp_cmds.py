@@ -59,6 +59,21 @@ from aida.mcp.epics_mcp_setup import (
 )
 from aida.mcp.groups import add_group, delete_group, known_group_names, rename_group, resolve_group
 from aida.mcp.manager import McpManager
+from aida.mcp.matilda_setup import (
+    DEFAULT_GROUPS as MATILDA_GROUPS,
+)
+from aida.mcp.matilda_setup import (
+    DEFAULT_SERVER_NAME as MATILDA_DEFAULT_NAME,
+)
+from aida.mcp.matilda_setup import (
+    DEFAULT_SKILLS as MATILDA_SKILLS,
+)
+from aida.mcp.matilda_setup import (
+    find_matilda_mcp,
+    find_matilda_skills_dir,
+    matilda_server_config,
+    matilda_version,
+)
 from aida.mcp.pyirena_setup import (
     DEFAULT_GROUP,
     DEFAULT_SERVER_NAME,
@@ -614,6 +629,118 @@ def cmd_find_aievaluator(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_add_matilda(args: argparse.Namespace) -> int:
+    """``aida mcp add-matilda`` — find matilda-mcp and configure it in one
+    step, same shape as ``add-aievaluator`` (see ``aida.mcp.matilda_setup``).
+    Matilda re-reduces USAXS/SAXS/WAXS data (copies only), checks the 12-ID-E
+    instrument over EPICS and reads tune scans from Tiled; AIDA launches its
+    MCP server as a stdio subprocess in its own conda env."""
+    settings = load_settings()
+
+    if args.command:
+        candidate = ScriptCandidate(command=args.command, source="given with --command")
+    else:
+        candidates = find_matilda_mcp()
+        if not candidates:
+            print("Could not find matilda-mcp on this machine.")
+            print()
+            print("Install Matilda with its MCP extra, in its own conda environment or")
+            print("alongside AIDA (AIDA talks to it over stdio either way):")
+            print('    pip install -e "/path/to/Matilda[mcp,epics]"')
+            print("then re-run this command, or point it straight at the executable:")
+            print("    aida mcp add-matilda --command /path/to/envs/matilda/bin/matilda-mcp")
+            return 1
+        if len(candidates) > 1 and not args.first:
+            print(f"Found {len(candidates)} matilda-mcp installations:")
+            for index, found in enumerate(candidates, start=1):
+                print(f"  {index}. {found.display}")
+            print()
+            print("The first is used by default. Re-run with --first to accept it, or with")
+            print("--command PATH to choose a different one.")
+            return 1
+        candidate = candidates[0]
+
+    existing = _get_server(settings, args.name)
+    if existing is not None and not args.force:
+        print(
+            f"An MCP server named {args.name!r} is already configured (command: {existing.command})."
+        )
+        print("Re-run with --force to replace it, or --name OTHER to add a second one.")
+        return 1
+
+    ca_addr_list = resolve_ca_addr_list(args.epics_addr or None)
+    groups = [g.strip() for g in args.groups.split(",") if g.strip()]
+    server = matilda_server_config(
+        candidate,
+        name=args.name,
+        ca_addr_list=ca_addr_list,
+        ca_auto_addr_list=args.epics_auto_addr_list,
+        data_root=args.data_root or None,
+        output_root=args.output_root or None,
+        groups=groups,
+    )
+    settings.mcp.servers[server.name] = server
+    save_mcp_config(settings.mcp)
+
+    version = matilda_version(candidate)
+    print(f"Configured MCP server {server.name!r}{f' (Matilda {version})' if version else ''}.")
+    print(f"  command: {' '.join([server.command, *server.args])}")
+    print(f"  source:  {candidate.source}")
+    print(f"  groups:  {', '.join(server.groups) or '(none)'}")
+    print(f"  confirm: {', '.join(server.confirm_tools)} (AIDA asks before every call)")
+    if server.env:
+        print(f"  env:     {', '.join(f'{k}={v}' for k, v in server.env.items())}")
+
+    skills_source = (
+        Path(args.skills_dir).expanduser()
+        if args.skills_dir
+        else find_matilda_skills_dir(candidate)
+    )
+    if skills_source is not None:
+        installed = install_skills_from(skills_source, MATILDA_SKILLS)
+        if installed:
+            print(f"  skills:  installed {', '.join(installed)} into your skills folder")
+        else:
+            print("  skills:  already in your skills folder (never overwritten)")
+    else:
+        print("  skills:  could not locate Matilda's skills folder (matilda/skills/ in the")
+        print("           package) — update Matilda, or re-run with --skills-dir PATH")
+
+    print()
+    print("Next: point a workspace at it —")
+    print(
+        f"    aida workspace edit <workspace> --mcp-group {server.groups[0] if server.groups else 'none'}"
+    )
+    print(f"Then check it starts:  aida mcp test {server.name}")
+    if not ca_addr_list:
+        print()
+        print("Tip: pass --epics-addr HOST:PORT (or export EPICS_CA_ADDR_LIST before running")
+        print("this command) so the instrument tools can reach Channel Access.")
+    if not args.data_root:
+        print()
+        print("Tip: --data-root DIR sets MATILDA_DATA_ROOT, which keeps every file Matilda")
+        print("reads and every re-reduced copy it writes inside DIR. Use the user or")
+        print("experiment folder: copies go to a sibling '<folder>_rereduced' folder.")
+    return 0
+
+
+def cmd_find_matilda(_args: argparse.Namespace) -> int:
+    """``aida mcp find-matilda`` — report what would be found, change nothing."""
+    candidates = find_matilda_mcp()
+    if not candidates:
+        print("No matilda-mcp installation found.")
+        print('Install it with:  pip install -e "/path/to/Matilda[mcp,epics]"')
+        return 1
+    print(f"Found {len(candidates)} matilda-mcp installation(s), best first:")
+    for index, candidate in enumerate(candidates, start=1):
+        version = matilda_version(candidate)
+        suffix = f" — Matilda {version}" if version else ""
+        print(f"  {index}. {candidate.display}{suffix}")
+    print()
+    print("Configure the first one with:  aida mcp add-matilda")
+    return 0
+
+
 def cmd_add_bernardyn(args: argparse.Namespace) -> int:
     """``aida mcp add-bernardyn`` — find bernardyn-mcp and configure it in
     one step, same shape as ``add-pyirena`` (see
@@ -951,6 +1078,55 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     sub.add_parser(
+        "find-matilda",
+        help="Report where matilda-mcp is installed, without changing anything",
+    )
+
+    add_matilda = sub.add_parser(
+        "add-matilda", help="Find Matilda's MCP server and configure it in one step"
+    )
+    add_matilda.add_argument(
+        "--command", default="", help="Path to matilda-mcp, skipping auto-detection"
+    )
+    add_matilda.add_argument(
+        "--epics-addr",
+        default="",
+        help="Sets EPICS_CA_ADDR_LIST. Falls back to $EPICS_CA_ADDR_LIST if unset",
+    )
+    add_matilda.add_argument(
+        "--epics-auto-addr-list", default="NO", help="Sets EPICS_CA_AUTO_ADDR_LIST (default: NO)"
+    )
+    add_matilda.add_argument(
+        "--data-root",
+        default="",
+        help="Sets MATILDA_DATA_ROOT — reads and re-reduced copies stay inside it (recommended)",
+    )
+    add_matilda.add_argument(
+        "--output-root",
+        default="",
+        help="Sets MATILDA_OUTPUT_ROOT — re-reduced copies go here instead of next to the data",
+    )
+    add_matilda.add_argument(
+        "--groups",
+        default=",".join(MATILDA_GROUPS),
+        help=f"Comma-separated MCP groups (default: {','.join(MATILDA_GROUPS)})",
+    )
+    add_matilda.add_argument("--name", default=MATILDA_DEFAULT_NAME, help="Server name in mcp.json")
+    add_matilda.add_argument(
+        "--skills-dir",
+        default="",
+        help="Path to Matilda's skills folder, skipping auto-detection",
+    )
+    add_matilda.add_argument(
+        "--first",
+        action="store_true",
+        help="Accept the first candidate without asking when several are found",
+    )
+    add_matilda.add_argument(
+        "--force", action="store_true", help="Replace an existing server config with the same name"
+    )
+
+    sub.add_parser(
         "find-bernardyn",
         help="Report where bernardyn-mcp is installed, without changing anything",
     )
@@ -1067,6 +1243,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_add_aievaluator(args)
     if args.subcommand == "find-aievaluator":
         return cmd_find_aievaluator(args)
+    if args.subcommand == "add-matilda":
+        return cmd_add_matilda(args)
+    if args.subcommand == "find-matilda":
+        return cmd_find_matilda(args)
     if args.subcommand == "add-bernardyn":
         return cmd_add_bernardyn(args)
     if args.subcommand == "find-bernardyn":

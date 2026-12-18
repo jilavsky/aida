@@ -849,3 +849,78 @@ def test_add_epics_mcp_accepts_an_explicit_command_without_detection(aida_home: 
 
     assert main(["add-epics-mcp", "--command", "/custom/epics-mcp"]) == 0
     assert load_mcp_config().servers["epics-mcp-user"].command == "/custom/epics-mcp"
+
+
+# --- add-matilda / find-matilda ---------------------------------------------
+
+
+def _fake_matilda_candidate(command: str = "/opt/envs/matilda/bin/matilda-mcp"):
+    from aida.mcp.matilda_setup import MatildaMcpCandidate
+
+    return MatildaMcpCandidate(command=command, source="conda env 'matilda'")
+
+
+@pytest.fixture
+def _quiet_matilda(monkeypatch):
+    monkeypatch.setattr("aida.cli.mcp_cmds.find_matilda_mcp", lambda: [_fake_matilda_candidate()])
+    monkeypatch.setattr("aida.cli.mcp_cmds.matilda_version", lambda _c: "0.4.0")
+    monkeypatch.setattr("aida.cli.mcp_cmds.find_matilda_skills_dir", lambda _c: None)
+
+
+def test_find_matilda_reports_nothing_found(aida_home: Path, capsys, monkeypatch):
+    monkeypatch.setattr("aida.cli.mcp_cmds.find_matilda_mcp", list)
+    assert main(["find-matilda"]) == 1
+    assert "Matilda[mcp,epics]" in capsys.readouterr().out
+
+
+def test_add_matilda_configures_server_env_and_confirm(
+    aida_home: Path, capsys, monkeypatch, tmp_path: Path, _quiet_matilda
+):
+    data = tmp_path / "USAXS_data"
+    assert main(["add-matilda", "--epics-addr", "10.0.0.1:16661", "--data-root", str(data)]) == 0
+
+    saved = load_mcp_config().servers["matilda"]
+    assert saved.command == "/opt/envs/matilda/bin/matilda-mcp"
+    assert saved.groups == ["matilda", "pyirena-analysis", "instrument-status"]
+    assert saved.confirm_tools == ["matilda_reduce"]
+    assert saved.skills == ["matilda-usage", "usaxs-rereduction"]
+    assert saved.env["EPICS_CA_ADDR_LIST"] == "10.0.0.1:16661"
+    assert saved.env["MATILDA_DATA_ROOT"] == str(data)
+    out = capsys.readouterr().out
+    assert "Matilda 0.4.0" in out and "matilda_reduce" in out
+
+
+def test_add_matilda_refuses_to_replace_without_force(aida_home: Path, capsys, _quiet_matilda):
+    assert main(["add-matilda"]) == 0
+    assert main(["add-matilda"]) == 1
+    assert "--force" in capsys.readouterr().out
+    assert main(["add-matilda", "--force", "--groups", "matilda"]) == 0
+    assert load_mcp_config().servers["matilda"].groups == ["matilda"]
+
+
+def test_add_matilda_installs_skills_and_never_overwrites(
+    aida_home: Path, capsys, monkeypatch, tmp_path: Path, _quiet_matilda
+):
+    skills_src = tmp_path / "site" / "matilda" / "skills"
+    skills_src.mkdir(parents=True)
+    for name in ("matilda-usage", "usaxs-rereduction", "usaxs-instrument"):
+        (skills_src / f"{name}.md").write_text(f"# {name} from Matilda\n", encoding="utf-8")
+    (aida_home / "skills").mkdir(parents=True, exist_ok=True)
+    (aida_home / "skills" / "usaxs-rereduction.md").write_text("# my edits\n", encoding="utf-8")
+    monkeypatch.setattr("aida.cli.mcp_cmds.find_matilda_skills_dir", lambda _c: skills_src)
+
+    assert main(["add-matilda"]) == 0
+
+    assert "installed matilda-usage" in capsys.readouterr().out
+    assert (aida_home / "skills" / "matilda-usage.md").is_file()
+    assert (aida_home / "skills" / "usaxs-rereduction.md").read_text() == "# my edits\n"
+    assert not (aida_home / "skills" / "usaxs-instrument.md").exists()  # not a default skill
+
+
+def test_add_matilda_with_explicit_command(aida_home: Path, capsys, monkeypatch, _quiet_matilda):
+    monkeypatch.setattr(
+        "aida.cli.mcp_cmds.find_matilda_mcp",
+        lambda: (_ for _ in ()).throw(AssertionError("--command must skip detection")),
+    )
+    assert main(["add-matilda", "--command", "/custom/bin/matilda-mcp"]) == 0
+    assert load_mcp_config().servers["matilda"].command == "/custom/bin/matilda-mcp"
