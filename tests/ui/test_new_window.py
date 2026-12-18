@@ -4,6 +4,7 @@ the placement in window_state.apply_new_window_geometry, and how a
 
 from __future__ import annotations
 
+import os
 import sys
 from collections import Counter
 
@@ -23,8 +24,12 @@ from tests.ui._qt_test_utils import pump_until
 
 
 def test_find_app_bundle_walks_up_to_an_aida_bundle():
+    # find_app_bundle is pure path logic and runs on every platform (only
+    # new_window_command restricts its use to macOS), so the expected value
+    # gets the same os.path.abspath normalisation: on Windows that adds the
+    # current drive and backslashes.
     fake = "/Applications/Aida.app/Contents/MacOS/aida"
-    assert find_app_bundle(fake) == "/Applications/Aida.app"
+    assert find_app_bundle(fake) == os.path.abspath("/Applications/Aida.app")
 
 
 def test_find_app_bundle_ignores_a_python_bundle():
