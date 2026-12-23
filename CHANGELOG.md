@@ -16,6 +16,20 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-23
+
+A usability pass over the GUI. The session column is reorganised, with
+new Security and Knowledge Bases sections, folder lists with Add and Remove
+buttons, a choice of the Python environments found on this computer, and
+"Always Allow…" on a command's confirmation. Two AIDA windows can run side
+by side and no longer undo each other's saved settings. Matilda's MCP server
+can be set up in one step, and knowledge base builds count progress, can be
+cancelled and never mix two embedding models. Config files, databases and
+bundles from 1.1.x load unchanged. The one new `config.yaml` key,
+`dialog_sizes`, is empty when absent. One behaviour change in `confirm` mode:
+a command on the allowed commands, run inside the workspace's folders, no
+longer asks.
+
 ### Added
 
 - **`aida mcp add-matilda` / `find-matilda` configure Matilda's MCP server in one step.** Matilda re-reduces 12-ID-E USAXS/SAXS/WAXS data for a user (another blank, thickness, Qmin or desmearing method; copies only, originals untouched), checks the instrument over EPICS and reads tune-scan verdicts. The command finds `matilda-mcp` (also in its own conda environment), sets the Channel Access gateway (`--epics-addr`) and Matilda's data root (`--data-root`), puts the server in the `matilda`, `pyirena-analysis` and `instrument-status` groups, asks for confirmation before every `matilda_reduce`, and installs Matilda's `matilda-usage` and `usaxs-rereduction` skills from its package (never overwriting a skill you already have). See [Matilda and AIDA](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/matilda.html).
@@ -1571,7 +1585,8 @@ for the feature summary as of this release, and `planning/COMPLETED.md`
 
 Earliest tagged snapshot, pre-beta.
 
-[Unreleased]: https://github.com/jilavsky/aida/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/jilavsky/aida/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/jilavsky/aida/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/jilavsky/aida/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/jilavsky/aida/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/jilavsky/aida/compare/v1.1.0...v1.1.1

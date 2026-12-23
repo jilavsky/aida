@@ -1053,3 +1053,80 @@ cache on a worker thread, the rendered page shown beside the Markdown.
 pairs it with the placeholders by `apply_page_captions`' rule (counts must
 match); paired images are served to the preview under the placeholder
 names (`_PreviewBrowser.loadResource`), and a Figures tab lists them all.
+
+## 17. GUI usability pass, steps 1–3 (2026-12-22 → 2026-12-23, 1.1.4)
+
+More people, and more non-expert people, now use the GUI. An evaluation of
+the main window and the configuration dialogs found three root causes
+behind most of the friction:
+
+1. **Dialog fields did not stretch on macOS.** `QFormLayout`'s default
+   field growth policy depends on the style, and the macOS style's is
+   `FieldsStayAtSizeHint`. Fusion, which the offscreen tests use, already
+   grows fields, so the tests never saw it. Every form is now built through
+   `ui/qt/forms.form_layout()`, which lets fields grow.
+2. **The right-hand column grew by accretion.** "Folders" also held the
+   command allowlist, the interpreter and the sidecar name. It mixed
+   full-width and half-width buttons, and every row had a large Remove
+   button.
+3. **Background work gave no feedback.** Ticking an MCP server registered
+   it, the panel refreshed from the *running* set, and the box snapped back
+   to unchecked for up to 30 s, so the start looked refused.
+
+**Decisions (2026-12-22).** "Always Allow…" adds to the *workspace*
+allowlist only. Adding to the global list is not offered. There is no
+saved-format change: a workspace keeps exactly one read/write target
+folder, because the guard, the system prompt, the sidecar and the
+saved-scripts defaults all assume one. Instead the Folders section got a
+small Add button, drop from Finder or Explorer, and folders used by other
+workspaces. The one new `config.yaml` field, `AppConfig.dialog_sizes`,
+defaults to empty and older versions ignore it.
+
+**Step 1, quick wins.** Case-insensitive name sorting. Allowed commands
+and the interpreter edited in the panel apply live
+(`ChatSession.update_coding_settings`). `McpManager` runs one launch per
+server: a second start waits for the first, and a stop during a start
+waits, then stops. A starting server shows ticked and greyed with a
+seconds counter, and a failed one shows in red.
+
+**Step 2, column buttons and folder lists.** `ColumnSplitter` puts ◀/▶
+buttons on the side handles, calling the same `_toggle_column` as the View
+menu. `PathListEdit` replaces the one-path-per-line text boxes for
+workspace sources, knowledge-base sources and the global allowed folders.
+Dialogs remember their size (`window_state.remember_dialog_size`).
+
+**Step 3, session column.** It now has compact Folders (`FolderDisplay`,
+middle-elided paths), a new `SecurityPanel` (safety mode, scripting,
+interpreter, allowed commands, all live through
+`update_coding_settings(scripting_enabled=...)` and
+`ChatSession.update_safety_mode`) and a `KnowledgePanel` with Update and
+Rebuild. Collapsed sections show a one-line summary, and
+`McpManager.start_all(on_progress=...)` names the server startup is waiting
+for. "Always Allow…" proposes a pattern with `suggest_pattern()`. For
+shells, interpreters, launchers and programs that delete, it proposes the
+exact command, and widening the pattern asks first.
+
+**Review fixes and changes to the safety model.**
+- *Several windows.* Each window keeps its own copy of the active
+  workspace, and every panel writes only its own fields over what
+  `workspaces.yaml` holds now (`update_workspace_config`). Save to
+  Workspace three-way merges the Folders and Security fields under the
+  config lock (`merge_workspace_fields`). Lists merge both sides' additions
+  and removals, and only a setting changed differently in both places is
+  asked about. Window bookkeeping writes single `config.yaml` fields
+  (`update_app_config`).
+- *Confirm mode.* A command on the allowed commands, run inside the
+  workspace's folders, now runs without asking in confirm mode too
+  (`DESIGN.md` §5). Before, listing it changed nothing. The modes are
+  labelled "Ask before changes (confirm)" and "Work without asking
+  (relaxed)", and the saved values are unchanged.
+- *Knowledge bases.* Each index records its build fingerprint (embedding
+  profile, model, chunk size, overlap) in its meta table, so a changed
+  fingerprint clears the index before ingest and two models never mix.
+  There was no schema change. Builds count files and can be cancelled, and
+  there is one build per knowledge base per process. Files under a removed
+  source are pruned, while files under an unreachable source or an
+  unlistable subfolder are kept.
+
+Step 4, renaming provider profiles and MCP servers with their references
+rewritten, is still open (`PLAN.md` §1.7).

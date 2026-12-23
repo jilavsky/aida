@@ -84,26 +84,8 @@ from a development machine.
 
 ## 3. GUI usability pass
 
-Reasoning and decisions in `PLAN.md` §1.7.
-
-### Step 1: quick wins and bugs
-
-Done on branch `feature/gui-usability-step1` (CHANGELOG `[Unreleased]`):
-forms that stretch, case-insensitive sorting, live allowed commands and
-interpreter, the MCP double-start guard and "starting…" state, and the
-reworded command "Allow for This Chat".
-
-### Step 2
-
-Done on branch `feature/gui-usability-step1` (CHANGELOG `[Unreleased]`):
-◀/▶ buttons on the splitter handles, the folder-list widget in the three
-forms, and larger, remembered dialog sizes.
-
-### Step 3: right column
-
-Done on branch `feature/gui-usability-step1` (CHANGELOG `[Unreleased]`):
-compact Folders, Security, Knowledge Bases, collapsed-header summaries,
-"Always Allow…", and the startup "waiting for MCP server…" status.
+Steps 1–3 shipped in 1.1.4 (`planning/COMPLETED.md` §17). Reasoning in
+`PLAN.md` §1.7.
 
 ### Step 4
 

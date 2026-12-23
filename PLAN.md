@@ -3,8 +3,8 @@
 **A local scientific agent workbench.** Repo `jilavsky/Aida` · import package
 `aida` · PyPI distribution `aida-workbench` · MIT · Python >= 3.11 · PySide6.
 
-**Status: 1.1.3, released 2026-11-26.** All ten phases are implemented,
-tested (2,693 tests, three OSes, CI green on all six matrix legs) and in
+**Status: 1.1.4, released 2026-12-23.** All ten phases are implemented,
+tested (2,836 tests, three OSes, CI green on all six matrix legs) and in
 daily use. This file holds **only what is not done** —
 anything ticked here has been moved to `planning/COMPLETED.md`, and
 anything shipped is dated in `CHANGELOG.md`. If you find a `[x]` below,
@@ -195,68 +195,19 @@ Contents/Paths tabs. Full analysis in
       footgun if mishandled. Re-entering the keys is the correct trade;
       the import report already lists them as runnable commands.
 
-### 1.7 GUI usability pass (decided 2026-12-22)
+### 1.7 GUI usability pass: rename for providers and MCP servers
 
-More people, and more non-expert people, now use the GUI. An evaluation of
-the main window and the configuration dialogs found three root causes behind
-most of the friction, each cheap to fix:
+Steps 1–3 shipped in 1.1.4. The evaluation, decisions and what was built
+are in `planning/COMPLETED.md` §17. What remains is step 4 (working list in
+`TODO.md` §3):
 
-1. **Dialog fields do not stretch on macOS.** `QFormLayout`'s default field
-   growth policy is style-dependent, and the macOS style's is
-   `FieldsStayAtSizeHint`; none of the GUI's forms overrode it. (Fusion,
-   which offscreen tests use, already grows fields, so tests never saw it.)
-2. **The right-hand column grew by accretion.** The "Folders" section also
-   holds the command allowlist, the interpreter and the sidecar name; it
-   mixes full-width and half-width buttons; every row carries a large
-   Remove button; paths look like headings.
-3. **Background work gives no feedback.** MCP start and knowledge-base
-   ingest already run on the bridge's loop thread, but the panels never
-   show "working". Ticking an MCP server registers it, the registration
-   refreshes the panel from the *running* set, and the box snaps back to
-   unchecked for up to 30 s: it looks refused.
-
-**Decisions (2026-12-22):**
-
-- "Allow for This Chat" on a command stays **scoped by folder** (useful, and
-  deliberately broader than the file gates), but the button says so.
-- "Always allow…" from the confirmation dialog adds to the **workspace**
-  allowlist only. Adding to the global list is not offered (maybe later).
-- **No saved-format change.** A workspace keeps exactly one read/write
-  target folder; a checkbox file tree with several read/write folders would
-  need one (guard, system prompt, sidecar and saved-scripts defaults all
-  assume one target). Instead: a small Add button, dropping a folder on the
-  panel, and recently used folders.
-- **Real rename** for providers and MCP servers, not duplicate-and-delete.
-  Users asked for it. A rename must find and rewrite every reference:
-  provider profile names in workspaces (`profile`), workflows and the saved
-  last selection; MCP server names in groups, in skill bindings, and in
-  workflow/schedule pre-approved tool names (`server__tool`). Remove gets
-  the same reference scan and says "used by: …" before deleting.
-
-**Steps**, in order (working list in `TODO.md` §3):
-
-1. Quick wins and bugs: forms that stretch; case-insensitive name sorting;
-   allowlist and interpreter edits in the panel reach the running chat and
-   mark the workspace unsaved; MCP double-start guard; MCP "starting…"
-   state in the quick panel; the reworded command "Allow for This Chat".
-2. Splitter handle buttons (◀/▶) calling the existing `_toggle_column`;
-   one reusable folder-list widget (Add… / Remove, still editable for paste
-   and `{user}`) for workspace source folders, knowledge-base source folders
-   and the global allowed folders; larger default dialog sizes, remembered.
-3. Right column restructure: a compact Folders section (header-row Add,
-   middle-elided paths with tooltips, small × buttons, sidecar name moved to
-   the workspace editor); a new **Security** section (safety mode, scripting
-   enabled, interpreter, an allowed-commands table about six rows tall with
-   the global list read-only below); a **Knowledge Bases** section (chunk
-   counts, Update / Rebuild, progress) using the bridge's existing ingest
-   signals; one-line summaries on collapsed section headers; "Always
-   allow…" on the command confirmation, prefilled with an editable pattern
-   (`git log --oneline -5` → `git log *`).
-   Added on request (2026-12-22): while a session starts, the status bar
-   and the MCP section name the MCP server startup is waiting for, with a
-   seconds counter (`McpManager.start_all(on_progress=...)`).
-4. Rename (with reference rewrite) and reference-aware Remove for provider
-   profiles and MCP servers.
+- **Real rename** for provider profiles and MCP servers, not
+  duplicate-and-delete. Users asked for it (decided 2026-12-22). A rename
+  must find and rewrite every reference: provider profile names in
+  workspaces (`profile`), in workflows and in the saved last selection;
+  MCP server names in groups, in skill bindings and in workflow and
+  schedule pre-approved tool names (`server__tool`). Remove gets the same
+  reference scan and says "used by: …" before deleting.
 
 ---
 
