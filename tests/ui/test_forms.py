@@ -70,7 +70,9 @@ def test_browse_opens_in_the_start_folder(qapp, monkeypatch, tmp_path) -> None:
         opened.append(start)
         return "", ""
 
-    monkeypatch.setattr("aida.ui.qt.security_panel.QFileDialog.getOpenFileName", _fake_dialog)
+    monkeypatch.setattr("aida.ui.qt.python_field.QFileDialog.getOpenFileName", _fake_dialog)
     panel = SecurityPanel()
-    panel._browse_button.click()
+    # Not a click: the button opens its menu in a blocking native loop.
+    panel._python_field._fill_menu()
+    panel._python_field._menu.actions()[-1].trigger()  # "Browse for a File…"
     assert opened == [str(Path(sys.executable).parent)]

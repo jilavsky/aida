@@ -23,6 +23,8 @@ from aida.config.settings import (
     save_mcp_config,
     save_providers_config,
     save_workspaces_config,
+    update_app_config,
+    update_workspace_config,
 )
 
 
@@ -1234,3 +1236,89 @@ def test_dialog_sizes_load_from_yaml_and_bad_values_fall_back():
     assert AppConfig.from_dict({"dialog_sizes": {"SettingsDialog": "760x540"}}).dialog_sizes == {}
     assert AppConfig.from_dict({"dialog_sizes": [1, 2]}).dialog_sizes == {}
     assert AppConfig.from_dict({}).dialog_sizes == {}
+
+
+# --- field-level writes: one window must not overwrite another's save ------
+
+
+def test_update_app_config_writes_only_the_given_fields(aida_home: Path):
+    """A window's bookkeeping (column widths) keeps what another window
+    saved since this one loaded (font size)."""
+    stale = load_app_config()
+    other = load_app_config()
+    other.font_size = 19
+    save_app_config(other)
+
+    stale.splitter_sizes = [1, 2, 3]
+    update_app_config({"splitter_sizes": stale.splitter_sizes})
+
+    on_disk = load_app_config()
+    assert on_disk.font_size == 19
+    assert on_disk.splitter_sizes == [1, 2, 3]
+
+
+def test_update_app_config_merges_dict_entries(aida_home: Path):
+    first = load_app_config()
+    first.dialog_sizes = {"A": [100, 100]}
+    save_app_config(first)
+
+    update_app_config(dict_entries={"dialog_sizes": {"B": [200, 150]}})
+
+    assert load_app_config().dialog_sizes == {"A": [100, 100], "B": [200, 150]}
+
+
+def test_update_app_config_rejects_unknown_fields(aida_home: Path):
+    with pytest.raises(KeyError):
+        update_app_config({"no_such_field": 1})
+
+
+def test_update_workspace_config_writes_only_the_given_fields(aida_home: Path):
+    from aida.config.settings import WorkspaceConfig
+
+    save_workspaces_config(
+        WorkspacesConfig(
+            workspaces={"w": WorkspaceConfig(name="w", system_prompt="saved", safety="confirm")}
+        )
+    )
+
+    update_workspace_config("w", {"notes": "a note"})
+
+    saved = load_workspaces_config().workspaces["w"]
+    assert saved.notes == "a note"
+    assert saved.system_prompt == "saved"
+    assert saved.safety == "confirm"
+
+
+def test_update_workspace_config_mutate_sees_the_saved_value(aida_home: Path):
+    from aida.config.settings import WorkspaceConfig
+
+    save_workspaces_config(
+        WorkspacesConfig(workspaces={"w": WorkspaceConfig(name="w", command_allowlist=["ls"])})
+    )
+
+    update_workspace_config("w", mutate=lambda ws: ws.command_allowlist.append("git status"))
+
+    assert load_workspaces_config().workspaces["w"].command_allowlist == ["ls", "git status"]
+
+
+def test_update_workspace_config_missing_workspace(aida_home: Path):
+    from aida.config.settings import WorkspaceConfig
+
+    with pytest.raises(KeyError):
+        update_workspace_config("absent", {"notes": "x"})
+
+    update_workspace_config(
+        "absent", {"notes": "x"}, if_missing=WorkspaceConfig(name="absent", system_prompt="p")
+    )
+    saved = load_workspaces_config().workspaces["absent"]
+    assert (saved.notes, saved.system_prompt) == ("x", "p")
+
+
+def test_a_new_install_starts_with_some_sections_collapsed(aida_home: Path):
+    assert load_settings().app.collapsed_panels == ["Security", "Skills", "Workspace Notes"]
+
+
+def test_an_existing_config_keeps_its_collapsed_sections(aida_home: Path):
+    aida_home.mkdir(parents=True, exist_ok=True)
+    (aida_home / "config.yaml").write_text("collapsed_panels: []\n")
+    assert load_app_config().collapsed_panels == []

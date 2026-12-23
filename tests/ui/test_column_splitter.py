@@ -53,3 +53,12 @@ def test_only_side_columns_get_a_toggle(qapp) -> None:
         splitter.addWidget(QWidget())
     with pytest.raises(ValueError):
         splitter.add_column_toggle(1, name="middle")
+
+
+def test_toggle_buttons_have_accessible_names(qapp) -> None:
+    """A screen reader has only the arrow to announce otherwise."""
+    splitter = _splitter()
+    left = splitter.handle(1)
+    assert left.button.accessibleName() == "Hide left"
+    splitter.set_column_open(0, False)
+    assert left.button.accessibleName() == "Show left"

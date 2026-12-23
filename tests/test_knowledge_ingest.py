@@ -434,3 +434,53 @@ async def test_a_file_deleted_between_discovery_and_stat_skips_only_that_file(
     assert sorted(Path(p).name for p in result.added_files) == ["a.txt", "c.txt"]
     assert len(result.skipped_files) == 1
     assert "gone.txt" in result.skipped_files[0]
+
+
+# --- progress and cancellation (the panel's "N of M files" and Cancel) ----
+
+
+@pytest.mark.asyncio
+async def test_progress_counts_only_the_files_a_pass_indexes(tmp_path: Path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    for name in ("a.md", "b.md", "c.md"):
+        (corpus / name).write_text(f"# {name}\n\ntext")
+    conn = kb_index.connect(tmp_path / "kb.db")
+    seen: list[tuple[int, int]] = []
+    await rebuild(conn, _kb(corpus), MockEmbeddings(), on_progress=lambda d, t: seen.append((d, t)))
+    assert seen == [(0, 3), (1, 3), (2, 3), (3, 3)]
+
+    time.sleep(0.01)
+    (corpus / "b.md").write_text("# b\n\nchanged")
+    os.utime(corpus / "b.md", (time.time() + 5, time.time() + 5))
+    seen.clear()
+    await update(conn, _kb(corpus), MockEmbeddings(), on_progress=lambda d, t: seen.append((d, t)))
+    assert seen == [(0, 1), (1, 1)]
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_pass_keeps_the_files_it_finished(tmp_path: Path):
+    import asyncio
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    for name in ("a.md", "b.md", "c.md"):
+        (corpus / name).write_text(f"# {name}\n\ntext")
+    conn = kb_index.connect(tmp_path / "kb.db")
+    task: asyncio.Task | None = None
+
+    def stop_after_first(done: int, _total: int) -> None:
+        if done == 1 and task is not None:
+            task.cancel()
+
+    task = asyncio.ensure_future(
+        rebuild(conn, _kb(corpus), MockEmbeddings(), on_progress=stop_after_first)
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(kb_index.indexed_source_mtimes(conn)) == 1
+
+    result = await update(conn, _kb(corpus), MockEmbeddings())
+    assert len(result.added_files) == 2  # carries on with the rest
+    conn.close()

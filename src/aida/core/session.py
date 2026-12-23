@@ -101,7 +101,7 @@ from aida.knowledge.rag.retrieval import (
     retrieve_from_active_kb,
 )
 from aida.mcp.groups import resolve_explicit, resolve_group
-from aida.mcp.manager import NAMESPACE_SEPARATOR, McpManager
+from aida.mcp.manager import McpManager, tool_name_prefix
 from aida.persistence.recorder import ConversationNotFoundError, ConversationRecorder
 from aida.persistence.store import TITLE_GENERATED, ConversationStore
 from aida.providers.base import CompletionSettings, ImageRef, Message
@@ -700,6 +700,46 @@ class ChatSession:
             f"Scripting settings applied to this chat — {len(patterns)} allowed command(s), "
             f"interpreter: {interpreter or '(default)'}"
         )
+
+    def update_global_command_allowlist(self, patterns: list[str]) -> str | None:
+        """Apply a changed global ``AppConfig.command_allowlist`` (the
+        Settings dialog) to this *running* session: the guard's allowlist
+        becomes these patterns plus the workspace's own, and the
+        ``# Python execution`` block of the system prompt is rebuilt.
+
+        Works for workspace-less chats too, where only the guard changes
+        (they have no scripting tools to describe).
+
+        Returns:
+            A one-line summary for the user, or None when nothing changed
+            or the session has no guard.
+        """
+        if self.guard is None:
+            return None
+        global_patterns = [pattern.strip() for pattern in patterns if pattern.strip()]
+        workspace = self.coding_workspace
+        full_allowlist = [*global_patterns, *(workspace.command_allowlist if workspace else [])]
+        if full_allowlist == list(self.guard.command_allowlist.patterns):
+            return None
+        # Mutated in place: every built tool holds this guard.
+        self.guard.command_allowlist = CommandAllowlist(patterns=full_allowlist)
+        if workspace is not None and workspace.scripting_enabled:
+            self._replace_context_block(
+                CODING_CONTEXT_HEADING,
+                build_coding_context_block(
+                    python_interpreter=workspace.python_interpreter,
+                    command_allowlist=full_allowlist,
+                    scripting_enabled=True,
+                ),
+            )
+            self._rebuild_system_message()
+            listing = ", ".join(full_allowlist) if full_allowlist else "none"
+            self._announce_folder_change(
+                "The user just changed the commands allowed in every workspace, "
+                f"mid-conversation. run_command runs these without asking: {listing}. "
+                "Your instructions have been updated to match."
+            )
+        return f"Allowed commands applied to this chat — {len(global_patterns)} in every workspace"
 
     def update_safety_mode(self, mode: str) -> str | None:
         """Switch this *running* session between ``"confirm"`` and
@@ -2075,7 +2115,7 @@ async def _start_session(
         for name, instructions in mcp_manager.server_instructions().items():
             extra_context_texts.append(f"# {name} — server instructions\n\n{instructions}")
         for name in mcp_manager.running_server_names:
-            count = sum(1 for t in mcp_tools if t.startswith(f"{name}{NAMESPACE_SEPARATOR}"))
+            count = sum(1 for t in mcp_tools if t.startswith(tool_name_prefix(name)))
             notices.info("mcp", f"{name}: {count} tool(s)")
             logger.debug("mcp server %r started with %d tool(s)", name, count)
         for name, error in mcp_manager.start_errors.items():

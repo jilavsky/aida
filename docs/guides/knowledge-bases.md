@@ -174,9 +174,13 @@ The **Knowledge Bases** section of the session column lists the active
 workspace's knowledge bases with their chunk counts. **Update** indexes new
 and changed files and drops deleted ones; **Rebuild** re-indexes every file
 from scratch, and asks first, since with a remote embedding profile it sends
-every file again. One build runs at a time; the section and the status bar
-say what it is doing, and the result (files added, updated, removed) is shown
-when it finishes. **Knowledge Bases…** opens the full dialog.
+every file again. One build runs at a time. While it runs, the section
+counts the files ("Updating usaxs-notes… 12 of 340 files"; an Update counts
+only new and changed files) and offers **Cancel**, which stops after the
+current file: the files already indexed stay indexed, and the next
+**Update** carries on from there. The result (files added, updated,
+removed) is shown when it finishes. **Knowledge Bases…** opens the full
+dialog, which shows the same count.
 
 (knowledge-bases-workspace)=
 ## Attaching a knowledge base to a workspace

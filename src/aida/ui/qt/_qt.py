@@ -54,6 +54,7 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
     QAbstractItemView,
     QApplication,
     QCheckBox,
@@ -101,6 +102,7 @@ from PySide6.QtWidgets import (
 )
 
 __all__ = [
+    "QAbstractItemDelegate",
     "QAbstractItemView",
     "QAction",
     "QActionGroup",

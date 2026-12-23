@@ -34,7 +34,12 @@ class ElidedLabel(QLabel):
         self._elide()
 
     def _elide(self) -> None:
-        width = max(self.width(), self.minimumWidth())
+        # The room inside the contents margins, which the session column's
+        # rows use to indent; eliding to the full width cut off the end.
+        margins = self.contentsMargins()
+        inner = self.contentsRect().width() - 2 * self.margin()
+        floor = self.minimumWidth() - margins.left() - margins.right()
+        width = max(inner, floor, 1)
         self.setText(
             self.fontMetrics().elidedText(self._full_text, Qt.TextElideMode.ElideMiddle, width)
         )

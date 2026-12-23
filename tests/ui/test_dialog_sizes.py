@@ -16,7 +16,7 @@ class _SampleDialog(QDialog):
 def memory():
     store: dict[str, list[int]] = {}
     saves: list[dict[str, list[int]]] = []
-    dialog_sizes.attach(lambda: store, lambda: saves.append(dict(store)))
+    dialog_sizes.attach(lambda: store, lambda _key, _size: saves.append(dict(store)))
     yield store, saves
     dialog_sizes.detach()
 

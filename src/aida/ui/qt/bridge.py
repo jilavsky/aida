@@ -46,7 +46,7 @@ from aida.knowledge.rag import index as kb_index
 from aida.knowledge.rag.ingest import IngestResult
 from aida.knowledge.rag.ingest import rebuild as ingest_rebuild
 from aida.knowledge.rag.ingest import update as ingest_update
-from aida.mcp.manager import NAMESPACE_SEPARATOR, McpManager
+from aida.mcp.manager import McpManager, tool_name_prefix
 from aida.mcp.server import McpServerError
 from aida.persistence.recorder import ConversationNotFoundError
 from aida.providers.base import ImageRef
@@ -177,6 +177,8 @@ class ChatBridge(QObject):
     # Knowledge base build/update (embedding calls are network I/O).
     kb_ingest_finished = Signal(str, object)  # (kb name, IngestResult)
     kb_ingest_failed = Signal(str, str)  # (kb name, error message)
+    kb_ingest_progress = Signal(str, int, int)  # (kb name, files done, files to do)
+    kb_ingest_cancelled = Signal(str, int, int)  # (kb name, files done, files to do)
     # Profile "Test" button (real network pings). Separate signals per kind:
     # the dialog refreshes chat and embedding profile lists independently.
     profile_validated = Signal(str, object)  # (profile name, ProfileValidation)
@@ -235,6 +237,8 @@ class ChatBridge(QObject):
         # Subprocess of the script run_script is running, for
         # cancel_script_run; None when nothing is running.
         self._running_script_proc: asyncio.subprocess.Process | None = None
+        # Knowledge base builds in flight, by name, for cancel_knowledge_build.
+        self._kb_builds: dict[str, concurrent.futures.Future] = {}
         self._closing = False
         self._closed = False
 
@@ -603,6 +607,20 @@ class ChatBridge(QObject):
         if summary:
             self.global_folders_applied.emit(summary)
 
+    def update_global_command_allowlist(self, patterns: list[str]) -> None:
+        """Apply Settings' new global allowed commands to the running
+        session (``ChatSession.update_global_command_allowlist``), on the
+        loop: the guard it changes is read by tool calls there. No-op with
+        no chat running: the next chat reads it from settings."""
+        if self.session is None:
+            return
+        asyncio.run_coroutine_threadsafe(
+            self._apply_security_change(
+                lambda session: session.update_global_command_allowlist(list(patterns))
+            ),
+            self._loop_thread.loop,
+        )
+
     # --- live skills ---------------------------------------------------------
 
     def update_skills(self, skill_names: list[str]) -> None:
@@ -628,11 +646,38 @@ class ChatBridge(QObject):
 
     # --- MCP server live control ------------------------------------------------
 
+    async def _session_manager(self) -> McpManager:
+        """The session's ``McpManager``, once the session has started
+        (``_await_session_start``), created if the session has none.
+
+        Raises:
+            McpServerError: This bridge is closing; a manager built now
+                would outlive it.
+        """
+        await self._await_session_start()
+        if self._closing:
+            raise McpServerError("the chat is closing")
+        return self._ensure_mcp_manager()
+
+    async def _await_session_start(self) -> None:
+        """Wait for a session still starting; return at once otherwise.
+
+        Every live MCP action waits here first: the session's
+        manager only exists once ``start_session`` returns, and one built
+        before that (``_ensure_mcp_manager``) would be replaced by it, along
+        with any server it had started. A start queued this way shows as
+        starting in the panel until it runs."""
+        start_future = self._start_future
+        if start_future is not None and not start_future.done():
+            with contextlib.suppress(Exception):
+                await asyncio.wrap_future(start_future)
+
     def _ensure_mcp_manager(self) -> McpManager:
         """Return the session's ``McpManager``, creating it on first use.
 
         A session with no MCP servers configured never builds one, so this
-        is what lets "Add Server" + "Start" work in such a session."""
+        is what lets "Add Server" + "Start" work in such a session. Called
+        through ``_session_manager``, never while the session is starting."""
         if self.mcp_manager is None:
             # Must use the shared confirm callback; McpManager's deny_all
             # default would silently refuse every confirm-flagged tool.
@@ -649,7 +694,7 @@ class ChatBridge(QObject):
         ``AgentLoop.tools``, so the running loop sees the change at once."""
         if self.session is None:
             return
-        prefix = f"{name}{NAMESPACE_SEPARATOR}"
+        prefix = tool_name_prefix(name)
         for key in [k for k in self.session.tools if k.startswith(prefix)]:
             del self.session.tools[key]
 
@@ -659,13 +704,14 @@ class ChatBridge(QObject):
         asyncio.run_coroutine_threadsafe(self._register_mcp_server(config), self._loop_thread.loop)
 
     async def _register_mcp_server(self, config: McpServerConfig) -> None:
-        self._ensure_mcp_manager().add_server_config(config)
+        (await self._session_manager()).add_server_config(config)
         self.mcp_server_status_changed.emit(config.name)
 
     def unregister_mcp_server(self, name: str) -> None:
         asyncio.run_coroutine_threadsafe(self._unregister_mcp_server(name), self._loop_thread.loop)
 
     async def _unregister_mcp_server(self, name: str) -> None:
+        await self._await_session_start()
         if self.mcp_manager is not None:
             await self.mcp_manager.remove_server_config(name)
         self._drop_server_tools_from_session(name)
@@ -677,10 +723,11 @@ class ChatBridge(QObject):
     async def _start_mcp_server(self, name: str) -> None:
         self.mcp_server_starting.emit(name)
         try:
-            new_tools = await self._ensure_mcp_manager().start_server(name)
+            new_tools = await (await self._session_manager()).start_server(name)
         except McpServerError as exc:
-            self.mcp_server_start_finished.emit(name)
-            self.mcp_server_action_failed.emit(name, str(exc))
+            # A closing bridge reports nothing: the window has moved on.
+            self._emit_unless_closing(self.mcp_server_start_finished, name)
+            self._emit_unless_closing(self.mcp_server_action_failed, name, str(exc))
             return
         self.mcp_server_start_finished.emit(name)
         if self.session is not None:
@@ -691,6 +738,7 @@ class ChatBridge(QObject):
         asyncio.run_coroutine_threadsafe(self._stop_mcp_server(name), self._loop_thread.loop)
 
     async def _stop_mcp_server(self, name: str) -> None:
+        await self._await_session_start()
         if self.mcp_manager is not None:
             await self.mcp_manager.stop_server(name)
         self._drop_server_tools_from_session(name)
@@ -703,10 +751,11 @@ class ChatBridge(QObject):
         self._drop_server_tools_from_session(name)  # its tool list may change on restart
         self.mcp_server_starting.emit(name)
         try:
-            new_tools = await self._ensure_mcp_manager().restart_server(name)
+            new_tools = await (await self._session_manager()).restart_server(name)
         except McpServerError as exc:
-            self.mcp_server_start_finished.emit(name)
-            self.mcp_server_action_failed.emit(name, str(exc))
+            # A closing bridge reports nothing: the window has moved on.
+            self._emit_unless_closing(self.mcp_server_start_finished, name)
+            self._emit_unless_closing(self.mcp_server_action_failed, name, str(exc))
             return
         self.mcp_server_start_finished.emit(name)
         if self.session is not None:
@@ -717,7 +766,7 @@ class ChatBridge(QObject):
         asyncio.run_coroutine_threadsafe(self._test_mcp_connection(config), self._loop_thread.loop)
 
     async def _test_mcp_connection(self, config: McpServerConfig) -> None:
-        result = await self._ensure_mcp_manager().test_connection(config)
+        result = await (await self._session_manager()).test_connection(config)
         self.mcp_connection_tested.emit(config.name, result)
 
     # --- provider/embedding profile validation ----------------------------------
@@ -750,18 +799,37 @@ class ChatBridge(QObject):
     ) -> None:
         """Full re-ingest of ``kb``: every file re-chunked and re-embedded.
         Takes configs rather than names so the bridge holds no ``Settings``."""
-        asyncio.run_coroutine_threadsafe(
-            self._run_kb_ingest(kb, embedding_profile, rebuild=True), self._loop_thread.loop
-        )
+        self._start_kb_build(kb, embedding_profile, rebuild=True)
 
     def update_knowledge_base(
         self, kb: KnowledgeBaseConfig, embedding_profile: EmbeddingProfile
     ) -> None:
         """Incremental re-ingest of ``kb``: only files changed since the
         last build/update are re-embedded."""
-        asyncio.run_coroutine_threadsafe(
-            self._run_kb_ingest(kb, embedding_profile, rebuild=False), self._loop_thread.loop
+        self._start_kb_build(kb, embedding_profile, rebuild=False)
+
+    def _start_kb_build(
+        self, kb: KnowledgeBaseConfig, embedding_profile: EmbeddingProfile, *, rebuild: bool
+    ) -> None:
+        future = asyncio.run_coroutine_threadsafe(
+            self._run_kb_ingest(kb, embedding_profile, rebuild=rebuild), self._loop_thread.loop
         )
+        self._kb_builds[kb.name] = future
+        future.add_done_callback(
+            lambda done, name=kb.name: (
+                self._kb_builds.pop(name, None) if self._kb_builds.get(name) is done else None
+            )
+        )
+
+    def cancel_knowledge_build(self, name: str) -> bool:
+        """Stop the build of ``name`` after the file it is on; files already
+        indexed stay indexed (``kb_ingest_cancelled`` reports how far it
+        got). Returns False when no build of ``name`` is running."""
+        future = self._kb_builds.get(name)
+        if future is None or future.done():
+            return False
+        future.cancel()
+        return True
 
     async def _run_kb_ingest(
         self, kb: KnowledgeBaseConfig, embedding_profile: EmbeddingProfile, *, rebuild: bool
@@ -772,17 +840,33 @@ class ChatBridge(QObject):
             self.kb_ingest_failed.emit(kb.name, str(exc))
             return
 
-        conn = kb_index.connect(knowledge_db_path(kb.name))
+        conn = None
+        progress = [0, 0]
+
+        def _on_progress(done: int, total: int) -> None:
+            progress[:] = [done, total]
+            self.kb_ingest_progress.emit(kb.name, done, total)
+
         try:
+            # Inside the try: an index file that cannot be opened is a failed
+            # build like any other, and must reach the user as one.
+            conn = kb_index.connect(knowledge_db_path(kb.name))
             ingest_fn = ingest_rebuild if rebuild else ingest_update
-            result: IngestResult = await ingest_fn(conn, kb, embeddings_provider)
+            result: IngestResult = await ingest_fn(
+                conn, kb, embeddings_provider, on_progress=_on_progress
+            )
+        except asyncio.CancelledError:
+            # Cancel button: every file finished so far is committed.
+            self.kb_ingest_cancelled.emit(kb.name, progress[0], progress[1])
+            raise
         except Exception as exc:  # noqa: BLE001 - a bad individual file is already handled inside ingest;
             # provider-level failures (auth, network, base_url) must reach
             # the dialog as a message, not crash the loop.
             self.kb_ingest_failed.emit(kb.name, str(exc))
             return
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
             await embeddings_provider.aclose()
 
         self.kb_ingest_finished.emit(kb.name, result)

@@ -95,7 +95,10 @@ run`, and every schedule fire go through the same policy
   workspace's allowed folders): declined by default. `--yes-in-allowed`
   approves anything *inside* the workspace's own allowed folders — it
   never widens the workspace's own safety mode, and never approves
-  anything outside those folders.
+  anything outside those folders. A shell command on the workspace's
+  allowed commands, run inside its folders, needs no flag: it runs
+  without asking in every mode. One that matches no allowed pattern is
+  always declined.
 - **MCP "confirm before run" tools**: declined by default regardless of
   `--yes-in-allowed`. Each one needs explicit, per-invocation opt-in via
   `--preapprove-tool SERVER__TOOL` (the namespaced name shown in

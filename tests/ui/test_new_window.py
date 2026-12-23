@@ -130,7 +130,7 @@ def test_closing_a_new_window_does_not_save_app_config(
 ):
     saved = []
     monkeypatch.setattr(
-        "aida.ui.qt.main_window.save_app_config", lambda cfg, *a, **k: saved.append(cfg)
+        "aida.ui.qt.main_window.update_app_config", lambda *a, **k: saved.append((a, k))
     )
     # Only saves made by closeEvent count: session start legitimately saves
     # the last workspace/profile in both kinds of window.

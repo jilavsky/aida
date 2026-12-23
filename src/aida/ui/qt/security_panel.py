@@ -12,35 +12,34 @@ below it, read-only.
 
 from __future__ import annotations
 
+from aida.config.paths import normalize_pasted_path
 from aida.ui.qt._qt import (
+    QAbstractItemDelegate,
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QFileDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
     QSizePolicy,
     Qt,
+    QTimer,
     QToolButton,
     QVBoxLayout,
     QWidget,
     Signal,
 )
-from aida.ui.qt.forms import python_browse_start
+from aida.ui.qt.forms import fill_safety_mode_combo, safety_mode_of, select_safety_mode
+from aida.ui.qt.python_field import PythonInterpreterField
+
+#: The safety mode in the collapsed section's one-line summary.
+SAFETY_MODE_SHORT = {"confirm": "asks before changes", "relaxed": "relaxed, no asking"}
 
 #: Rows of the allowed-commands list visible without scrolling.
 COMMAND_ROWS_VISIBLE = 5
-
-SAFETY_MODE_TOOLTIPS = {
-    "confirm": "Ask before every write or delete, even inside the workspace's folders.",
-    "relaxed": "Write and delete inside the workspace's folders without asking; "
-    "anything outside them still asks.",
-}
 
 
 class _CommandList(QListWidget):
@@ -79,12 +78,8 @@ class SecurityPanel(QGroupBox):
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Safety mode:", self))
         self._mode_combo = QComboBox(self)
-        for mode, tooltip in SAFETY_MODE_TOOLTIPS.items():
-            self._mode_combo.addItem(mode)
-            self._mode_combo.setItemData(
-                self._mode_combo.count() - 1, tooltip, Qt.ItemDataRole.ToolTipRole
-            )
-        self._mode_combo.currentTextChanged.connect(self._on_mode_changed)
+        fill_safety_mode_combo(self._mode_combo, "confirm")
+        self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         mode_row.addWidget(self._mode_combo)
         mode_row.addStretch(1)
         layout.addLayout(mode_row)
@@ -97,16 +92,15 @@ class SecurityPanel(QGroupBox):
         layout.addWidget(self._scripting_check)
 
         interpreter_row = QHBoxLayout()
-        interpreter_row.addWidget(QLabel("Python:", self))
-        self._interpreter_edit = QLineEdit(self)
-        self._interpreter_edit.setPlaceholderText("(the Python AIDA runs under)")
+        python_label = QLabel("Python:", self)
+        interpreter_row.addWidget(python_label, 0, Qt.AlignmentFlag.AlignTop)
+        self._python_field = PythonInterpreterField(parent=self)
+        self._interpreter_edit = self._python_field.edit
+        self._choose_button = self._python_field.choose_button
         self._interpreter_edit.setToolTip("The Python executable run_python_script uses.")
         self._interpreter_edit.editingFinished.connect(self._on_interpreter_edited)
-        interpreter_row.addWidget(self._interpreter_edit, stretch=1)
-        self._browse_button = QToolButton(self)
-        self._browse_button.setText("Browse…")
-        self._browse_button.clicked.connect(self._on_browse_interpreter)
-        interpreter_row.addWidget(self._browse_button)
+        self._python_field.path_chosen.connect(self._on_interpreter_chosen)
+        interpreter_row.addWidget(self._python_field, stretch=1)
         layout.addLayout(interpreter_row)
 
         commands_header = QHBoxLayout()
@@ -143,6 +137,11 @@ class SecurityPanel(QGroupBox):
         )
         self._command_list.itemChanged.connect(self._on_command_edited)
         self._command_list.delete_pressed.connect(self._on_remove_commands)
+        # A row left blank, or edited into a copy of another, is tidied once
+        # its editor closes.
+        self._command_list.itemDelegate().closeEditor.connect(
+            lambda *_args: QTimer.singleShot(0, self._tidy_command_rows)
+        )
         layout.addWidget(self._command_list)
 
         self._global_label = QLabel("", self)
@@ -155,7 +154,7 @@ class SecurityPanel(QGroupBox):
         self._unsaved_label.setWordWrap(True)
         save_row.addWidget(self._unsaved_label, stretch=1)
         self._save_button = QPushButton("Save to Workspace", self)
-        self._save_button.clicked.connect(self.save_to_workspace_requested.emit)
+        self._save_button.clicked.connect(self._on_save_clicked)
         # Natural width, right-aligned, like every panel button in the column.
         self._save_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         save_row.addWidget(
@@ -196,21 +195,35 @@ class SecurityPanel(QGroupBox):
                 widget.blockSignals(False)
         self._interpreter_edit.setText(self._interpreter)
         self._refresh_command_rows()
-        self._global_label.setText(
-            "Also allowed in every workspace (Settings): " + ", ".join(global_allowlist)
-            if global_allowlist
-            else ""
-        )
-        self._global_label.setVisible(bool(global_allowlist))
+        self.set_global_allowlist(global_allowlist)
         self._update_enabled()
+
+    def set_global_allowlist(self, patterns: list[str]) -> None:
+        """Show the commands allowed in every workspace (Settings)."""
+        self._global_label.setText(
+            "Also allowed in every workspace (Settings): " + ", ".join(patterns) if patterns else ""
+        )
+        self._global_label.setVisible(bool(patterns))
+
+    def commit_pending_edits(self) -> None:
+        """Report an interpreter path or command row still being typed.
+
+        Their edits are reported when the field loses focus, and on macOS
+        clicking a button does not take focus, so a save handler calls this
+        first."""
+        if self._command_list.state() == QAbstractItemView.State.EditingState:
+            index = self._command_list.currentIndex()
+            editor = self._command_list.indexWidget(index) if index.isValid() else None
+            if editor is not None:
+                self._command_list.commitData(editor)
+                self._command_list.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        self._on_interpreter_edited()
 
     def set_safety_mode(self, mode: str) -> None:
         """Select ``mode`` without emitting (used to undo a cancelled change)."""
         blocked = self._mode_combo.blockSignals(True)
         try:
-            index = self._mode_combo.findText(mode)
-            self._mode_combo.setCurrentIndex(max(index, 0))
-            self._mode_combo.setToolTip(SAFETY_MODE_TOOLTIPS.get(mode, ""))
+            select_safety_mode(self._mode_combo, mode)
         finally:
             self._mode_combo.blockSignals(blocked)
 
@@ -237,7 +250,8 @@ class SecurityPanel(QGroupBox):
 
     @property
     def safety_mode(self) -> str:
-        return self._mode_combo.currentText()
+        """The config word, ``confirm`` or ``relaxed``."""
+        return safety_mode_of(self._mode_combo)
 
     @property
     def scripting_enabled(self) -> bool:
@@ -253,11 +267,12 @@ class SecurityPanel(QGroupBox):
 
     def summary(self) -> str:
         """One line for the collapsed section header."""
+        mode = SAFETY_MODE_SHORT.get(self.safety_mode, self.safety_mode)
         if not self.scripting_enabled:
-            return f"{self.safety_mode} · no scripts"
+            return f"{mode} · no scripts"
         count = len(self._patterns)
         noun = "command" if count == 1 else "commands"
-        return f"{self.safety_mode} · {count} allowed {noun}"
+        return f"{mode} · {count} allowed {noun}"
 
     # --- internals ---------------------------------------------------------
 
@@ -275,8 +290,7 @@ class SecurityPanel(QGroupBox):
     def _update_enabled(self) -> None:
         enabled = self._scripting_check.isChecked()
         for widget in (
-            self._interpreter_edit,
-            self._browse_button,
+            self._python_field,
             self._command_list,
             self._add_command_button,
             self._remove_command_button,
@@ -291,8 +305,9 @@ class SecurityPanel(QGroupBox):
         )
         return list(dict.fromkeys(text for text in texts if text))
 
-    def _on_mode_changed(self, mode: str) -> None:
-        self._mode_combo.setToolTip(SAFETY_MODE_TOOLTIPS.get(mode, ""))
+    def _on_mode_changed(self, _index: int) -> None:
+        mode = self.safety_mode
+        select_safety_mode(self._mode_combo, mode)  # refreshes the tooltip
         self.safety_mode_changed.emit(mode)
 
     def _on_scripting_toggled(self, checked: bool) -> None:
@@ -300,22 +315,41 @@ class SecurityPanel(QGroupBox):
         self.scripting_enabled_changed.emit(checked)
 
     def _on_add_command(self) -> None:
-        self._command_list.blockSignals(True)
-        try:
-            item = QListWidgetItem("", self._command_list)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
-        finally:
-            self._command_list.blockSignals(False)
+        item = self._blank_row()
+        if item is None:
+            self._command_list.blockSignals(True)
+            try:
+                item = QListWidgetItem("", self._command_list)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+            finally:
+                self._command_list.blockSignals(False)
         self._command_list.setCurrentItem(item)
         self._command_list.editItem(item)
 
+    def _blank_row(self) -> QListWidgetItem | None:
+        for row in range(self._command_list.count()):
+            item = self._command_list.item(row)
+            if not item.text().strip():
+                return item
+        return None
+
     def _on_command_edited(self, _item: QListWidgetItem) -> None:
         rows = self._rows()
-        if rows == self._patterns:
+        if rows != self._patterns:
+            self._patterns = rows
+            self._remove_command_button.setEnabled(bool(rows))
+            self.command_allowlist_changed.emit(list(rows))
+        if self._command_list.state() != QAbstractItemView.State.EditingState:
+            self._tidy_command_rows()
+
+    def _tidy_command_rows(self) -> None:
+        """Show one row per allowed pattern: drop blank rows and duplicates
+        an edit left behind. Waits while a row is being edited."""
+        if self._command_list.state() == QAbstractItemView.State.EditingState:
             return
-        self._patterns = rows
-        self._remove_command_button.setEnabled(bool(rows))
-        self.command_allowlist_changed.emit(list(rows))
+        shown = [self._command_list.item(row).text() for row in range(self._command_list.count())]
+        if shown != self._patterns:
+            self._refresh_command_rows()
 
     def _on_remove_commands(self) -> None:
         selected = self._command_list.selectedItems() or (
@@ -331,20 +365,25 @@ class SecurityPanel(QGroupBox):
             self._patterns = rows
             self.command_allowlist_changed.emit(list(rows))
 
+    def _on_save_clicked(self) -> None:
+        self.commit_pending_edits()
+        self.save_to_workspace_requested.emit()
+
     def _on_interpreter_edited(self) -> None:
-        text = self._interpreter_edit.text().strip()
+        # Quotes, shell escapes and file:// from a pasted path are removed,
+        # as the workspace editor does when it saves.
+        text = normalize_pasted_path(self._interpreter_edit.text())
+        if text != self._interpreter_edit.text():
+            self._interpreter_edit.setText(text)
         if text == self._interpreter:
             return
         self._interpreter = text
         self.python_interpreter_changed.emit(text)
 
-    def _on_browse_interpreter(self) -> None:
-        path, _filter = QFileDialog.getOpenFileName(
-            self, "Python Interpreter", python_browse_start(self._interpreter)
-        )
-        if not path:
+    def _on_interpreter_chosen(self, path: str) -> None:
+        """Browse… or the found-environments menu filled the field."""
+        if path == self._interpreter:
             return
-        self._interpreter_edit.setText(path)
         self._interpreter = path
         self.python_interpreter_changed.emit(path)
 

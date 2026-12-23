@@ -12,23 +12,30 @@ know about both the GUI and the session/config layers at once.
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 
 from aida.ui.qt._qt import (
     QCheckBox,
     QComboBox,
+    QDesktopServices,
     QFileDialog,
     QGridLayout,
     QGroupBox,
+    QGuiApplication,
     QHBoxLayout,
     QLabel,
     QMenu,
+    QPalette,
     QPushButton,
+    QSize,
     QSizePolicy,
+    QStyle,
     Qt,
     QTimer,
     QToolButton,
+    QUrl,
     QVBoxLayout,
     QWidget,
     Signal,
@@ -45,8 +52,60 @@ NO_WORKSPACE_LABEL = "(no workspace)"
 MCP_PANEL_COLUMNS = 2
 
 #: Text colour of an MCP server whose last start failed (the status-bar
-#: scheduler warning uses the same red).
+#: scheduler warning uses the same red), and the lighter red used on a dark
+#: palette, where the first has too little contrast to read.
 FAILED_SERVER_COLOR = "#b00020"
+FAILED_SERVER_COLOR_DARK = "#ff6b6b"
+
+
+def failed_server_color(widget: QWidget) -> str:
+    """The failed-server red that reads on ``widget``'s background."""
+    dark = widget.palette().color(QPalette.ColorRole.Window).lightness() < 128
+    return FAILED_SERVER_COLOR_DARK if dark else FAILED_SERVER_COLOR
+
+
+def _menu_text(text: str) -> str:
+    """``text`` as a menu or button label: a single ``&`` would otherwise
+    mark a keyboard shortcut and disappear (``R&D`` showing as ``RD``)."""
+    return text.replace("&", "&&")
+
+
+class _ServerCheckBox(QCheckBox):
+    """A server's checkbox whose name is shortened in the middle when the
+    column is narrow, rather than widening the column; the full name is
+    in the tooltip."""
+
+    def __init__(self, name: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.full_name = name
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        # The whole name until the layout gives the box its width.
+        self.setText(_menu_text(name))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(self._indicator_width() + self.fontMetrics().horizontalAdvance("…") * 3, 0)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().sizeHint()
+        width = self._indicator_width() + self.fontMetrics().horizontalAdvance(self.full_name)
+        return QSize(width + 4, hint.height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._elide()
+
+    def _indicator_width(self) -> int:
+        style = self.style()
+        return style.pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth, None, self) + (
+            style.pixelMetric(QStyle.PixelMetric.PM_CheckBoxLabelSpacing, None, self)
+        )
+
+    def _elide(self) -> None:
+        available = self.width() - self._indicator_width() - 4
+        shown = self.fontMetrics().elidedText(
+            self.full_name, Qt.TextElideMode.ElideMiddle, max(available, 1)
+        )
+        self.setText(_menu_text(shown))
 
 
 class UserSelector(QWidget):
@@ -220,9 +279,63 @@ class ProfileSelector(QWidget):
             self.profile_changed.emit(text)
 
 
+#: The file manager's name, for "Open in …".
+FILE_MANAGER_NAME = {"darwin": "Finder", "win32": "Explorer"}.get(sys.platform, "File Manager")
+
+#: Shown before a folder that cannot be reached now.
+UNREACHABLE_MARK = "⚠ "
+
+
+def folder_is_unreachable(path: str) -> bool:
+    """True when ``path`` names no folder that can be opened now (an
+    unmounted share, a typo). A path with a ``{user}`` placeholder names a
+    different folder per user and is never marked."""
+    if not path or "{" in path:
+        return False
+    try:
+        return not Path(path).expanduser().is_dir()
+    except OSError:
+        return True
+
+
+def folder_menu(path: str, parent: QWidget) -> QMenu:
+    """The right-click menu of a folder in the Folders section: open it in
+    the file manager, copy its path."""
+    menu = QMenu(parent)
+    open_action = menu.addAction(f"Open in {FILE_MANAGER_NAME}")
+    open_action.setEnabled(not folder_is_unreachable(path) and "{" not in path)
+    open_action.triggered.connect(
+        lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).expanduser())))
+    )
+    menu.addAction("Copy Path").triggered.connect(lambda: QGuiApplication.clipboard().setText(path))
+    return menu
+
+
+def _show_folder(label: ElidedLabel, path: str) -> None:
+    """Put ``path`` in ``label``, marked when it cannot be reached now."""
+    if folder_is_unreachable(path):
+        label.set_full_text(UNREACHABLE_MARK + path)
+        label.setToolTip(f"{path}\nNot reachable now: no such folder, or its drive is not mounted.")
+    else:
+        label.set_full_text(path)
+
+
+def _attach_folder_menu(widget: QWidget, path_of) -> None:
+    """Right-click on ``widget`` shows ``folder_menu`` for ``path_of()``."""
+    widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+    def _popup(position) -> None:
+        path = path_of()
+        if path:
+            folder_menu(path, widget).popup(widget.mapToGlobal(position))
+
+    widget.customContextMenuRequested.connect(_popup)
+
+
 class _RemovableFolderRow(QWidget):
     """One source-folder row: the path, shortened in the middle to fit the
-    column (full path as tooltip), and a small × that removes it."""
+    column (full path as tooltip, marked when unreachable), a small × that
+    removes it, and a right-click menu (open, copy path)."""
 
     remove_requested = Signal(str)
 
@@ -231,11 +344,15 @@ class _RemovableFolderRow(QWidget):
         self.path = path
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 0, 0, 0)
-        layout.addWidget(ElidedLabel(path, self), stretch=1)
+        self.label = ElidedLabel("", self)
+        _show_folder(self.label, path)
+        layout.addWidget(self.label, stretch=1)
+        _attach_folder_menu(self, lambda: self.path)
         remove_button = QToolButton(self)
         remove_button.setText("✕")
         remove_button.setAutoRaise(True)
         remove_button.setToolTip(f"Remove {path} from the source folders")
+        remove_button.setAccessibleName(f"Remove source folder {path}")
         remove_button.clicked.connect(lambda: self.remove_requested.emit(self.path))
         layout.addWidget(remove_button)
 
@@ -319,6 +436,7 @@ class FolderDisplay(QGroupBox):
         layout.addLayout(target_header)
         self._target_label = ElidedLabel("(none)", self)
         self._target_label.setContentsMargins(12, 0, 0, 0)
+        _attach_folder_menu(self._target_label, lambda: self._target_folder or "")
         layout.addWidget(self._target_label)
 
         save_row = QHBoxLayout()
@@ -344,7 +462,10 @@ class FolderDisplay(QGroupBox):
     def set_folders(self, *, source_folders: list[str], target_folder: str | None) -> None:
         self._source_folders = list(source_folders)
         self._target_folder = target_folder
-        self._target_label.set_full_text(target_folder or "(none)")
+        if target_folder:
+            _show_folder(self._target_label, target_folder)
+        else:
+            self._target_label.set_full_text("(none)")
         self._refresh_source_rows()
 
     def set_suggested_folders(self, folders: list[str]) -> None:
@@ -414,7 +535,7 @@ class FolderDisplay(QGroupBox):
             heading = self._add_source_menu.addAction("Used in other workspaces:")
             heading.setEnabled(False)
             for folder in offered:
-                action = self._add_source_menu.addAction(folder)
+                action = self._add_source_menu.addAction(_menu_text(folder))
                 action.triggered.connect(
                     lambda _checked=False, f=folder: self.add_source_folders([f])
                 )
@@ -491,6 +612,8 @@ class McpQuickPanel(QGroupBox):
     enabled_servers_changed = Signal(list)
     server_start_requested = Signal(str)  # server name — user checked the box
     server_stop_requested = Signal(str)  # server name — user unchecked the box
+    server_restart_requested = Signal(str)  # right-click ▸ Restart
+    server_details_requested = Signal(str, str)  # (server name, dialog tab) — right-click
     manage_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -510,7 +633,16 @@ class McpQuickPanel(QGroupBox):
         # button sit.
         self._grid = QGridLayout()
         self._layout.addLayout(self._grid)
-        self._checkboxes: dict[str, QCheckBox] = {}
+        self._checkboxes: dict[str, _ServerCheckBox] = {}
+        self._running: set[str] = set()
+        self._failed: dict[str, str] = {}
+        # One line below the grid says which servers are starting and for
+        # how long: in each checkbox it would widen the grid past the column.
+        self._starting_label = QLabel("", self)
+        self._starting_label.setWordWrap(True)
+        self._starting_label.setEnabled(False)  # greyed: a status, not a control
+        self._starting_label.setVisible(False)
+        self._layout.addWidget(self._starting_label)
         # A start can take up to the server's startup timeout (30 s by
         # default). Without a visible state the box looks refused, so a
         # starting server shows "starting… N s", ticking once a second.
@@ -546,8 +678,9 @@ class McpQuickPanel(QGroupBox):
         correctly too.
 
         ``starting`` servers are shown ticked, disabled and labelled with
-        the seconds spent starting; ``failed`` maps a server to its last
-        start error, shown in red with the error as the tooltip."""
+        the seconds spent starting (on a line below the grid); ``failed``
+        maps a server to its last start error, shown in red with the error
+        as the tooltip."""
         self._group_label.setText(f"Group: {group_name or '(none)'}")
         while self._grid.count():
             item = self._grid.takeAt(0)
@@ -559,6 +692,8 @@ class McpQuickPanel(QGroupBox):
         enabled_set = set(enabled)
         starting_set = set(starting or []) - enabled_set
         failed = failed or {}
+        self._running = enabled_set
+        self._failed = {name: error for name, error in failed.items() if name not in enabled_set}
         now = time.monotonic()
         self._starting_since = {
             name: self._starting_since.get(name, now) for name in sorted(starting_set)
@@ -569,7 +704,7 @@ class McpQuickPanel(QGroupBox):
         # which is exactly what makes a long list hard to scan.
         rows = (len(server_names) + MCP_PANEL_COLUMNS - 1) // MCP_PANEL_COLUMNS
         for index, name in enumerate(server_names):
-            checkbox = QCheckBox(name, self)
+            checkbox = _ServerCheckBox(name, self)
             checkbox.blockSignals(True)
             checkbox.setChecked(name in enabled_set or name in starting_set)
             checkbox.blockSignals(False)
@@ -579,9 +714,17 @@ class McpQuickPanel(QGroupBox):
                     f"Starting {name}: waiting for it to answer, until it does or times out."
                 )
             elif name in failed and name not in enabled_set:
-                checkbox.setStyleSheet(f"color: {FAILED_SERVER_COLOR};")
+                checkbox.setStyleSheet(f"color: {failed_server_color(self)};")
                 checkbox.setToolTip(f"Last start failed — tick to try again.\n\n{failed[name]}")
+            if not checkbox.toolTip():
+                checkbox.setToolTip(name)
             checkbox.toggled.connect(lambda checked, name=name: self._on_toggle(name, checked))
+            checkbox.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            checkbox.customContextMenuRequested.connect(
+                lambda position, name=name, box=checkbox: self.server_menu(name).popup(
+                    box.mapToGlobal(position)
+                )
+            )
             self._grid.addWidget(checkbox, index % rows, index // rows)
             self._checkboxes[name] = checkbox
         self._update_starting_labels()
@@ -596,10 +739,41 @@ class McpQuickPanel(QGroupBox):
 
     def _update_starting_labels(self) -> None:
         now = time.monotonic()
+        parts = []
         for name, since in self._starting_since.items():
+            seconds = int(now - since)
+            parts.append(f"{name} {seconds} s")
             checkbox = self._checkboxes.get(name)
             if checkbox is not None:
-                checkbox.setText(f"{name} — starting… {int(now - since)} s")
+                checkbox.setToolTip(
+                    f"Starting {name} for {seconds} s: waiting for it to answer, "
+                    "until it does or times out."
+                )
+        self._starting_label.setText("Starting: " + ", ".join(parts) if parts else "")
+        self._starting_label.setVisible(bool(parts))
+
+    def server_menu(self, name: str) -> QMenu:
+        """A server's right-click menu: Restart (a running or failed
+        server), its error or its tool-call log in the MCP Servers dialog,
+        and Copy Error for a server whose last start failed."""
+        menu = QMenu(self)
+        starting = name in self._starting_since
+        restart = menu.addAction("Restart")
+        restart.setEnabled(not starting and (name in self._running or name in self._failed))
+        restart.triggered.connect(lambda: self.server_restart_requested.emit(name))
+        if name in self._failed:
+            menu.addAction("Show Error…").triggered.connect(
+                lambda: self.server_details_requested.emit(name, "Details")
+            )
+        menu.addAction("Show Log…").triggered.connect(
+            lambda: self.server_details_requested.emit(name, "Log")
+        )
+        copy = menu.addAction("Copy Error")
+        copy.setEnabled(name in self._failed)
+        copy.triggered.connect(
+            lambda: QGuiApplication.clipboard().setText(self._failed.get(name, ""))
+        )
+        return menu
 
     def enabled_servers(self) -> list[str]:
         return [name for name, box in self._checkboxes.items() if box.isChecked()]

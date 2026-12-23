@@ -14,6 +14,8 @@ The widget returns the paths as typed; each form still cleans pasted text
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from aida.ui.qt._qt import (
     QAbstractItemView,
     QFileDialog,
@@ -40,8 +42,10 @@ class _PathList(QListWidget):
     paths_pasted = Signal(list)
     delete_pressed = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, accept_files: bool = False) -> None:
         super().__init__(parent)
+        #: Whether dropped files are taken, or only dropped folders.
+        self.accept_files = accept_files
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -78,6 +82,8 @@ class _PathList(QListWidget):
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt override
         urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
         paths = [url.toLocalFile() for url in urls if url.isLocalFile()]
+        if not self.accept_files:
+            paths = [path for path in paths if Path(path).is_dir()]
         if paths:
             self.paths_pasted.emit(paths)
             event.acceptProposedAction()
@@ -90,8 +96,9 @@ class PathListEdit(QWidget):
 
     Args:
         paths: Initial rows.
-        allow_files: Also offer **Add Files…**, for lists that take
-            individual files as well as folders.
+        allow_files: Also offer **Add Files…** and take dropped files, for
+            lists that take individual files as well as folders. Without
+            it only dropped folders are added.
         visible_rows: Rows shown without scrolling.
         parent: Parent widget.
     """
@@ -110,7 +117,7 @@ class PathListEdit(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        self._list = _PathList(self)
+        self._list = _PathList(self, accept_files=allow_files)
         self._list.paths_pasted.connect(self.add_paths)
         self._list.delete_pressed.connect(self._on_remove)
         self._list.itemChanged.connect(lambda _item: self.changed.emit())

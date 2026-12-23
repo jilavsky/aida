@@ -40,3 +40,19 @@ def test_empty_workspace_says_where_to_add_one(qapp) -> None:
     panel.set_knowledge_bases([])
     assert not panel._empty_label.isHidden()
     assert panel.summary() == "none"
+
+
+def test_busy_panel_shows_progress_and_offers_cancel(qapp) -> None:
+    panel = KnowledgePanel()
+    panel.set_knowledge_bases([("notes", 0)])
+    cancelled: list[bool] = []
+    panel.cancel_requested.connect(lambda: cancelled.append(True))
+    panel.set_busy(True, "Updating notes…")
+    assert panel._cancel_button.isVisibleTo(panel)
+    panel.set_progress(12, 340)
+    assert panel._status_label.text() == "Updating notes… 12 of 340 files"
+    panel._cancel_button.click()
+    assert cancelled == [True]
+    assert panel._cancel_button.isEnabled() is False
+    panel.set_busy(False, "done")
+    assert not panel._cancel_button.isVisibleTo(panel)

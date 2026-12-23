@@ -105,14 +105,19 @@ class DialogSizeMemory:
 
     def __init__(self) -> None:
         self._get_sizes: Callable[[], dict[str, list[int]]] | None = None
-        self._on_change: Callable[[], None] | None = None
+        self._on_change: Callable[[str, list[int]], None] | None = None
 
     def attach(
-        self, get_sizes: Callable[[], dict[str, list[int]]], on_change: Callable[[], None]
+        self,
+        get_sizes: Callable[[], dict[str, list[int]]],
+        on_change: Callable[[str, list[int]], None],
     ) -> None:
         """Connect the store: ``get_sizes`` returns the live mapping (read on
-        every use, so a reloaded config is honoured) and ``on_change`` saves
-        it after a dialog closes at a new size."""
+        every use, so a reloaded config is honoured) and ``on_change(key,
+        size)`` is called after a dialog closes at a new size, which is
+        already in the mapping by then. It runs while the dialog is closing,
+        before the code that opened it has saved anything, so it must not
+        write config at once (``MainWindow`` defers the write)."""
         self._get_sizes = get_sizes
         self._on_change = on_change
 
@@ -139,7 +144,7 @@ class DialogSizeMemory:
             return
         sizes[key] = size
         if self._on_change is not None:
-            self._on_change()
+            self._on_change(key, size)
 
 
 def _fit_to_screen(dialog: QDialog, size: QSize) -> QSize:

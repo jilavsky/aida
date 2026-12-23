@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -251,17 +252,37 @@ async def _ingest_file(
     return len(chunks)
 
 
+#: ``on_progress(done, total)``: files (re-)indexed so far, of those this
+#: pass has to (re-)index. Unchanged files an update skips are not counted.
+IngestProgress = Callable[[int, int], None]
+
+
+def _report_progress(on_progress: IngestProgress | None, done: int, total: int) -> None:
+    if on_progress is None:
+        return
+    try:
+        on_progress(done, total)
+    except Exception:  # a display hook must never break a build
+        logger.exception("knowledge base progress callback failed")
+
+
 async def _run_ingest(
     conn: sqlite3.Connection,
     kb: KnowledgeBaseConfig,
     embeddings_provider: EmbeddingsProvider,
     *,
     force: bool,
+    on_progress: IngestProgress | None = None,
 ) -> IngestResult:
+    """One pass. Each file is committed on its own, so a pass cancelled
+    between files (``asyncio`` cancellation, the GUI's Cancel) leaves every
+    file it finished indexed and the rest as they were; the next Update
+    carries on from there. Pruning happens only at the end of a full pass."""
     result = IngestResult()
     result.missing_folders = _missing_source_folders(kb.source_folders)
     indexed_mtimes = kb_index.indexed_source_mtimes(conn)
     seen_paths: set[str] = set()
+    to_index: list[tuple[Path, bool]] = []
 
     discovered, enumerated_roots = _discover_files(kb.source_folders)
     for path in discovered:
@@ -284,7 +305,12 @@ async def _run_ingest(
         seen_paths.add(key)
         if not force and already_indexed and indexed_mtimes[key] == mtime:
             continue  # unchanged since the last build/update — skip re-embedding it
+        to_index.append((path, already_indexed))
 
+    total = len(to_index)
+    _report_progress(on_progress, 0, total)
+    for done, (path, already_indexed) in enumerate(to_index, start=1):
+        key = str(path)
         try:
             count = await _ingest_file(conn, path, kb=kb, embeddings_provider=embeddings_provider)
         except Exception as exc:  # noqa: BLE001 - one bad file must not abort a pass over many
@@ -296,10 +322,12 @@ async def _run_ingest(
             # aida.core.agent.AgentLoop._run_turns already documents for
             # tool calls applies here across potentially hundreds of files.
             result.skipped_files.append(f"{key}: {exc}")
+            _report_progress(on_progress, done, total)
             continue
 
         (result.updated_files if already_indexed else result.added_files).append(key)
         result.chunk_count += count
+        _report_progress(on_progress, done, total)
 
     # Prune only what this pass could actually *confirm* is gone.
     #
@@ -337,26 +365,38 @@ async def _run_ingest(
 
 
 async def rebuild(
-    conn: sqlite3.Connection, kb: KnowledgeBaseConfig, embeddings_provider: EmbeddingsProvider
+    conn: sqlite3.Connection,
+    kb: KnowledgeBaseConfig,
+    embeddings_provider: EmbeddingsProvider,
+    *,
+    on_progress: IngestProgress | None = None,
 ) -> IngestResult:
     """Full re-ingest: every discovered file is (re-)chunked and
     (re-)embedded regardless of whether its mtime already matches the
-    index, and anything indexed but no longer discovered is pruned."""
-    return await _run_ingest(conn, kb, embeddings_provider, force=True)
+    index, and anything indexed but no longer discovered is pruned.
+    ``on_progress(done, total)`` is called before the first file and after
+    each one."""
+    return await _run_ingest(conn, kb, embeddings_provider, force=True, on_progress=on_progress)
 
 
 async def update(
-    conn: sqlite3.Connection, kb: KnowledgeBaseConfig, embeddings_provider: EmbeddingsProvider
+    conn: sqlite3.Connection,
+    kb: KnowledgeBaseConfig,
+    embeddings_provider: EmbeddingsProvider,
+    *,
+    on_progress: IngestProgress | None = None,
 ) -> IngestResult:
     """Incremental re-ingest: a file whose mtime matches what's already
     indexed is skipped entirely (no re-embedding cost); new/changed files
-    are (re-)ingested; files no longer discovered are pruned."""
-    return await _run_ingest(conn, kb, embeddings_provider, force=False)
+    are (re-)ingested; files no longer discovered are pruned.
+    ``on_progress(done, total)`` counts only the files that need indexing."""
+    return await _run_ingest(conn, kb, embeddings_provider, force=False, on_progress=on_progress)
 
 
 __all__ = [
     "EMBED_BATCH_SIZE",
     "INGESTIBLE_SUFFIXES",
+    "IngestProgress",
     "IngestResult",
     "normalize_source_folder",
     "rebuild",

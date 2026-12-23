@@ -1583,6 +1583,28 @@ async def test_allowed_command_added_mid_session_is_allowed_immediately(
 
 
 @pytest.mark.asyncio
+async def test_global_allowed_commands_changed_mid_session_apply_immediately(
+    monkeypatch, aida_home: Path, records_home: Path, tmp_path: Path
+):
+    """Settings' allowed commands reach the running chat, on top of the
+    workspace's own, and the system prompt lists them."""
+    session = await _coding_session(monkeypatch, tmp_path, command_allowlist=["git status"])
+    try:
+        assert session.guard.command_allowlist.is_allowed("pwd") is False
+
+        summary = session.update_global_command_allowlist(["pwd"])
+
+        assert summary is not None
+        assert session.guard.command_allowlist.is_allowed("pwd") is True
+        assert session.guard.command_allowlist.is_allowed("git status") is True
+        assert session.guard.command_allowlist.is_allowed("ls") is False
+        assert "- pwd" in session.messages[0].content
+        assert session.update_global_command_allowlist(["pwd"]) is None
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_interpreter_changed_mid_session_rebuilds_the_script_tool(
     monkeypatch, aida_home: Path, records_home: Path, tmp_path: Path
 ):

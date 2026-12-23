@@ -14,7 +14,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from aida.ui.qt._qt import QFormLayout, QWidget
+from aida.ui.qt._qt import QComboBox, QFormLayout, Qt, QWidget
+from aida.workspace.safety import SAFETY_MODE_DESCRIPTIONS, SAFETY_MODE_LABELS
 
 
 def form_layout(parent: QWidget | None = None) -> QFormLayout:
@@ -55,4 +56,36 @@ def python_browse_start(current: str | None) -> str:
     return str(Path(sys.executable).parent)
 
 
-__all__ = ["form_layout", "python_browse_start"]
+def fill_safety_mode_combo(combo: QComboBox, current: str) -> None:
+    """Fill ``combo`` with the safety modes, by their long names
+    (``SAFETY_MODE_LABELS``), and select ``current``. Each item's data is
+    the config word, which ``safety_mode_of`` returns."""
+    combo.clear()
+    for mode, label in SAFETY_MODE_LABELS.items():
+        combo.addItem(label, mode)
+        combo.setItemData(
+            combo.count() - 1, SAFETY_MODE_DESCRIPTIONS[mode], Qt.ItemDataRole.ToolTipRole
+        )
+    select_safety_mode(combo, current)
+
+
+def select_safety_mode(combo: QComboBox, mode: str) -> None:
+    """Select ``mode`` (a config word) in a combo filled by
+    ``fill_safety_mode_combo``; an unknown word selects ``confirm``."""
+    index = combo.findData(mode)
+    combo.setCurrentIndex(index if index >= 0 else max(combo.findData("confirm"), 0))
+    combo.setToolTip(SAFETY_MODE_DESCRIPTIONS.get(safety_mode_of(combo), ""))
+
+
+def safety_mode_of(combo: QComboBox) -> str:
+    """The config word (``confirm``/``relaxed``) selected in ``combo``."""
+    return combo.currentData() or "confirm"
+
+
+__all__ = [
+    "fill_safety_mode_combo",
+    "form_layout",
+    "python_browse_start",
+    "safety_mode_of",
+    "select_safety_mode",
+]

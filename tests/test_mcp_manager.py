@@ -17,7 +17,12 @@ from mcp.types import Tool as McpTool
 from aida.artifacts.base import ImageArtifact
 from aida.artifacts.store import ArtifactStore
 from aida.config.settings import McpServerConfig
-from aida.mcp.manager import MCP_RESULT_MAX_CHARS, McpManager, namespaced_tool_name
+from aida.mcp.manager import (
+    MCP_RESULT_MAX_CHARS,
+    McpManager,
+    namespaced_tool_name,
+    tool_name_prefix,
+)
 from aida.mcp.server import McpServerError
 
 MOCK_SERVER_PATH = Path(__file__).parent / "mock_mcp_server.py"
@@ -1029,3 +1034,54 @@ async def test_a_failing_progress_callback_does_not_break_startup(tmp_path, coun
     await manager.start_all(on_progress=_broken)
     assert manager.running_server_names == ["one"]
     await manager.aclose()
+
+
+def test_tool_name_prefix_matches_the_namespaced_names_of_a_dotted_server():
+    """Dropping a stopped server's tools finds them by this prefix; a raw
+    ``paper.search__`` matched none of them."""
+    for server in ("paper.search", "my server", "pyirena-mcp", "x" * 80):
+        assert namespaced_tool_name(server, "find").startswith(tool_name_prefix(server))
+
+
+@pytest.mark.asyncio
+async def test_aclose_cancels_a_start_in_flight(tmp_path, counting_handle):
+    """Closing the chat while a server is still starting must not leave it
+    running once its start would have finished."""
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    start = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    await manager.aclose()
+    counting_handle.gate.set()
+    await asyncio.wait([start])
+
+    assert start.cancelled()
+    assert manager.running_server_names == []
+    with pytest.raises(McpServerError):
+        await manager.start_server("slow")
+
+
+@pytest.mark.asyncio
+async def test_aclose_stops_a_real_server_still_starting(tmp_path):
+    """The same with a real subprocess: the half-started process is torn
+    down rather than left to answer later."""
+    slow = tmp_path / "slow_start.py"
+    slow.write_text(
+        "import runpy, sys, time\n"
+        "time.sleep(1.5)\n"
+        "sys.argv = ['mock']\n"
+        f"runpy.run_path({str(MOCK_SERVER_PATH)!r}, run_name='__main__')\n"
+    )
+    manager = McpManager(
+        [McpServerConfig(name="slow", command=sys.executable, args=[str(slow)])],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    start = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0.3)
+    await manager.aclose()
+    await asyncio.wait([start])
+    await asyncio.sleep(2.0)  # past the moment the server would have answered
+
+    assert manager.running_server_names == []

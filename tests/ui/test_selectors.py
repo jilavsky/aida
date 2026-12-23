@@ -507,7 +507,11 @@ def test_mcp_quick_panel_shows_a_starting_server_ticked_and_disabled(qapp):
     box = panel._checkboxes["slow"]
     assert box.isChecked() is True
     assert box.isEnabled() is False
-    assert box.text().startswith("slow — starting…")
+    # The name stays as it is (a suffix widened the column past its edge);
+    # the seconds are on one line below the grid and in the tooltip.
+    assert box.text() == "slow"
+    assert panel._starting_label.text().startswith("Starting: slow 0 s")
+    assert "Starting slow" in box.toolTip()
     assert panel.starting_servers == ["slow"]
     assert panel._starting_timer.isActive() is True
 
@@ -532,3 +536,103 @@ def test_mcp_quick_panel_marks_a_failed_server_with_its_error(qapp):
     assert box.isEnabled() is True
     assert "did not finish starting" in box.toolTip()
     assert "#b00020" in box.styleSheet()
+
+
+def test_add_menu_keeps_an_ampersand_in_a_folder_name(qapp):
+    display = FolderDisplay()
+    display.set_suggested_folders(["/data/R&D"])
+    display._fill_add_source_menu()
+    action = display._add_source_menu.actions()[-1]
+    assert action.text() == "/data/R&&D"  # shown as R&D, not RD
+    action.trigger()
+    assert display.source_folders == ["/data/R&D"]
+
+
+def test_failed_server_red_is_lighter_on_a_dark_palette(qapp):
+    from aida.ui.qt._qt import QColor, QPalette
+    from aida.ui.qt.selectors import FAILED_SERVER_COLOR_DARK
+
+    panel = McpQuickPanel()
+    palette = panel.palette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#202020"))
+    panel.setPalette(palette)
+    panel.set_servers(["arxiv"], enabled=[], group_name=None, failed={"arxiv": "boom"})
+    assert FAILED_SERVER_COLOR_DARK in panel._checkboxes["arxiv"].styleSheet()
+
+
+def test_a_long_server_name_is_shortened_to_fit(qapp):
+    panel = McpQuickPanel()
+    name = "a-very-long-mcp-server-name-that-cannot-fit"
+    panel.set_servers([name], enabled=[], group_name=None)
+    box = panel._checkboxes[name]
+    panel.show()  # a hidden widget gets its resize event only when shown
+    box.resize(120, box.height())
+    qapp.processEvents()
+    assert "…" in box.text()
+    assert box.toolTip() == name
+    assert box.minimumSizeHint().width() < 120
+
+
+def test_unreachable_folders_are_marked(qapp, tmp_path):
+    display = FolderDisplay()
+    missing = str(tmp_path / "gone")
+    display.set_folders(source_folders=[str(tmp_path), missing], target_folder=missing)
+    rows = [display._source_rows_layout.itemAt(i).widget() for i in range(2)]
+    assert rows[0].label.full_text() == str(tmp_path)
+    assert rows[1].label.full_text() == "⚠ " + missing
+    assert "Not reachable" in rows[1].label.toolTip()
+    assert display._target_label.full_text().startswith("⚠ ")
+
+
+def test_a_user_placeholder_folder_is_never_marked(qapp):
+    from aida.ui.qt.selectors import folder_is_unreachable
+
+    assert folder_is_unreachable("/data/{user}/runs") is False
+
+
+def test_folder_menu_opens_and_copies_the_path(qapp, tmp_path, monkeypatch):
+    from aida.ui.qt._qt import QDesktopServices, QGuiApplication, QWidget
+    from aida.ui.qt.selectors import FILE_MANAGER_NAME, folder_menu
+
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    host = QWidget()
+    menu = folder_menu(str(tmp_path), host)
+    actions = {action.text(): action for action in menu.actions()}
+    actions[f"Open in {FILE_MANAGER_NAME}"].trigger()
+    actions["Copy Path"].trigger()
+    assert opened == [str(tmp_path)]
+    assert QGuiApplication.clipboard().text() == str(tmp_path)
+    assert folder_menu(str(tmp_path / "gone"), host).actions()[0].isEnabled() is False
+
+
+def test_server_menu_offers_restart_log_and_copy_error(qapp):
+    from aida.ui.qt._qt import QGuiApplication
+
+    panel = McpQuickPanel()
+    panel.set_servers(
+        ["arxiv", "idle", "ok"], enabled=["ok"], group_name=None, failed={"arxiv": "offline"}
+    )
+    restarts: list[str] = []
+    details: list[tuple[str, str]] = []
+    panel.server_restart_requested.connect(restarts.append)
+    panel.server_details_requested.connect(lambda name, tab: details.append((name, tab)))
+
+    failed = {action.text(): action for action in panel.server_menu("arxiv").actions()}
+    assert failed["Restart"].isEnabled() and failed["Copy Error"].isEnabled()
+    failed["Restart"].trigger()
+    failed["Show Error…"].trigger()
+    failed["Copy Error"].trigger()
+    assert restarts == ["arxiv"]
+    assert details == [("arxiv", "Details")]
+    assert QGuiApplication.clipboard().text() == "offline"
+    # Still red: the colour is what tells a failed server apart at a glance.
+    assert "color:" in panel._checkboxes["arxiv"].styleSheet()
+
+    idle = {action.text(): action for action in panel.server_menu("idle").actions()}
+    assert not idle["Restart"].isEnabled() and not idle["Copy Error"].isEnabled()
+    assert "Show Error…" not in idle
+    idle["Show Log…"].trigger()
+    assert details[-1] == ("idle", "Log")
+    running = {action.text(): action for action in panel.server_menu("ok").actions()}
+    assert running["Restart"].isEnabled()

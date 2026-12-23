@@ -3,9 +3,10 @@ and Rebuild buttons, so refreshing an index after adding documents does
 not mean opening Configure → Knowledge Bases….
 
 **Update** indexes new and changed files and drops deleted ones;
-**Rebuild** re-indexes everything from scratch. The panel only reports
-clicks; ``MainWindow`` runs the ingest through ``ChatBridge`` and tells the
-panel when it is busy and what happened.
+**Rebuild** re-indexes everything from scratch. While a build runs the
+panel shows how many files are done and offers **Cancel**. The panel only
+reports clicks; ``MainWindow`` runs the ingest through ``ChatBridge`` and
+tells the panel when it is busy, how far it got and what happened.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ class KnowledgePanel(QGroupBox):
 
     update_requested = Signal(str)
     rebuild_requested = Signal(str)
+    cancel_requested = Signal()
     manage_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -36,6 +38,7 @@ class KnowledgePanel(QGroupBox):
         self._rows: list[tuple[str, int]] = []
         self._buttons: list[QToolButton] = []
         self._busy = False
+        self._busy_text = ""
 
         layout = QVBoxLayout(self)
         layout.setSpacing(4)
@@ -49,9 +52,20 @@ class KnowledgePanel(QGroupBox):
         self._grid.setColumnStretch(0, 1)
         layout.addLayout(self._grid)
 
+        status_row = QHBoxLayout()
         self._status_label = QLabel("", self)
         self._status_label.setWordWrap(True)
-        layout.addWidget(self._status_label)
+        status_row.addWidget(self._status_label, stretch=1)
+        self._cancel_button = QToolButton(self)
+        self._cancel_button.setText("Cancel")
+        self._cancel_button.setToolTip(
+            "Stop after the current file. Files already indexed stay indexed; "
+            "Update carries on from there."
+        )
+        self._cancel_button.clicked.connect(self._on_cancel_clicked)
+        self._cancel_button.setVisible(False)
+        status_row.addWidget(self._cancel_button)
+        layout.addLayout(status_row)
 
         bottom = QHBoxLayout()
         bottom.addStretch(1)
@@ -93,8 +107,21 @@ class KnowledgePanel(QGroupBox):
         """While an index is being built, every button is disabled; one
         build at a time keeps the embedding endpoint from being flooded."""
         self._busy = busy
+        self._busy_text = status if busy else ""
         self.set_status(status)
+        self._cancel_button.setEnabled(True)
+        self._cancel_button.setVisible(busy)
         self._apply_busy()
+
+    def set_progress(self, done: int, total: int) -> None:
+        """Add "N of M files" to the busy text."""
+        if not self._busy:
+            return
+        if total:
+            noun = "file" if total == 1 else "files"
+            self.set_status(f"{self._busy_text} {done:,} of {total:,} {noun}")
+        else:
+            self.set_status(f"{self._busy_text} nothing changed")
 
     def set_status(self, text: str) -> None:
         self._status_label.setText(text)
@@ -118,6 +145,11 @@ class KnowledgePanel(QGroupBox):
         if count == 1:
             return self._rows[0][0]
         return f"{count} knowledge bases"
+
+    def _on_cancel_clicked(self) -> None:
+        self._cancel_button.setEnabled(False)  # once: the build stops after its file
+        self.set_status(f"{self._status_label.text()} — cancelling…")
+        self.cancel_requested.emit()
 
     def _apply_busy(self) -> None:
         for button in self._buttons:

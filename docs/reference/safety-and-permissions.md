@@ -52,10 +52,16 @@ default for new workspaces is `confirm`, and `~/.aida/config.yaml`'s
 `default_safety_mode` sets that default. This only affects mutating actions
 **inside** the workspace's allowed folders:
 
-- **`confirm`** (default): every write, delete, or script/command run inside
-  an allowed folder pops a confirmation prompt (a real terminal prompt in the
+The GUI calls them **Ask before changes (confirm)** and **Work without
+asking (relaxed)**; `workspaces.yaml` and `config.yaml` keep the short words.
+While relaxed mode is on, the status bar shows a **Work without asking
+(relaxed)** badge.
+
+- **`confirm`** (default): every write, delete, or script run inside an
+  allowed folder pops a confirmation prompt (a real terminal prompt in the
   CLI, a modal dialog in the GUI) before it happens. You approve or deny each
-  one individually.
+  one individually. A shell command on the allowed commands runs without
+  asking here too (see the command allowlist below).
 - **`relaxed`**: the same actions proceed without asking, as long as they're
   inside the allowed folders. Switching a workspace to `relaxed` shows a
   one-time warning the first time it's enabled, reminding you that deletes
@@ -111,7 +117,8 @@ approval for the rest of the current conversation only:
   file-safety gates above, deliberately: approving one command from a
   directory also stops asking about *different* commands run from that
   same directory for the rest of the chat. The GUI button says so: for a
-  command it reads **Allow Commands in This Folder for This Chat**.
+  command it reads **Allow in This Folder**, and its tooltip says it lasts
+  until the chat ends.
 - **MCP per-tool "confirm before run" flags** are scoped by the exact tool
   name — approving one call silences only that specific tool, not every
   tool on that server.
@@ -141,12 +148,11 @@ workspace is `relaxed` or `confirm`:
   script run touching a path that isn't under a source/target folder, a
   globally-allowed folder, or `~/.aida/artifacts/` always asks first, even in
   a fully `relaxed` workspace.
-- **`run_command` (raw shell commands)** — two conditions both have to hold
-  for the workspace's mode to apply at all: the command's working directory
-  must be inside the allowed folders, *and* the command itself must match
-  the command allowlist (below). If either one fails, it always asks —
-  regardless of mode. Only when both hold does `relaxed`/`confirm` govern it
-  the normal way.
+- **`run_command` (raw shell commands)** — a command runs without asking
+  only when both hold: its working directory is inside the allowed folders,
+  *and* the command matches the command allowlist (below). Then it runs
+  without asking in `confirm` mode too: listing a command is your consent
+  for it. If either one fails, it always asks, regardless of mode.
 - **`fetch_url`** — every single call asks for confirmation, unconditionally,
   in every mode, for every workspace. There's no per-workspace toggle to turn
   this off: no folder concept applies to a URL, so this is the one place
@@ -196,6 +202,15 @@ To edit the per-workspace list, use `aida workspace edit NAME
 the **Security** section of the GUI's session column — see
 [workspaces.md](../guides/workspaces.md) for the full editing workflow.
 
+A command's confirmation in the GUI shows the command in fixed-width type,
+the folder it would run in, and why it asks: the command is not on the
+allowed commands, or the folder is outside the workspace's folders. Its
+buttons are **Deny**, **Allow** (this once), **Allow in This Folder** (this
+and any other command in that folder, until the chat ends) and, in a
+workspace chat, **Always Allow…**. Always Allow… is not offered for a
+command outside the workspace's folders, since no pattern stops that one
+from asking.
+
 When a command asks for confirmation in a workspace chat, the dialog also
 offers **Always Allow…**. It suggests a pattern for the command
 (`git log --oneline -5` becomes `git log *`), lets you edit it, then adds it
@@ -203,6 +218,17 @@ to the workspace's allowed commands, applies it to the running chat and
 saves it to `workspaces.yaml` at once. The command runs that time too.
 Cancel the pattern box to get the original question back. A command run
 outside the workspace folders still asks, allowed or not.
+
+For a program whose arguments decide what it does, the suggestion is the
+exact command instead: shells and interpreters (`bash -c …`,
+`python x.py`), programs that run other programs (`sudo`, `env`, `xargs`,
+`conda run`, `uv run`) and programs that delete or overwrite (`rm`, `mv`,
+`find`, `git clean`). `python *` or `rm *` would let the agent run anything.
+If you widen such a pattern with `*`, or enter a bare `*`, AIDA explains
+what it would allow and asks before saving it.
+
+Allowed commands changed in **Settings** (the ones allowed in every
+workspace) apply to the running chat as soon as you click OK.
 
 See [coding-and-scripting.md](../guides/coding-and-scripting.md) for guidance on
 *when* to reach for the allowlist versus not: it's meant for a short list of

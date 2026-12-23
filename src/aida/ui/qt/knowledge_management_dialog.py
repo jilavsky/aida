@@ -283,11 +283,27 @@ class KnowledgeManagementDialog(QDialog):
 
         outer.addLayout(right, stretch=2)
 
+        self._busy_text = ""
         if self._bridge is not None:
-            self._bridge.kb_ingest_finished.connect(self._on_ingest_finished)
-            self._bridge.kb_ingest_failed.connect(self._on_ingest_failed)
+            for signal, slot in self._bridge_connections():
+                signal.connect(slot)
 
         self._refresh_kb_list()
+
+    def _bridge_connections(self) -> list:
+        """The bridge signals this dialog listens to. Progress and cancel
+        are optional, so a bridge without them (a test double) still works."""
+        connections = [
+            (self._bridge.kb_ingest_finished, self._on_ingest_finished),
+            (self._bridge.kb_ingest_failed, self._on_ingest_failed),
+        ]
+        progress = getattr(self._bridge, "kb_ingest_progress", None)
+        if progress is not None:
+            connections.append((progress, self._on_ingest_progress))
+        cancelled = getattr(self._bridge, "kb_ingest_cancelled", None)
+        if cancelled is not None:
+            connections.append((cancelled, self._on_ingest_cancelled))
+        return connections
 
     def done(self, result: int) -> None:
         """Disconnect from ``self._bridge`` before closing — same leaked-
@@ -296,10 +312,7 @@ class KnowledgeManagementDialog(QDialog):
         once would pop N status updates from N still-connected, already-
         closed instances."""
         if self._bridge is not None:
-            for signal, slot in (
-                (self._bridge.kb_ingest_finished, self._on_ingest_finished),
-                (self._bridge.kb_ingest_failed, self._on_ingest_failed),
-            ):
+            for signal, slot in self._bridge_connections():
                 with contextlib.suppress(TypeError, RuntimeError):
                     signal.disconnect(slot)
         super().done(result)
@@ -461,7 +474,8 @@ class KnowledgeManagementDialog(QDialog):
         if problem is not None:
             QMessageBox.warning(self, *problem)
             return
-        self._status_label.setText(f"{'Rebuilding' if rebuild else 'Updating'} {kb.name!r}…")
+        self._busy_text = f"{'Rebuilding' if rebuild else 'Updating'} {kb.name!r}…"
+        self._status_label.setText(self._busy_text)
         if rebuild:
             self._bridge.rebuild_knowledge_base(kb, profile)
         else:
@@ -476,12 +490,23 @@ class KnowledgeManagementDialog(QDialog):
     # --- bridge signal handlers --------------------------------------------
 
     def _on_ingest_finished(self, name: str, result: IngestResult) -> None:
+        self._busy_text = ""
         self._status_label.setText(ingest_summary(name, result))
         for title, message in ingest_warnings(name, result):
             QMessageBox.warning(self, title, message)
         self._refresh_kb_list()
 
+    def _on_ingest_progress(self, name: str, done: int, total: int) -> None:
+        if self._busy_text:
+            self._status_label.setText(f"{self._busy_text} {done:,} of {total:,} files")
+
+    def _on_ingest_cancelled(self, name: str, done: int, total: int) -> None:
+        self._busy_text = ""
+        self._status_label.setText(f"{name}: cancelled after {done:,} of {total:,} files")
+        self._refresh_kb_list()
+
     def _on_ingest_failed(self, name: str, error: str) -> None:
+        self._busy_text = ""
         self._status_label.setText(f"{name}: FAILED — {error}")
         QMessageBox.warning(self, "Knowledge Base Ingest Failed", f"{name}: {error}")
 

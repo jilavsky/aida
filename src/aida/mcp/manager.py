@@ -127,6 +127,13 @@ def namespaced_tool_name(server_name: str, tool_name: str) -> str:
     )
 
 
+def tool_name_prefix(server_name: str) -> str:
+    """The start every provider-facing tool name of ``server_name`` shares
+    (``namespaced_tool_name``), for finding or dropping that server's tools.
+    A server named ``paper.search`` has tools named ``paper_search__...``."""
+    return f"{_sanitize_part(server_name, limit=_MAX_SERVER_PART)}{NAMESPACE_SEPARATOR}"
+
+
 @dataclass
 class ConnectionTestResult:
     """Phase 7's "Test connection" button: initialize + list tools, report
@@ -179,6 +186,8 @@ class McpManager:
         #: for the same name waits for it instead of spawning a second
         #: process, and ``stop_server`` waits for it before stopping.
         self._pending_starts: dict[str, asyncio.Future[dict[str, NativeTool]]] = {}
+        #: Set by ``aclose``: a closed manager starts nothing more.
+        self._closed = False
 
     @property
     def enabled_server_names(self) -> list[str]:
@@ -380,6 +389,8 @@ class McpManager:
         config = self._configs.get(name)
         if config is None:
             raise McpServerError(f"mcp server {name!r} is not configured")
+        if self._closed:
+            raise McpServerError(f"mcp server {name!r} not started: the chat is closing")
         if name in self._handles:
             return self._tools_for(name, config, self._handles[name].list_tools())
 
@@ -606,7 +617,18 @@ class McpManager:
         return artifact
 
     async def aclose(self) -> None:
-        """Stop every server. One failing to stop does not keep the others running."""
+        """Stop every server, including any still starting, and start no
+        more. One failing to stop does not keep the others running.
+
+        A start in flight (``start_server``) is cancelled, which also tears
+        down its half-started process (``McpServerHandle.start``); waiting
+        for it instead could take its whole startup timeout."""
+        self._closed = True
+        pending = list(self._pending_starts.values())
+        for future in pending:
+            future.cancel()
+        if pending:
+            await asyncio.wait(pending)
         handles, self._handles = self._handles, {}
         for name, handle in handles.items():
             await _stop_quietly(name, handle)
@@ -625,4 +647,5 @@ __all__ = [
     "ConnectionTestResult",
     "McpManager",
     "namespaced_tool_name",
+    "tool_name_prefix",
 ]

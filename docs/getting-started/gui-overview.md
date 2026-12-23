@@ -159,19 +159,28 @@ The window splits into three columns:
   Skills, Quick Tasks and Workspace Notes. Click a section's title to
   collapse it; a collapsed section shows a one-line summary after its title
   ("Folders — 2 source · target results", "MCP Servers — 1 of 8 running").
+  A new install starts with Security, Skills and Workspace Notes collapsed;
+  AIDA then remembers which sections you keep open.
   - **Folders** — the workspace's source folders (the agent reads them) and
     target folder (it writes there): **Add…**, a **✕** per folder,
-    **Change…**, and folders dropped from Finder or Explorer. See
+    **Change…**, and folders dropped from Finder or Explorer. Right-click a
+    folder to open it or copy its path; one that cannot be reached is
+    marked ⚠. See
     [workspaces.md](../guides/workspaces.md).
-  - **Security** — safety mode, whether the agent may run scripts and
-    commands, the Python interpreter, and the allowed commands. Every edit
+  - **Security** — safety mode (**Ask before changes** or **Work without
+    asking**; the status bar shows a badge while relaxed mode is on),
+    whether the agent may run scripts and commands, the Python interpreter
+    (**Choose ▼** lists the environments found on this computer; **Test**
+    checks one),
+    and the allowed commands. Every edit
     in Folders and Security applies to the running chat at once; **Save to
     Workspace** keeps it for future chats. See
     [workspaces.md](../guides/workspaces.md) and
     [safety-and-permissions.md](../reference/safety-and-permissions.md).
   - **Knowledge Bases** — the workspace's knowledge bases with their chunk
     counts; **Update** indexes new and changed files, **Rebuild** re-indexes
-    everything (it asks first). See
+    everything (it asks first). A running build counts files done and can
+    be cancelled. See
     [knowledge-bases.md](../guides/knowledge-bases.md).
   - **Quick Tasks** — a per-workspace list of short, reusable prompt
     templates for routine jobs ("summarize today's scans in the source
@@ -191,11 +200,17 @@ The window splits into three columns:
     server right now (not merely a preference for next session), and the
     checked state always reflects which servers are actually running,
     refreshed after every start/stop. A server that is still starting is
-    shown ticked and greyed out, labelled "starting… N s", until it answers
-    or times out (30 s by default); the window stays usable meanwhile. A
-    server whose last start failed is shown in red, with the error as its
-    tooltip; tick it again to retry. Names sort alphabetically regardless
-    of capital letters. A "MCP Servers…" button below the
+    shown ticked and greyed out, and a line below the checkboxes reads
+    "Starting: arxiv 12 s" until it answers or times out (30 s by
+    default); the window stays usable meanwhile. A server ticked while the
+    chat itself is still starting waits for the chat, then starts and adds
+    its tools to it. A server whose last start failed is shown in red, with
+    the error as its tooltip; tick it again to retry. Right-click a server
+    for **Restart**, **Show Error…** (a failed one), **Show Log…** (its tool
+    calls, in the MCP Servers dialog) and **Copy Error**. A name too long for
+    the column is shortened in the middle, with the full name as its
+    tooltip. Names sort alphabetically regardless of capital letters. A
+    "MCP Servers…" button below the
     checkboxes opens the full management dialog. See
     [mcp-servers.md](../reference/mcp-servers.md).
 

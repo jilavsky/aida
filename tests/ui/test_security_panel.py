@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from aida.ui.qt._qt import QToolButton
 from aida.ui.qt.security_panel import SecurityPanel
 
 
@@ -49,7 +50,7 @@ def test_set_settings_shows_values_and_emits_nothing(qapp) -> None:
 def test_changing_the_mode_emits_it(qapp) -> None:
     panel = _panel()
     modes = _record(panel.safety_mode_changed)
-    panel._mode_combo.setCurrentText("relaxed")
+    panel._mode_combo.setCurrentIndex(panel._mode_combo.findData("relaxed"))
     assert modes == ["relaxed"]
     panel.set_safety_mode("confirm")  # an undo emits nothing
     assert modes == ["relaxed"]
@@ -62,7 +63,7 @@ def test_turning_scripting_off_greys_the_scripting_fields(qapp) -> None:
     assert toggles == [False]
     assert panel._command_list.isEnabled() is False
     assert panel._interpreter_edit.isEnabled() is False
-    assert panel.summary() == "confirm · no scripts"
+    assert panel.summary() == "asks before changes · no scripts"
 
 
 def test_add_edit_and_remove_commands(qapp) -> None:
@@ -79,7 +80,7 @@ def test_add_edit_and_remove_commands(qapp) -> None:
     panel._command_list.item(0).setSelected(True)
     panel._remove_command_button.click()
     assert lists[-1] == ["git log *"]
-    assert panel.summary() == "confirm · 1 allowed command"
+    assert panel.summary() == "asks before changes · 1 allowed command"
 
 
 def test_add_command_skips_duplicates(qapp) -> None:
@@ -98,10 +99,12 @@ def test_interpreter_edit_and_browse(qapp, monkeypatch) -> None:
     panel._interpreter_edit.setText("/usr/bin/python3")
     panel._on_interpreter_edited()
     monkeypatch.setattr(
-        "aida.ui.qt.security_panel.QFileDialog.getOpenFileName",
+        "aida.ui.qt.python_field.QFileDialog.getOpenFileName",
         lambda *a, **k: ("/opt/other/bin/python", ""),
     )
-    panel._browse_button.click()
+    # Not a click: the button opens its menu in a blocking native loop.
+    panel._python_field._fill_menu()
+    panel._python_field._menu.actions()[-1].trigger()  # "Browse for a File…"
     assert paths == ["/usr/bin/python3", "/opt/other/bin/python"]
 
 
@@ -112,3 +115,93 @@ def test_unsaved_marker(qapp) -> None:
     assert panel._save_button.text().endswith("*")
     panel.set_unsaved(False)
     assert panel._unsaved_label.isHidden()
+
+
+def test_add_reuses_a_blank_row(qapp) -> None:
+    """Each click on Add used to leave another empty row behind."""
+    panel = SecurityPanel()
+    for _ in range(3):
+        panel._add_command_button.click()
+    assert panel._command_list.count() == 1
+
+
+def test_editing_a_row_into_a_duplicate_shows_it_once(qapp) -> None:
+    panel = SecurityPanel()
+    panel.add_command("ls")
+    panel.add_command("pwd")
+    panel._command_list.item(1).setText("ls")
+    assert panel.command_allowlist == ["ls"]
+    assert panel._command_list.count() == 1
+
+
+def test_a_pasted_interpreter_path_loses_its_quotes(qapp) -> None:
+    panel = SecurityPanel()
+    emitted: list[str] = []
+    panel.python_interpreter_changed.connect(emitted.append)
+    panel._interpreter_edit.setText('"/opt/my env/bin/python"')
+    panel._on_interpreter_edited()
+    assert emitted == ["/opt/my env/bin/python"]
+    assert panel._interpreter_edit.text() == "/opt/my env/bin/python"
+
+
+def test_save_reports_an_interpreter_still_being_typed(qapp) -> None:
+    """On macOS a click does not take focus, so the line edit's
+    editingFinished has not fired when Save is clicked."""
+    panel = SecurityPanel()
+    order: list[str] = []
+    panel.python_interpreter_changed.connect(lambda path: order.append(f"edit {path}"))
+    panel.save_to_workspace_requested.connect(lambda: order.append("save"))
+    panel._interpreter_edit.setText("/opt/py/bin/python")  # typed, focus never left
+    panel._save_button.click()
+    assert order == ["edit /opt/py/bin/python", "save"]
+
+
+def test_global_allowlist_line_can_be_updated_on_its_own(qapp) -> None:
+    panel = SecurityPanel()
+    panel.set_global_allowlist(["ls", "pwd"])
+    assert "ls, pwd" in panel._global_label.text()
+    panel.set_global_allowlist([])
+    assert panel._global_label.text() == ""
+
+
+def test_found_environments_menu_fills_the_interpreter(qapp, monkeypatch) -> None:
+    from aida.coding.interpreters import PythonEnvironment
+
+    monkeypatch.setattr(
+        "aida.ui.qt.python_field.find_python_environments",
+        lambda: [
+            PythonEnvironment("AIDA's own (aida)", "/opt/conda/envs/aida/bin/python"),
+            PythonEnvironment("pyirena", "/opt/conda/envs/pyirena/bin/python"),
+        ],
+    )
+    panel = _panel()
+    paths = _record(panel.python_interpreter_changed)
+    menu = panel._python_field._menu
+    panel._python_field._fill_menu()
+    labels = [action.text() for action in menu.actions()]
+    assert "pyirena — /opt/conda/envs/pyirena/bin/python" in labels
+    # The environments come first; browsing for a file is the last entry,
+    # and any click on the button opens this menu (no split-button arrow).
+    assert labels[0] == "Environments found on this computer:"
+    assert labels[-1] == "Browse for a File…"
+    assert panel._choose_button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
+    assert panel._choose_button.text() == "Choose ▼"
+    next(a for a in menu.actions() if a.text().startswith("pyirena")).trigger()
+    assert panel._interpreter_edit.text() == "/opt/conda/envs/pyirena/bin/python"
+    next(a for a in menu.actions() if a.text().startswith("AIDA's own")).trigger()
+    assert panel._interpreter_edit.text() == ""  # empty means AIDA's own Python
+    assert paths == ["/opt/conda/envs/pyirena/bin/python", ""]
+
+
+def test_test_button_reports_version_and_pyirena(qapp, monkeypatch) -> None:
+    from aida.coding.interpreters import PythonProbe
+    from tests.ui._qt_test_utils import pump_until
+
+    monkeypatch.setattr(
+        "aida.ui.qt.python_field.probe_python",
+        lambda path: PythonProbe(ok=True, version="3.12.4", pyirena="1.3.1"),
+    )
+    panel = _panel()
+    panel._python_field.test_button.click()
+    label = panel._python_field.result_label
+    assert pump_until(qapp, lambda: label.text() == "Python 3.12.4 · pyIrena 1.3.1")

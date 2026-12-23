@@ -122,6 +122,62 @@ class CommandAllowlist:
 
 _SUBCOMMAND_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
 
+#: Programs whose arguments decide everything they do: shells and
+#: interpreters (``bash -c``, ``python x.py``), programs that run another
+#: program (``sudo``, ``env``, ``xargs``), and programs that delete or
+#: overwrite (``rm``, ``find -delete``). ``program *`` would allow anything
+#: at all, so for these the exact command is suggested.
+_ARGUMENTS_DECIDE_PROGRAMS = frozenset(
+    {
+        # shells
+        "sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish",
+        "cmd", "powershell", "pwsh",
+        # interpreters
+        "python", "pythonw", "py", "ipython", "perl", "ruby", "node", "deno",
+        "rscript", "julia", "osascript", "php", "lua", "tclsh", "wish",
+        # programs that run other programs
+        "sudo", "su", "doas", "env", "xargs", "nohup", "nice", "time", "timeout",
+        "exec", "watch", "parallel", "ssh", "open", "start", "npx", "uvx", "pipx",
+        # programs that delete, move or overwrite
+        "rm", "rmdir", "del", "erase", "rd", "mv", "move", "dd", "shred", "truncate",
+        "chmod", "chown", "chgrp", "find", "kill", "killall", "pkill", "taskkill",
+        "rsync", "mkfs", "format", "diskutil", "shutdown", "reboot",
+    }
+)  # fmt: skip
+
+#: ``program subcommand`` pairs that run or delete what their arguments name
+#: (``conda run python x.py``, ``git clean -fdx``): exact command, as above.
+_ARGUMENTS_DECIDE_SUBCOMMANDS = frozenset(
+    {
+        ("conda", "run"), ("mamba", "run"), ("micromamba", "run"), ("uv", "run"),
+        ("pixi", "run"), ("poetry", "run"), ("pipenv", "run"), ("hatch", "run"),
+        ("npm", "exec"), ("pnpm", "exec"), ("yarn", "exec"), ("conda", "remove"),
+        ("git", "clean"), ("git", "reset"), ("git", "rm"), ("git", "restore"),
+        ("git", "checkout"), ("git", "push"),
+    }
+)  # fmt: skip
+
+
+def _program_name(token: str) -> str:
+    """``/usr/bin/python3.11`` and ``C:\\Python\\python.exe`` -> ``python``:
+    the program's base name, lower-case, without a Windows extension or a
+    version suffix."""
+    name = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    for suffix in (".exe", ".bat", ".cmd", ".com", ".ps1"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return name.rstrip("0123456789.-") or name
+
+
+def _arguments_decide(tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    program = _program_name(tokens[0])
+    if program in _ARGUMENTS_DECIDE_PROGRAMS:
+        return True
+    return len(tokens) > 1 and (program, tokens[1].lower()) in _ARGUMENTS_DECIDE_SUBCOMMANDS
+
 
 def suggest_pattern(command: str) -> str:
     """A starting allowlist pattern for ``command``, for the user to edit.
@@ -130,7 +186,12 @@ def suggest_pattern(command: str) -> str:
     (``git log``, ``conda list``), that word too; any further arguments
     become ``*``. ``git log --oneline -5`` gives ``git log *``,
     ``ls -la /data`` gives ``ls *`` and ``git status`` stays ``git status``.
-    A command that cannot be split is returned unchanged.
+
+    For programs whose arguments decide what they do (shells,
+    interpreters, ``sudo``, ``rm``, ``conda run``; see
+    ``wildcard_pattern_warning``) the exact command is suggested, since
+    ``python *`` or ``rm *`` would allow anything. A command that cannot be
+    split is returned unchanged.
 
     Args:
         command: The command line that asked for confirmation.
@@ -144,6 +205,8 @@ def suggest_pattern(command: str) -> str:
         return command.strip()
     if not tokens:
         return ""
+    if _arguments_decide(tokens):
+        return " ".join(_quote(token) for token in tokens)
     second = tokens[1] if len(tokens) > 1 else ""
     is_subcommand = bool(second) and second[0].isalpha() and set(second) <= _SUBCOMMAND_CHARS
     kept = tokens[:2] if is_subcommand else tokens[:1]
@@ -152,11 +215,53 @@ def suggest_pattern(command: str) -> str:
     return " ".join(_quote(token) for token in kept)
 
 
+def wildcard_pattern_warning(pattern: str) -> str | None:
+    """Why ``pattern`` would allow far more than it seems to, or ``None``.
+
+    A pattern ending in ``*`` for a shell, an interpreter, a program that
+    runs other programs or one that deletes (``python *``, ``bash *``,
+    ``rm *``, ``conda run *``) lets the agent run anything at all without
+    asking; so does a bare ``*``. The GUI shows this before saving such a
+    pattern.
+    """
+    try:
+        tokens = split_command(pattern)
+    except ValueError:
+        return None
+    if not tokens or tokens[-1] != _WILDCARD:
+        return None
+    prefix = tokens[:-1]
+    if not prefix:
+        return "A pattern of only * allows every command, with any arguments."
+    shown = " ".join(_quote(token) for token in prefix)
+    if _arguments_decide(prefix):
+        return (
+            f"{pattern!r} allows {shown} with any arguments. For this program the arguments "
+            "decide what runs or what is deleted, so it lets the agent do almost anything "
+            "without asking."
+        )
+    if len(prefix) == 1:
+        program = _program_name(prefix[0])
+        risky = sorted(sub for name, sub in _ARGUMENTS_DECIDE_SUBCOMMANDS if name == program)
+        if risky:
+            listed = ", ".join(f"{shown} {sub}" for sub in risky)
+            return (
+                f"{pattern!r} allows every {shown} subcommand, including {listed}, which "
+                "run, delete or publish whatever their arguments name."
+            )
+    return None
+
+
 def _quote(token: str) -> str:
-    """Quote a token that holds whitespace, so the pattern splits back to it."""
-    if token == _WILDCARD or not any(char.isspace() for char in token):
+    """Quote a token that holds whitespace or quotes, so the pattern splits
+    back to it (``split_command``)."""
+    if token == _WILDCARD:
+        return token
+    if os.name != "nt" and any(char in "'\"\\" for char in token):
+        return shlex.quote(token)
+    if not any(char.isspace() for char in token):
         return token
     return f'"{token}"'
 
 
-__all__ = ["CommandAllowlist", "split_command", "suggest_pattern"]
+__all__ = ["CommandAllowlist", "split_command", "suggest_pattern", "wildcard_pattern_warning"]

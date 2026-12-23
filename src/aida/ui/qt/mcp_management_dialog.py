@@ -92,8 +92,7 @@ from aida.ui.qt.profiles_dialog import _OptionalNumberRow
 from aida.ui.qt.window_state import remember_dialog_size
 
 #: The two transports ``McpServerHandle`` knows how to speak — see
-#: ``McpServerConfig.type``. Matches ``SAFETY_MODES``'s pattern in
-#: ``settings_dialog.py``: a plain list of the raw values themselves, fed
+#: ``McpServerConfig.type``: a plain list of the raw values themselves, fed
 #: straight into a ``QComboBox``.
 MCP_SERVER_TYPES = ["stdio", "http"]
 
@@ -1198,6 +1197,20 @@ class McpManagementDialog(QDialog):
     def _selected_name(self) -> str | None:
         item = self._server_list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def select_server(self, name: str, *, tab: str = "Details") -> None:
+        """Select server ``name`` and show one of its tabs ("Details",
+        "Tools", "Log"); the MCP Servers section's right-click menu opens
+        the dialog this way."""
+        for row in range(self._server_list.count()):
+            item = self._server_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == name:
+                self._server_list.setCurrentItem(item)
+                break
+        for index in range(self._tabs.count()):
+            if self._tabs.tabText(index) == tab:
+                self._tabs.setCurrentIndex(index)
+                break
 
     def _refresh_server_list(self) -> None:
         previous = self._selected_name()

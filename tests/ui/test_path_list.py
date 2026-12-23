@@ -71,3 +71,36 @@ def test_pasting_into_the_list_adds_one_row_per_line(qapp) -> None:
     paste = QKeySequence(QKeySequence.StandardKey.Paste)[0]
     QTest.keyClick(edit.list_widget, paste.key(), paste.keyboardModifiers())
     assert edit.paths() == ["/a", "/b", "/c"]
+
+
+def _drop(edit: PathListEdit, path) -> None:
+    from aida.ui.qt._qt import QDropEvent, QMimeData, QPointF, QUrl
+
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path))])
+    event = QDropEvent(
+        QPointF(5, 5),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    edit.list_widget.dropEvent(event)
+
+
+def test_a_folders_only_list_ignores_a_dropped_file(qapp, tmp_path) -> None:
+    file = tmp_path / "a.dat"
+    file.write_text("x")
+    edit = PathListEdit([])
+    _drop(edit, file)
+    assert edit.paths() == []
+    _drop(edit, tmp_path)
+    assert edit.paths() == [str(tmp_path)]
+
+
+def test_a_list_that_allows_files_takes_a_dropped_file(qapp, tmp_path) -> None:
+    file = tmp_path / "a.dat"
+    file.write_text("x")
+    edit = PathListEdit([], allow_files=True)
+    _drop(edit, file)
+    assert edit.paths() == [str(file)]

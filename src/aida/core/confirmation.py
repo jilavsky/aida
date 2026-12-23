@@ -83,6 +83,14 @@ class ConfirmationRequest:
     #: every pre-existing ``ConfirmationRequest(...)`` construction (tests
     #: included) keeps working unchanged.
     remember_scope: str | None = None
+    #: For a shell command (``action="execute"``): the folder it would run
+    #: in, so a dialog can show the command and the folder apart.
+    cwd: str | None = None
+    #: Why it asks: ``"outside_folders"`` (the folder is not an allowed
+    #: one) or ``"not_allowed"`` (the command matches no allowed pattern).
+    #: A dialog offers to add an allowed pattern only for the second,
+    #: since a pattern never stops the first from asking.
+    reason: str | None = None
 
 
 ConfirmCallback = Callable[[ConfirmationRequest], Awaitable[bool]]

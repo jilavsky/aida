@@ -107,6 +107,22 @@ def normalize_path(path: str | Path) -> Path:
 #: validation imports it rather than repeating the literals.
 SAFETY_MODES = ("relaxed", "confirm")
 
+#: What the GUI calls each mode. Longer than the config words, which say
+#: little to someone who has not read the docs; the config word stays in
+#: brackets so the docs and ``workspaces.yaml`` can still be matched up.
+SAFETY_MODE_LABELS = {
+    "confirm": "Ask before changes (confirm)",
+    "relaxed": "Work without asking (relaxed)",
+}
+
+#: One sentence per mode, for tooltips.
+SAFETY_MODE_DESCRIPTIONS = {
+    "confirm": "Ask before every write, delete or script run, even inside the workspace's "
+    "folders. Allowed commands run without asking.",
+    "relaxed": "Write, delete and run scripts inside the workspace's folders without asking; "
+    "anything outside them still asks.",
+}
+
 
 def normalize_safety_mode(mode: object) -> str:
     """Any value that isn't the explicit ``"relaxed"`` opt-out becomes
@@ -143,10 +159,10 @@ class SafetyGuard:
     trash_enabled: bool = True
     trash_dirname: str = "_trash"
     confirm_callback: ConfirmCallback = field(default=deny_all)
-    #: Phase 9: gates authorize_execute independently of allowed_roots — a
-    #: command must be both inside an allowed folder *and* allowlisted for
-    #: the workspace's relaxed/confirm mode to apply at all; see
-    #: authorize_execute's docstring for the exact rule (PLAN.md §5).
+    #: Phase 9: gates authorize_execute together with allowed_roots — a
+    #: command inside an allowed folder *and* allowlisted runs without
+    #: asking in either mode, anything else always asks; see
+    #: authorize_execute's docstring for the exact rule (DESIGN.md §5).
     command_allowlist: CommandAllowlist = field(default_factory=CommandAllowlist.empty)
     #: Folders the agent may read, and run scripts from, without being
     #: asked, but not write to or delete in (``~/.aida/skills``: a skill's
@@ -359,16 +375,18 @@ class SafetyGuard:
         )
 
     async def authorize_execute(self, command: str, cwd: str | Path) -> Path:
-        """Gates a raw shell command (Phase 9: ``run_command``). Two
-        independent conditions must *both* hold for the workspace's
-        relaxed/confirm mode to apply at all: ``cwd``
-        must be inside ``allowed_roots``, and ``command`` must match
-        ``command_allowlist``. Either one failing means "always confirm,
-        regardless of mode" — PLAN.md §5's exact rule groups "shell commands
-        not on the command allowlist" with "paths outside allowed folders"
-        as the two always-confirm cases. Returns the resolved ``cwd`` (the
-        caller launches the subprocess there), same "authorize returns the
-        path to actually use" shape as ``authorize_read``/``authorize_write``."""
+        """Gates a raw shell command (Phase 9: ``run_command``).
+
+        A command runs without asking, in either safety mode, when both
+        hold: ``cwd`` is inside ``allowed_roots`` and ``command`` matches
+        ``command_allowlist``. Listing a command is the user's explicit
+        consent, the same in ``confirm`` as in ``relaxed`` mode (DESIGN.md
+        §5, 2026-12-23). Either one failing means "always confirm" — DESIGN.md
+        §5 groups "shell commands not on the command allowlist" with "paths
+        outside allowed folders" as the two always-confirm cases. Returns
+        the resolved ``cwd`` (the caller launches the subprocess there),
+        same "authorize returns the path to actually use" shape as
+        ``authorize_read``/``authorize_write``."""
         candidate = normalize_path(cwd)
         inside = self._containing_root(candidate) is not None
         allowlisted = self.command_allowlist.is_allowed(command)
@@ -400,25 +418,12 @@ class SafetyGuard:
                     detail=f"Run {reason}: {command!r} (cwd={candidate})",
                     in_allowed_roots=False,
                     remember_scope=remember_scope,
+                    cwd=str(candidate),
+                    reason="outside_folders" if not inside else "not_allowed",
                 )
             )
             if not approved:
                 raise ConfirmationDenied(f"execute declined: {command!r} (cwd={candidate})")
-            return candidate
-
-        if self.mode == "confirm":
-            approved = await self.confirm_callback(
-                ConfirmationRequest(
-                    action="execute",
-                    path=command,
-                    detail=f"Run {command!r} (cwd={candidate})?",
-                    in_allowed_roots=True,
-                    remember_scope=remember_scope,
-                )
-            )
-            if not approved:
-                raise ConfirmationDenied(f"execute declined: {command!r} (cwd={candidate})")
-
         return candidate
 
     async def delete(self, path: str | Path) -> Path:

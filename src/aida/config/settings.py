@@ -13,6 +13,8 @@ No secret value is ever read from or written to these files — see
 from __future__ import annotations
 
 import contextlib
+import copy
+import dataclasses
 import json
 import logging
 import os
@@ -29,6 +31,9 @@ from aida.config.paths import workflows_dir as _workflows_dir
 from aida.core.proc_lock import config_write_lock
 
 CURRENT_CONFIG_VERSION = 1
+
+#: Session-column sections collapsed on a new install (``AppConfig.collapsed_panels``).
+DEFAULT_COLLAPSED_PANELS = ("Security", "Skills", "Workspace Notes")
 
 T = TypeVar("T")
 
@@ -489,7 +494,10 @@ class AppConfig:
     # there, which ones are worth the vertical space is a per-user habit,
     # not something to re-decide on every launch. Unknown titles are
     # ignored on load, so renaming or removing a panel can't break startup.
-    collapsed_panels: list[str] = field(default_factory=list)
+    # A new install starts with the sections set up once and rarely changed
+    # collapsed (their one-line summaries say enough): all seven open do
+    # not fit even a tall window. An existing config.yaml keeps its list.
+    collapsed_panels: list[str] = field(default_factory=lambda: list(DEFAULT_COLLAPSED_PANELS))
     # How the chat transcript renders tool calls: "hidden" (one dim stub
     # line per run), "grouped" (the default — one collapsible line with
     # the run's tally and timing) or "expanded" (every row visible, the
@@ -1752,19 +1760,24 @@ def _atomic_write_text(path: Path, text: str, *, expected_mtime: float | None = 
     with config_write_lock(path):
         if expected_mtime is not None and config_mtime(path) != expected_mtime:
             raise ConfigConflictError(path)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_name, path)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_name)
-            raise
+        _replace_file_text(path, text)
+
+
+def _replace_file_text(path: Path, text: str) -> None:
+    """The temp-file-and-``os.replace`` write itself; the caller holds
+    ``config_write_lock(path)``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 def _write_yaml(path: Path, data: dict[str, Any], *, expected_mtime: float | None = None) -> None:
@@ -1799,6 +1812,47 @@ def save_app_config(
     return path
 
 
+def update_app_config(
+    changes: dict[str, Any] | None = None,
+    base_dir: Path | None = None,
+    *,
+    dict_entries: dict[str, dict[str, Any]] | None = None,
+) -> AppConfig:
+    """Write only the given fields to config.yaml, on top of what the file
+    holds now, and return the result.
+
+    For bookkeeping a window saves on its own (dialog sizes, column widths,
+    the last workspace): saving a window's whole in-memory ``AppConfig``
+    would overwrite whatever another AIDA window saved since this one
+    loaded. The read and the write happen under one ``config_write_lock``.
+
+    Args:
+        changes: Fields replaced as a whole.
+        base_dir: Config folder; the default ``~/.aida`` when None.
+        dict_entries: For mapping fields (``dialog_sizes``), the entries to
+            set; the file's other entries are kept.
+
+    Raises:
+        KeyError: A key is not an ``AppConfig`` field.
+        ConfigFileError: config.yaml exists but cannot be read; it is left
+            untouched.
+    """
+    changes = changes or {}
+    dict_entries = dict_entries or {}
+    unknown = (set(changes) | set(dict_entries)) - {f.name for f in dataclasses.fields(AppConfig)}
+    if unknown:
+        raise KeyError(f"not AppConfig fields: {sorted(unknown)}")
+    path = (base_dir or config_dir()) / "config.yaml"
+    with config_write_lock(path):
+        cfg = load_app_config(base_dir)
+        for name, value in changes.items():
+            setattr(cfg, name, copy.deepcopy(value))
+        for name, entries in dict_entries.items():
+            setattr(cfg, name, {**getattr(cfg, name), **copy.deepcopy(entries)})
+        _replace_file_text(path, yaml.safe_dump(cfg.to_dict(), sort_keys=False))
+    return cfg
+
+
 def load_providers_config(base_dir: Path | None = None) -> ProvidersConfig:
     path = (base_dir or config_dir()) / "providers.yaml"
     return _load_config_file(path, _read_yaml(path), ProvidersConfig.from_dict)
@@ -1823,6 +1877,60 @@ def save_workspaces_config(
     path = (base_dir or config_dir()) / "workspaces.yaml"
     _write_yaml(path, cfg.to_dict(), expected_mtime=expected_mtime)
     return path
+
+
+def update_workspace_config(
+    name: str,
+    changes: dict[str, Any] | None = None,
+    base_dir: Path | None = None,
+    *,
+    if_missing: WorkspaceConfig | None = None,
+    mutate: Callable[[WorkspaceConfig], None] | None = None,
+) -> WorkspacesConfig:
+    """Write only the fields in ``changes`` of workspace ``name`` to
+    workspaces.yaml, on top of what the file holds now, and return the
+    whole saved config.
+
+    The GUI saves one panel's fields this way (notes, quick tasks, skills,
+    the Folders and Security fields), so a save never writes edits that
+    another panel, the workspace editor or another AIDA window has not
+    saved, nor reverts what they did save.
+
+    Args:
+        name: The workspace to change.
+        changes: ``WorkspaceConfig`` field names and their new values.
+        base_dir: Config folder; the default ``~/.aida`` when None.
+        if_missing: Saved (with ``changes`` applied) when ``name`` is not
+            in the file yet. Without it a missing workspace raises.
+        mutate: Called with the workspace as read from the file, after
+            ``changes``, for an edit that depends on the saved value (adding
+            one entry to a list).
+
+    Raises:
+        KeyError: ``name`` is not saved and ``if_missing`` is None, or a key
+            in ``changes`` is not a ``WorkspaceConfig`` field.
+        ConfigFileError: workspaces.yaml exists but cannot be read.
+    """
+    changes = changes or {}
+    unknown = set(changes) - {f.name for f in dataclasses.fields(WorkspaceConfig)}
+    if unknown:
+        raise KeyError(f"not WorkspaceConfig fields: {sorted(unknown)}")
+    path = (base_dir or config_dir()) / "workspaces.yaml"
+    with config_write_lock(path):
+        cfg = load_workspaces_config(base_dir)
+        workspace = cfg.workspaces.get(name)
+        if workspace is None:
+            if if_missing is None:
+                raise KeyError(f"workspace {name!r} is not saved")
+            workspace = copy.deepcopy(if_missing)
+            workspace.name = name
+            cfg.workspaces[name] = workspace
+        for field_name, value in changes.items():
+            setattr(workspace, field_name, copy.deepcopy(value))
+        if mutate is not None:
+            mutate(workspace)
+        _replace_file_text(path, yaml.safe_dump(cfg.to_dict(), sort_keys=False))
+    return cfg
 
 
 def load_mcp_config(base_dir: Path | None = None) -> McpConfig:

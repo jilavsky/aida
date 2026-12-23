@@ -120,5 +120,6 @@ def test_folder_display_long_paths_never_widen_the_panel(qapp):
 
     full_width = display.fontMetrics().horizontalAdvance(long_path)
     assert display.minimumSizeHint().width() < full_width
-    assert display._target_label.full_text() == long_path
-    assert display._target_label.toolTip() == long_path
+    # Marked as unreachable on a machine where the path does not exist.
+    assert display._target_label.full_text().endswith(long_path)
+    assert display._target_label.toolTip().startswith(long_path)

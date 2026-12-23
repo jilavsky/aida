@@ -107,15 +107,27 @@ Two sections of the session column edit the active workspace:
   section from Finder or Explorer are added too.
 - **Target folder** (the agent writes there) — with **Change…**.
 
+Right-click a folder to open it in Finder or Explorer, or to copy its path.
+A folder that cannot be reached now (a drive or share that is not mounted,
+a mistyped path) is marked ⚠.
+
 **Security**
 
-- **Safety mode** — `confirm` or `relaxed` (see
+- **Safety mode** — **Ask before changes (confirm)** or **Work without
+  asking (relaxed)** (see
   [safety-and-permissions.md](../reference/safety-and-permissions.md)).
-  Switching to `relaxed` shows the same one-time warning as the workspace
-  editor; cancel it and nothing changes.
+  Switching to relaxed shows the same one-time warning as the workspace
+  editor; cancel it and nothing changes. While relaxed mode is on, the
+  status bar shows **Work without asking (relaxed)** in orange; click it to
+  open this section.
 - **Allow running scripts and commands** — off, the agent has no
   `run_python_script` or `run_command` in this workspace.
-- **Python** — the interpreter `run_python_script` uses, with **Browse…**.
+- **Python** — the interpreter `run_python_script` uses. **Choose ▼**
+  lists the Python environments found on this computer, such as every
+  conda environment beside the one AIDA runs under, and ends with
+  **Browse for a File…** for any other Python. **Test** runs the interpreter and shows
+  its version and whether pyIrena imports there ("Python 3.12.4 · pyIrena
+  1.3.1"). The workspace editor's Python field works the same way.
 - **Allowed commands** — the `run_command` patterns that need no
   confirmation. **Add** starts a new row, a double-click edits a row, and
   **Remove** (or Delete) drops the selected rows. Commands allowed in every
@@ -138,10 +150,20 @@ tool call, and the agent is told about each change.
 
 Saving is about *future* chats: nothing is written to `workspaces.yaml`
 until you click **Save to Workspace**, in either section; the two save
-together. Switching away or closing the app without saving discards the
-changes. The one exception is **Always Allow…** on a command's
-confirmation dialog, which saves the pattern at once (see
+together, and they write only the Folders and Security settings. A new
+chat starts from the saved workspace. **New Chat** and switching workspace
+say so when there are unsaved changes, which are then discarded; so is
+closing the app. The one exception is **Always Allow…** on a command's
+confirmation dialog, which saves that one pattern at once (see
 [safety-and-permissions.md](../reference/safety-and-permissions.md)).
+
+The other sections save on their own and only their own part of the
+workspace: notes and quick tasks as you change them, skills with their
+**Save to Workspace**. None of them saves an unsaved Folders or Security
+change along the way. A change you make to the active workspace in
+**Configure → Workspaces…** shows in the Folders and Security sections
+when the dialog closes and applies to the running chat; if those sections
+had unsaved changes to the same settings, AIDA asks which to keep.
 
 One limit: MCP servers that were started with folder paths of their own
 (`--output-dir`-style arguments) keep the paths they were launched with

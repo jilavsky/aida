@@ -69,6 +69,8 @@ class ColumnToggleHandle(QSplitterHandle):
         self.button.setArrowType(Qt.ArrowType.LeftArrow if points_left else Qt.ArrowType.RightArrow)
         verb = "Hide" if is_open else "Show"
         self.button.setToolTip(f"{verb} {self._column_name} (or drag this edge)")
+        # What a screen reader announces: the arrow alone says nothing.
+        self.button.setAccessibleName(f"{verb} {self._column_name}")
 
 
 class ColumnSplitter(QSplitter):

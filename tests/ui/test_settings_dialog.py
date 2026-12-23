@@ -260,7 +260,7 @@ def test_u3_fields_default_from_a_fresh_app_config(qapp):
 def test_u3_fields_editable_and_reflected_in_updated_app_config(qapp):
     cfg = AppConfig()
     dialog = SettingsDialog(cfg)
-    dialog._default_safety_combo.setCurrentText("relaxed")
+    dialog._default_safety_combo.setCurrentIndex(dialog._default_safety_combo.findData("relaxed"))
     dialog._allowed_folders_edit.set_paths(["/one", "/two"])
     dialog._command_allowlist_edit.setPlainText("git status\ngit log *")
     dialog._max_context_tokens_spin.setValue(75_000)

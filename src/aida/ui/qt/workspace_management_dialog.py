@@ -55,8 +55,9 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.forms import form_layout, python_browse_start
+from aida.ui.qt.forms import fill_safety_mode_combo, form_layout, safety_mode_of
 from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.python_field import PythonInterpreterField
 from aida.ui.qt.window_state import remember_dialog_size
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
 from aida.workspace.workspaces import (
@@ -67,7 +68,6 @@ from aida.workspace.workspaces import (
     validate_workspace,
 )
 
-SAFETY_MODES = ["confirm", "relaxed"]
 NO_MCP_GROUP_LABEL = "none"
 
 
@@ -183,10 +183,7 @@ class WorkspaceFormDialog(QDialog):
         form.addRow("Knowledge bases:", self._kb_list)
 
         self._safety_combo = QComboBox(self)
-        self._safety_combo.addItems(SAFETY_MODES)
-        index = self._safety_combo.findText(workspace.safety if workspace else "confirm")
-        if index >= 0:
-            self._safety_combo.setCurrentIndex(index)
+        fill_safety_mode_combo(self._safety_combo, workspace.safety if workspace else "confirm")
         form.addRow("Safety mode:", self._safety_combo)
 
         system_prompt_row = QVBoxLayout()
@@ -218,18 +215,13 @@ class WorkspaceFormDialog(QDialog):
         self._scripting_checkbox.setChecked(workspace.scripting_enabled if workspace else True)
         scripting_form.addRow("Enabled:", self._scripting_checkbox)
 
-        interpreter_row = QHBoxLayout()
-        self._interpreter_edit = QLineEdit(
-            workspace.python_interpreter if workspace else "", scripting_group
+        self._python_field = PythonInterpreterField(
+            (workspace.python_interpreter or "") if workspace else "",
+            scripting_group,
+            placeholder="(default: the interpreter AIDA itself runs under)",
         )
-        self._interpreter_edit.setPlaceholderText(
-            "(default: the interpreter AIDA itself runs under)"
-        )
-        interpreter_row.addWidget(self._interpreter_edit, stretch=1)
-        interpreter_browse = QPushButton("Browse…", scripting_group)
-        interpreter_browse.clicked.connect(self._on_browse_interpreter)
-        interpreter_row.addWidget(interpreter_browse)
-        scripting_form.addRow("Python interpreter:", interpreter_row)
+        self._interpreter_edit = self._python_field.edit
+        scripting_form.addRow("Python interpreter:", self._python_field)
 
         self._command_allowlist_edit = QPlainTextEdit(
             "\n".join(workspace.command_allowlist) if workspace else "", scripting_group
@@ -315,13 +307,6 @@ class WorkspaceFormDialog(QDialog):
         if folder:
             self._saved_scripts_dir_edit.setText(folder)
 
-    def _on_browse_interpreter(self) -> None:
-        path, _filter = QFileDialog.getOpenFileName(
-            self, "Python Interpreter", python_browse_start(self._interpreter_edit.text())
-        )
-        if path:
-            self._interpreter_edit.setText(path)
-
     def _on_pick_system_prompt_file(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(
             self, "System Prompt File", "", "Text/Markdown (*.md *.txt);;All files (*)"
@@ -340,7 +325,7 @@ class WorkspaceFormDialog(QDialog):
         if not self._name_edit.text().strip():
             QMessageBox.warning(self, "Name Required", "A workspace needs a name.")
             return
-        new_safety = self._safety_combo.currentText()
+        new_safety = safety_mode_of(self._safety_combo)
         warning = relaxed_mode_warning_if_newly_enabled(self._previous_safety, new_safety)
         if warning:
             answer = QMessageBox.warning(
@@ -387,7 +372,7 @@ class WorkspaceFormDialog(QDialog):
             mcp_group=mcp_group or NO_MCP_GROUP_LABEL,
             skills=self._checked_items(self._skills_list),
             system_prompt=self._system_prompt_edit.toPlainText().strip() or None,
-            safety=self._safety_combo.currentText(),
+            safety=safety_mode_of(self._safety_combo),
             knowledge_bases=self._checked_items(self._kb_list),
             command_allowlist=[
                 line.strip()

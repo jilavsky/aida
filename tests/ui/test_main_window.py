@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ from aida.config.settings import (
     WorkspacesConfig,
     load_app_config,
     load_settings,
+    save_app_config,
 )
 from aida.core.confirmation import ConfirmAnswer
 from aida.core.events import ContextTrimmed, ToolCallFinished, ToolCallStarted
@@ -55,6 +57,11 @@ from aida.workspace.workspaces import get_workspace
 from tests.ui._qt_test_utils import pump_until
 
 MOCK_SERVER_PATH = Path(__file__).resolve().parents[1] / "mock_mcp_server.py"
+
+
+def _select_mode(combo, mode: str) -> None:
+    """Pick a safety mode by its config word in a combo showing long names."""
+    combo.setCurrentIndex(combo.findData(mode))
 
 
 def _settings_with_profile(name: str = "mock-profile") -> Settings:
@@ -1191,7 +1198,7 @@ def test_settings_dialog_warns_when_global_default_safety_becomes_relaxed(
     try:
 
         def _fake_exec(self):
-            self._default_safety_combo.setCurrentText("relaxed")
+            _select_mode(self._default_safety_combo, "relaxed")
             return QDialog.DialogCode.Accepted
 
         monkeypatch.setattr("aida.ui.qt.settings_dialog.SettingsDialog.exec", _fake_exec)
@@ -3942,7 +3949,83 @@ def test_main_window_remembers_dialog_sizes_in_config(
         dialog.resize(640, 380)
         dialog.reject()
         assert window.settings.app.dialog_sizes["_ProbeDialog"] == [640, 380]
-        assert load_settings().app.dialog_sizes["_ProbeDialog"] == [640, 380]
+        # Written once the event loop runs, after whatever save the code
+        # that opened the dialog makes.
+        assert pump_until(
+            qapp, lambda: load_settings().app.dialog_sizes.get("_ProbeDialog") == [640, 380]
+        )
+    finally:
+        window.close()
+
+
+def test_a_dialog_size_write_keeps_what_another_window_saved(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Recording a dialog's size writes only that entry, never this
+    window's whole (possibly old) config over another window's save."""
+    from aida.ui.qt._qt import QDialog
+    from aida.ui.qt.window_state import remember_dialog_size
+
+    class _ProbeDialog(QDialog):
+        pass
+
+    window = _make_window(
+        qapp,
+        loop_thread,
+        _settings_with_profile(),
+        monkeypatch,
+        [MockTurn(text="hi")],
+        profile_name="mock-profile",
+    )
+    try:
+        other = load_app_config()
+        other.font_size = 19
+        save_app_config(other)  # another AIDA window saved Settings
+        dialog = _ProbeDialog(window)
+        remember_dialog_size(dialog, 500, 300)
+        dialog.resize(600, 350)
+        dialog.reject()
+        assert pump_until(
+            qapp, lambda: load_app_config().dialog_sizes.get("_ProbeDialog") == [600, 350]
+        )
+        assert load_app_config().font_size == 19
+    finally:
+        window.close()
+
+
+def test_settings_ok_is_saved_when_its_dialog_size_changed(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Settings recording its own new size on close used to touch
+    config.yaml first, so its OK was refused as a change from another
+    window and the edits never reached disk."""
+    from aida.ui.qt.settings_dialog import SettingsDialog
+
+    window = _make_window(
+        qapp,
+        loop_thread,
+        _settings_with_profile(),
+        monkeypatch,
+        [MockTurn(text="hi")],
+        profile_name="mock-profile",
+    )
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[1]))
+
+    def fake_exec(dialog):
+        dialog._font_size_spin.setValue(21)
+        dialog.resize(dialog.width() + 37, dialog.height() + 11)
+        time.sleep(0.05)  # the size write would land with a newer mtime
+        dialog.accept()
+        return 1
+
+    monkeypatch.setattr(SettingsDialog, "exec", fake_exec)
+    try:
+        window.open_settings_dialog()
+        assert warned == []
+        assert load_app_config().font_size == 21
+        assert pump_until(qapp, lambda: "SettingsDialog" in load_app_config().dialog_sizes)
+        assert load_app_config().font_size == 21
     finally:
         window.close()
 
@@ -4041,7 +4124,7 @@ def test_mcp_server_shows_starting_until_its_start_finishes(
         box = window.mcp_panel._checkboxes["slow"]
         assert box.isChecked() is True
         assert box.isEnabled() is False
-        assert "starting" in box.text()
+        assert "slow" in window.mcp_panel._starting_label.text()
 
         window._on_mcp_server_start_finished("slow")
         window._refresh_mcp_panel()
@@ -4081,8 +4164,46 @@ def test_command_confirmation_says_the_grant_covers_the_folder(
                     remember_scope="/tmp",
                 )
             )
-        assert "Allow Commands in This Folder for This Chat" in labels[0]
+        assert "Allow in This Folder" in labels[0]
         assert "Allow for This Chat" in labels[1]
+    finally:
+        window.close()
+
+
+def test_command_confirmation_shows_command_folder_and_reason(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.core.confirmation import ConfirmationRequest
+
+    seen: list[tuple[str, list[str]]] = []
+
+    def _fake_exec(box):
+        seen.append((box.text(), [button.text() for button in box.buttons()]))
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        for reason in ("not_allowed", "outside_folders"):
+            window._ask_confirmation(
+                ConfirmationRequest(
+                    action="execute",
+                    path="git push <origin>",
+                    detail="?",
+                    in_allowed_roots=False,
+                    remember_scope="/data/run",
+                    cwd="/data/run",
+                    reason=reason,
+                )
+            )
+        text, buttons = seen[0]
+        assert "monospace" in text and "git push &lt;origin&gt;" in text
+        assert "In folder: /data/run" in text
+        assert "not on the workspace's allowed commands" in text
+        assert "Always Allow…" in buttons
+        text, buttons = seen[1]
+        assert "outside the workspace's folders" in text
+        assert "Always Allow…" not in buttons  # a pattern would not stop it asking
     finally:
         window.close()
 
@@ -4106,11 +4227,11 @@ def test_security_panel_switches_the_running_chat_to_relaxed_after_the_warning(
         answers = [QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Ok]
         monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: answers.pop(0))
 
-        window.security_panel._mode_combo.setCurrentText("relaxed")  # cancelled
+        _select_mode(window.security_panel._mode_combo, "relaxed")  # cancelled
         assert window.security_panel.safety_mode == "confirm"
         assert window.security_panel.has_unsaved_changes is False
 
-        window.security_panel._mode_combo.setCurrentText("relaxed")  # confirmed
+        _select_mode(window.security_panel._mode_combo, "relaxed")  # confirmed
         assert pump_until(qapp, lambda: session.guard.mode == "relaxed")
         assert window.security_panel.has_unsaved_changes is True
         assert window.folder_display.has_unsaved_changes is True  # they save together
@@ -4143,7 +4264,7 @@ def test_always_allow_adds_the_pattern_saves_it_and_applies_it(
 
     window = _workspace_window(qapp, loop_thread, monkeypatch)
     try:
-        save_workspace(window.settings, window._current_workspace_config)
+        save_workspace(window.settings, get_workspace(window.settings, "use-ws"))
         session = window.bridge.session
 
         def _click_always(box):
@@ -4250,7 +4371,8 @@ def test_startup_says_which_mcp_server_it_is_waiting_for(
         window._on_startup_mcp_waiting(["Paperpeel-arXiv"])
         message = window.statusBar().currentMessage()
         assert "waiting for MCP server Paperpeel-arXiv" in message
-        assert "starting" in window.mcp_panel._checkboxes["Paperpeel-arXiv"].text()
+        assert window.mcp_panel.starting_servers == ["Paperpeel-arXiv"]
+        assert "Paperpeel-arXiv" in window.mcp_panel._starting_label.text()
 
         window._on_startup_mcp_waiting([])
         assert window.statusBar().currentMessage() == "Starting session…"
@@ -4269,7 +4391,7 @@ def test_collapsed_sections_show_a_summary(
         assert section.header_text == "Folders — 1 source · target tmp"
         security = window._sections["Security"]
         security.set_collapsed(True, notify=True)
-        assert security.header_text == "Security — confirm · 0 allowed commands"
+        assert security.header_text == "Security — asks before changes · 0 allowed commands"
     finally:
         window.close()
 
@@ -4876,3 +4998,489 @@ def test_schedules_dialog_shows_the_scheduler_problem(qapp, aida_home: Path):
         assert not dialog._health_label.isVisibleTo(dialog)
     finally:
         dialog.close()
+
+
+# --- the session column's workspace copy -----------------------------------
+#
+# The Folders and Security panels edit the window's own copy of the active
+# workspace; self.settings keeps the saved one. Every save writes only the
+# fields its panel owns.
+
+
+def _saved_workspace_window(qapp, loop_thread, monkeypatch, **workspace_fields):
+    from aida.workspace.workspaces import save_workspace
+
+    window = _workspace_window(qapp, loop_thread, monkeypatch, **workspace_fields)
+    save_workspace(window.settings, get_workspace(window.settings, "use-ws"))
+    return window
+
+
+def _switch_to_relaxed(window, monkeypatch) -> None:
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    _select_mode(window.security_panel._mode_combo, "relaxed")
+    assert window.security_panel.has_unsaved_changes
+
+
+def test_a_note_does_not_save_an_unsaved_safety_mode(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        _switch_to_relaxed(window, monkeypatch)
+        window._on_notes_changed("just a note")
+        saved = get_workspace(load_settings(), "use-ws")
+        assert saved.notes == "just a note"
+        assert saved.safety == "confirm"
+        assert window.security_panel.has_unsaved_changes is True
+        assert get_workspace(window.settings, "use-ws").safety == "confirm"
+    finally:
+        window.close()
+
+
+def test_quick_tasks_and_skills_saves_leave_folder_edits_unsaved(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.ui.qt.quick_tasks_panel import QuickTaskData
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        window._on_source_folders_changed(["/tmp/unsaved"])
+        window._on_quick_tasks_changed([QuickTaskData(name="t", text="do it")])
+        window._on_save_skills_to_workspace()
+        saved = get_workspace(load_settings(), "use-ws")
+        assert [t.name for t in saved.quick_tasks] == ["t"]
+        assert saved.source_folders == []
+        assert window.folder_display.has_unsaved_changes is True
+    finally:
+        window.close()
+
+
+def test_new_chat_starts_from_the_saved_workspace(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Unsaved panel edits are this chat's only; New Chat used to keep the
+    relaxed mode while clearing the unsaved marker."""
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        _switch_to_relaxed(window, monkeypatch)
+        window._restart_session(
+            workspace_name="use-ws", profile_name=None, resume_conversation_id=None
+        )
+        assert pump_until(qapp, lambda: window.statusBar().currentMessage().startswith("Ready"))
+        assert window.bridge.session.guard.mode == "confirm"
+        assert window.security_panel.safety_mode == "confirm"
+        assert window.security_panel.has_unsaved_changes is False
+    finally:
+        window.close()
+
+
+def test_new_chat_question_warns_about_unsaved_panel_edits(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        asked: list[str] = []
+        monkeypatch.setattr(
+            QMessageBox,
+            "question",
+            lambda _parent, _title, text, *a, **k: (
+                asked.append(text) or QMessageBox.StandardButton.No
+            ),
+        )
+        window._on_new_chat_requested()
+        window._on_source_folders_changed(["/tmp/unsaved"])
+        window._on_new_chat_requested()
+        assert "will be discarded" not in asked[0]
+        assert "will be discarded" in asked[1]
+    finally:
+        window.close()
+
+
+def test_save_to_workspace_writes_the_panel_fields_only(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    import dataclasses
+
+    from aida.config.settings import load_workspaces_config, save_workspaces_config
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        # Another window changed the system prompt since this one loaded.
+        on_disk = load_workspaces_config()
+        on_disk.workspaces["use-ws"] = dataclasses.replace(
+            on_disk.workspaces["use-ws"], system_prompt="from elsewhere"
+        )
+        save_workspaces_config(on_disk)
+
+        window._on_source_folders_changed(["/tmp/kept"])
+        window._on_save_folders_to_workspace()
+
+        saved = get_workspace(load_settings(), "use-ws")
+        assert saved.source_folders == ["/tmp/kept"]
+        assert saved.system_prompt == "from elsewhere"
+        assert window.folder_display.has_unsaved_changes is False
+    finally:
+        window.close()
+
+
+def test_save_to_workspace_takes_an_interpreter_still_being_typed(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        window.security_panel._interpreter_edit.setText("/opt/py/bin/python")  # no editingFinished
+        window.folder_display._save_button.click()
+        assert get_workspace(load_settings(), "use-ws").python_interpreter == "/opt/py/bin/python"
+    finally:
+        window.close()
+
+
+def test_always_allow_saves_only_the_pattern(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Other unsaved edits to the allowed commands stay unsaved, and stay
+    in the panel."""
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        window.security_panel.add_command("make test")  # unsaved
+        window._always_allow_command("git log *")
+        assert get_workspace(load_settings(), "use-ws").command_allowlist == ["git log *"]
+        assert window.security_panel.command_allowlist == ["make test", "git log *"]
+        assert window.security_panel.has_unsaved_changes is True
+    finally:
+        window.close()
+
+
+def test_workspace_editor_changes_survive_the_next_note(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    import dataclasses
+
+    from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
+    from aida.workspace.workspaces import save_workspace
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+
+    def fake_exec(dialog):
+        edited = dataclasses.replace(
+            dialog._settings.workspaces.workspaces["use-ws"],
+            system_prompt="NEW PROMPT",
+            command_allowlist=["ls"],
+        )
+        save_workspace(dialog._settings, edited)
+        return 1
+
+    monkeypatch.setattr(WorkspaceManagementDialog, "exec", fake_exec)
+    try:
+        session = window.bridge.session
+        window.open_workspace_management_dialog()
+        assert window.security_panel.command_allowlist == ["ls"]
+        assert pump_until(qapp, lambda: session.guard.command_allowlist.is_allowed("ls"))
+        window._on_notes_changed("typed a note")
+        saved = get_workspace(load_settings(), "use-ws")
+        assert saved.system_prompt == "NEW PROMPT"
+        assert saved.command_allowlist == ["ls"]
+        assert saved.notes == "typed a note"
+    finally:
+        window.close()
+
+
+def test_workspace_editor_conflict_asks_which_changes_to_keep(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    import dataclasses
+
+    from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
+    from aida.workspace.workspaces import save_workspace
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+
+    def fake_exec(dialog):
+        edited = dataclasses.replace(
+            dialog._settings.workspaces.workspaces["use-ws"], source_folders=["/tmp/editor"]
+        )
+        save_workspace(dialog._settings, edited)
+        return 1
+
+    def keep_mine(box):
+        next(b for b in box.buttons() if b.text() == "Keep My Changes").click()
+        return 0
+
+    monkeypatch.setattr(WorkspaceManagementDialog, "exec", fake_exec)
+    monkeypatch.setattr(QMessageBox, "exec", keep_mine)
+    try:
+        window._on_source_folders_changed(["/tmp/mine"])
+        window.open_workspace_management_dialog()
+        assert window.folder_display.source_folders == ["/tmp/mine"]
+        assert window.folder_display.has_unsaved_changes is True
+        assert get_workspace(load_settings(), "use-ws").source_folders == ["/tmp/editor"]
+    finally:
+        window.close()
+
+
+def test_settings_allowed_commands_reach_the_running_chat(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.ui.qt.settings_dialog import SettingsDialog
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+
+    def fake_exec(dialog):
+        dialog._command_allowlist_edit.setPlainText("pwd")
+        return 1
+
+    monkeypatch.setattr(SettingsDialog, "exec", fake_exec)
+    try:
+        session = window.bridge.session
+        window.open_settings_dialog()
+        assert pump_until(qapp, lambda: session.guard.command_allowlist.is_allowed("pwd"))
+        assert "pwd" in window.security_panel._global_label.text()
+    finally:
+        window.close()
+
+
+def test_settings_cleans_a_pasted_folder(qapp, aida_home: Path) -> None:
+    from aida.config.settings import AppConfig
+    from aida.ui.qt.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(AppConfig(), {})
+    dialog._allowed_folders_edit.add_paths(["'/tmp/my dir'", "/tmp/my dir"])
+    assert dialog.allowed_folders() == ["/tmp/my dir"]
+
+
+# --- knowledge base builds across a new chat --------------------------------
+
+
+def _window_with_kb(qapp, loop_thread, monkeypatch):
+    from aida.config.settings import EmbeddingProfile, KnowledgeBaseConfig
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    window.settings.providers.embedding_profiles["emb"] = EmbeddingProfile(name="emb")
+    window.settings.knowledge.knowledge_bases["notes"] = KnowledgeBaseConfig(
+        name="notes", source_folders=["/tmp"], embedding_profile="emb"
+    )
+    window._current_workspace_config.knowledge_bases = ["notes"]
+    window._refresh_knowledge_panel()
+    return window
+
+
+def test_a_panel_build_still_reports_after_new_chat(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """The Update and Rebuild buttons stayed disabled until AIDA restarted."""
+    import asyncio
+
+    import aida.ui.qt.bridge as bridge_module
+    from aida.knowledge.rag.ingest import IngestResult
+
+    async def slow_update(*_args, **_kwargs):
+        await asyncio.sleep(0.5)
+        return IngestResult()
+
+    monkeypatch.setattr(bridge_module, "ingest_update", slow_update)
+    window = _window_with_kb(qapp, loop_thread, monkeypatch)
+    try:
+        window.knowledge_panel.update_requested.emit("notes")
+        assert window.knowledge_panel.is_busy
+        window._restart_session(
+            workspace_name="use-ws", profile_name=None, resume_conversation_id=None
+        )
+        assert pump_until(qapp, lambda: not window.knowledge_panel.is_busy, timeout=5)
+        assert window._kb_build_bridge is None
+    finally:
+        window.close()
+
+
+def test_an_index_that_cannot_be_opened_ends_the_build(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    import aida.ui.qt.bridge as bridge_module
+
+    def broken_connect(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(bridge_module.kb_index, "connect", broken_connect)
+    window = _window_with_kb(qapp, loop_thread, monkeypatch)
+    warnings: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    try:
+        window.knowledge_panel.update_requested.emit("notes")
+        assert pump_until(qapp, lambda: not window.knowledge_panel.is_busy, timeout=3)
+        assert any("disk full" in text for text in warnings)
+    finally:
+        window.close()
+
+
+# --- MCP servers while a chat starts ----------------------------------------
+
+
+def _slow_mcp_settings() -> Settings:
+    settings = _settings_with_profile()
+    settings.mcp.servers["slow"] = McpServerConfig(
+        name="slow",
+        command=sys.executable,
+        args=["-c", "import time; time.sleep(60)"],
+        groups=["g"],
+    )
+    settings.mcp.servers["other"] = McpServerConfig(
+        name="other", command=sys.executable, args=[str(MOCK_SERVER_PATH)]
+    )
+    settings.workspaces.workspaces["w"] = WorkspaceConfig(name="w", mcp_group="g")
+    return settings
+
+
+def _short_mcp_startup_timeout(monkeypatch, seconds: float) -> None:
+    import aida.mcp.server as server_module
+
+    original = server_module.McpServerHandle.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.startup_timeout_seconds = seconds
+
+    monkeypatch.setattr(server_module.McpServerHandle, "__init__", init)
+
+
+def test_a_server_ticked_while_the_chat_starts_joins_that_chat(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Its start waits for the chat; a manager built before the chat's own
+    was replaced by it, leaving the server running with no tools in the chat."""
+    monkeypatch.setattr("aida.core.session.build_provider", lambda p: MockProvider([]))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)  # "slow" times out
+    _short_mcp_startup_timeout(monkeypatch, 3)
+    window = MainWindow(
+        _slow_mcp_settings(),
+        loop_thread,
+        start_kwargs={"profile_name": "mock-profile", "workspace_name": "w"},
+    )
+    try:
+        assert pump_until(qapp, lambda: "slow" in window.mcp_panel.starting_servers, timeout=5)
+        window.mcp_panel._checkboxes["other"].click()
+        assert "other" in window.mcp_panel.starting_servers
+        assert pump_until(
+            qapp,
+            lambda: (
+                window.bridge.mcp_manager is not None
+                and "other" in window.bridge.mcp_manager.running_server_names
+            ),
+            timeout=15,
+        )
+        assert pump_until(
+            qapp, lambda: any(name.startswith("other__") for name in window.bridge.session.tools)
+        )
+        assert pump_until(qapp, lambda: "other" in window.mcp_panel.enabled_servers())
+    finally:
+        window.close()
+
+
+def test_a_failed_start_clears_the_starting_servers(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    settings = _slow_mcp_settings()
+    settings.workspaces.workspaces["bad"] = WorkspaceConfig(name="bad", profile="nope")
+    monkeypatch.setattr("aida.core.session.build_provider", lambda p: MockProvider([]))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: None)
+    _short_mcp_startup_timeout(monkeypatch, 3)
+    window = MainWindow(
+        settings, loop_thread, start_kwargs={"profile_name": "mock-profile", "workspace_name": "w"}
+    )
+    try:
+        assert pump_until(qapp, lambda: "slow" in window.mcp_panel.starting_servers, timeout=5)
+        window._restart_session(
+            workspace_name="bad", profile_name=None, resume_conversation_id=None
+        )
+        assert pump_until(
+            qapp, lambda: window.statusBar().currentMessage() == "Startup failed", timeout=8
+        )
+        assert window.mcp_panel.starting_servers == []
+    finally:
+        window.close()
+
+
+def test_stopping_a_dotted_server_drops_its_tools(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.mcp.manager import namespaced_tool_name
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        tools = window.bridge.session.tools
+        key = namespaced_tool_name("paper.search", "find")
+        tools[key] = None
+        window.bridge._drop_server_tools_from_session("paper.search")
+        assert key not in tools
+    finally:
+        window.close()
+
+
+def test_cancel_stops_a_panel_build_and_says_how_far_it_got(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    import asyncio
+
+    import aida.ui.qt.bridge as bridge_module
+    from aida.knowledge.rag.ingest import IngestResult
+
+    async def slow_update(*_args, on_progress=None, **_kwargs):
+        on_progress(0, 4)
+        on_progress(1, 4)
+        await asyncio.sleep(5)
+        return IngestResult()
+
+    monkeypatch.setattr(bridge_module, "ingest_update", slow_update)
+    window = _window_with_kb(qapp, loop_thread, monkeypatch)
+    try:
+        window.knowledge_panel.update_requested.emit("notes")
+        assert pump_until(
+            qapp, lambda: "1 of 4 files" in window.knowledge_panel._status_label.text()
+        )
+        window.knowledge_panel._cancel_button.click()
+        assert pump_until(qapp, lambda: not window.knowledge_panel.is_busy, timeout=3)
+        assert "cancelled after 1 of 4 files" in window.knowledge_panel._status_label.text()
+    finally:
+        window.close()
+
+
+def test_relaxed_badge_follows_the_safety_mode(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        assert window._relaxed_badge.isHidden()
+        _switch_to_relaxed(window, monkeypatch)
+        assert not window._relaxed_badge.isHidden()
+        assert "Work without asking" in window._relaxed_badge.text()
+        window._sections["Security"].set_collapsed(True)
+        window._relaxed_badge.click()
+        assert not window._sections["Security"].is_collapsed
+        _select_mode(window.security_panel._mode_combo, "confirm")
+        assert window._relaxed_badge.isHidden()
+    finally:
+        window.close()
+
+
+def test_mcp_show_log_opens_the_dialog_on_that_server(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.ui.qt.mcp_management_dialog import McpManagementDialog
+
+    settings = _settings_with_profile()
+    for name in ("alpha", "beta"):
+        settings.mcp.servers[name] = McpServerConfig(name=name, command="unused")
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    shown: list[tuple[str, str]] = []
+
+    def fake_exec(dialog):
+        shown.append((dialog._selected_name(), dialog._tabs.tabText(dialog._tabs.currentIndex())))
+        return 0
+
+    monkeypatch.setattr(McpManagementDialog, "exec", fake_exec)
+    try:
+        window.mcp_panel.server_details_requested.emit("beta", "Log")
+        assert shown == [("beta", "Log")]
+    finally:
+        window.close()

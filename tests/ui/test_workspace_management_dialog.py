@@ -109,7 +109,7 @@ def test_workspace_form_defaults_when_adding(qapp, aida_home: Path):
     dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
     assert dialog._profile_combo.currentText() == "(none)"
     assert dialog._mcp_group_combo.currentText() == "none"
-    assert dialog._safety_combo.currentText() == "confirm"
+    assert dialog._safety_combo.currentData() == "confirm"
     assert dialog._scripting_checkbox.isChecked()
     assert dialog._script_timeout_spin.value() == 30
 
@@ -228,7 +228,7 @@ def test_workspace_form_warns_when_relaxed_mode_is_newly_enabled(
     settings = _settings_with_a_profile(aida_home)
     dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
     dialog._name_edit.setText("ws")
-    dialog._safety_combo.setCurrentText("relaxed")
+    dialog._safety_combo.setCurrentIndex(dialog._safety_combo.findData("relaxed"))
 
     warned = []
     monkeypatch.setattr(

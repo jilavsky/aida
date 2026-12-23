@@ -87,3 +87,16 @@ async def test_run_python_script_defaults_to_sys_executable(tmp_path: Path):
     script.write_text("import sys; print(sys.version_info[0])", encoding="utf-8")
     result = await run_python_script(script, cwd=tmp_path, timeout=10.0)
     assert result.stdout.strip() == str(sys.version_info[0])
+
+
+@pytest.mark.asyncio
+async def test_run_python_script_expands_a_tilde_interpreter(tmp_path: Path, monkeypatch):
+    """A workspace interpreter typed as ``~/...`` runs, as it would in a shell."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / "py").symlink_to(sys.executable)
+    script = tmp_path / "hello.py"
+    script.write_text("print('hi')")
+    result = await run_python_script(script, interpreter="~/py", cwd=tmp_path, timeout=30)
+    assert result.returncode == 0
+    assert "hi" in result.stdout

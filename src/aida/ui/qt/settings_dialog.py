@@ -23,6 +23,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
 
+from aida.config.paths import normalize_pasted_path
 from aida.config.settings import AppConfig, ProviderProfile
 from aida.documents.ocr.standalone import PageTestResult, route_description, run_page_test
 from aida.ui.qt._qt import (
@@ -45,13 +46,12 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.forms import form_layout
+from aida.ui.qt.forms import fill_safety_mode_combo, form_layout, safety_mode_of
 from aida.ui.qt.page_test_dialog import PageTestDialog
 from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.window_state import remember_dialog_size
 
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
-SAFETY_MODES = ["confirm", "relaxed"]
 TRANSCRIPT_TOOL_RESULT_MODES = ["off", "summary", "full"]
 
 #: ``(app_config, profiles, chat_profile_name, pdf, page_index)`` -> a future
@@ -207,10 +207,7 @@ class SettingsDialog(QDialog):
         # U3: the remaining AppConfig fields that previously required
         # hand-editing config.yaml.
         self._default_safety_combo = QComboBox(self)
-        self._default_safety_combo.addItems(SAFETY_MODES)
-        index = self._default_safety_combo.findText(app_config.default_safety_mode)
-        if index >= 0:
-            self._default_safety_combo.setCurrentIndex(index)
+        fill_safety_mode_combo(self._default_safety_combo, app_config.default_safety_mode)
         form.addRow("Default safety mode:", self._default_safety_combo)
 
         self._allowed_folders_edit = PathListEdit(
@@ -525,13 +522,16 @@ class SettingsDialog(QDialog):
         return self._max_iterations_spin.value()
 
     def default_safety_mode(self) -> str:
-        return self._default_safety_combo.currentText()
+        return safety_mode_of(self._default_safety_combo)
 
     def transcript_tool_results(self) -> str:
         return self._transcript_tool_results_combo.currentText()
 
     def allowed_folders(self) -> list[str]:
-        return self._allowed_folders_edit.paths()
+        """The folders as paths: pasted quotes, shell escapes and
+        ``file://`` removed, as the workspace editor does."""
+        cleaned = (normalize_pasted_path(path) for path in self._allowed_folders_edit.paths())
+        return list(dict.fromkeys(path for path in cleaned if path))
 
     def command_allowlist(self) -> list[str]:
         return [

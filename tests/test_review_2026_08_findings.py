@@ -87,7 +87,9 @@ async def test_typo_safety_mode_still_confirms_in_bounds_mutations(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_typo_safety_mode_still_confirms_an_allowlisted_command(tmp_path: Path):
+async def test_typo_safety_mode_still_confirms_an_unlisted_command(tmp_path: Path):
+    """An allowed command runs without asking in every mode (DESIGN.md §5,
+    2026-12-23); an unlisted one must still ask under a typo'd mode."""
     confirm, seen = _counting_confirm()
     guard = SafetyGuard.for_workspace(
         source_folders=[str(tmp_path)],
@@ -97,6 +99,7 @@ async def test_typo_safety_mode_still_confirms_an_allowlisted_command(tmp_path: 
     )
 
     await guard.authorize_execute("ls", tmp_path)
+    await guard.authorize_execute("rm x", tmp_path)
 
     assert len(seen) == 1
 
