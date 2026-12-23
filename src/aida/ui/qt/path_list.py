@@ -14,6 +14,7 @@ The widget returns the paths as typed; each form still cleans pasted text
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from aida.ui.qt._qt import (
@@ -81,7 +82,7 @@ class _PathList(QListWidget):
 
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt override
         urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
-        paths = [url.toLocalFile() for url in urls if url.isLocalFile()]
+        paths = [native_path(url.toLocalFile()) for url in urls if url.isLocalFile()]
         if not self.accept_files:
             paths = [path for path in paths if Path(path).is_dir()]
         if paths:
@@ -89,6 +90,14 @@ class _PathList(QListWidget):
             event.acceptProposedAction()
         else:
             super().dropEvent(event)
+
+
+def native_path(qt_path: str) -> str:
+    """A path Qt handed back (``QUrl.toLocalFile()``, ``QFileDialog``) in
+    the platform's own form: Qt uses ``/`` on Windows too, and a folder
+    stored as ``C:/data`` would not match the same folder typed or saved as
+    ``C:\\data``. An empty string (a cancelled dialog) stays empty."""
+    return os.path.normpath(qt_path) if qt_path else qt_path
 
 
 class PathListEdit(QWidget):
@@ -211,12 +220,12 @@ class PathListEdit(QWidget):
     def _on_add_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Add Folder", self._start_dir())
         if folder:
-            self.add_paths([folder])
+            self.add_paths([native_path(folder)])
 
     def _on_add_files(self) -> None:
         files, _filter = QFileDialog.getOpenFileNames(self, "Add Files", self._start_dir())
         if files:
-            self.add_paths(list(files))
+            self.add_paths([native_path(file) for file in files])
 
     def _on_type_path(self) -> None:
         item = self._append("")

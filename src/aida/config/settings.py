@@ -82,6 +82,32 @@ def config_mtime(path: Path) -> float | None:
         return None
 
 
+def reload_for_editing(path: Path, load: Callable[[], T], current: T) -> tuple[T, float | None]:
+    """The file as saved now, and the modification time to pass back as
+    ``expected_mtime`` when saving it.
+
+    A dialog that edits one config file calls this when it opens, so it
+    starts from what every AIDA window has saved, not from the copy this
+    window loaded at startup; its save then only conflicts with a change
+    made while it is open. The time is read before the file, so a save
+    landing between the two is reported as a conflict, never lost.
+
+    Args:
+        path: The config file.
+        load: Reads and parses it (a ``load_*_config`` call).
+        current: Returned instead when the file cannot be read.
+
+    Returns:
+        ``(config, mtime)``.
+    """
+    mtime = config_mtime(path)
+    try:
+        return load(), mtime
+    except (ConfigFileError, OSError) as exc:
+        _logger.warning("could not reload %s, editing the loaded copy: %s", path, exc)
+        return current, mtime
+
+
 def _coerce(kind: str, value: Any) -> Any:
     """Coerce one config value to the type its field is declared with.
 
@@ -1817,6 +1843,7 @@ def update_app_config(
     base_dir: Path | None = None,
     *,
     dict_entries: dict[str, dict[str, Any]] | None = None,
+    mutate: Callable[[AppConfig], None] | None = None,
 ) -> AppConfig:
     """Write only the given fields to config.yaml, on top of what the file
     holds now, and return the result.
@@ -1831,6 +1858,9 @@ def update_app_config(
         base_dir: Config folder; the default ``~/.aida`` when None.
         dict_entries: For mapping fields (``dialog_sizes``), the entries to
             set; the file's other entries are kept.
+        mutate: Called with the config as read from the file, after
+            ``changes`` and ``dict_entries``, for an edit that depends on
+            the saved value (merging a list).
 
     Raises:
         KeyError: A key is not an ``AppConfig`` field.
@@ -1849,6 +1879,8 @@ def update_app_config(
             setattr(cfg, name, copy.deepcopy(value))
         for name, entries in dict_entries.items():
             setattr(cfg, name, {**getattr(cfg, name), **copy.deepcopy(entries)})
+        if mutate is not None:
+            mutate(cfg)
         _replace_file_text(path, yaml.safe_dump(cfg.to_dict(), sort_keys=False))
     return cfg
 
@@ -1933,6 +1965,38 @@ def update_workspace_config(
     return cfg
 
 
+def delete_workspace_config(name: str, base_dir: Path | None = None) -> WorkspacesConfig:
+    """Remove workspace ``name`` from workspaces.yaml as the file holds it
+    now, and return the whole saved config. The read and the write happen
+    under one ``config_write_lock``, so what another AIDA window saved for
+    the other workspaces is kept. A name that is not saved changes nothing.
+
+    Raises:
+        ConfigFileError: workspaces.yaml exists but cannot be read.
+    """
+    path = (base_dir or config_dir()) / "workspaces.yaml"
+    with config_write_lock(path):
+        cfg = load_workspaces_config(base_dir)
+        if cfg.workspaces.pop(name, None) is not None:
+            _replace_file_text(path, yaml.safe_dump(cfg.to_dict(), sort_keys=False))
+    return cfg
+
+
+def merge_list_edits(base: list[Any], mine: list[Any], theirs: list[Any]) -> list[Any]:
+    """``theirs`` with the additions and removals ``mine`` made to ``base``.
+
+    For a list two sides edited from the same starting copy (allowed
+    folders, allowed commands): each side keeps what the other added, and
+    an item either side removed stays removed. Returns a new list; the
+    items are not copied.
+    """
+    removed = [item for item in base if item not in mine]
+    added = [item for item in mine if item not in base]
+    merged = [item for item in theirs if item not in removed]
+    merged += [item for item in added if item not in merged]
+    return merged
+
+
 def merge_workspace_fields(
     base: WorkspaceConfig,
     mine: WorkspaceConfig,
@@ -1972,10 +2036,7 @@ def merge_workspace_fields(
             value = my_value
         elif isinstance(my_value, list) and isinstance(their_value, list):
             base_items = base_value if isinstance(base_value, list) else []
-            removed = [item for item in base_items if item not in my_value]
-            added = [item for item in my_value if item not in base_items]
-            value = [item for item in their_value if item not in removed]
-            value += [item for item in added if item not in value]
+            value = merge_list_edits(base_items, my_value, their_value)
         else:
             value = their_value
             conflicts.append(field_name)

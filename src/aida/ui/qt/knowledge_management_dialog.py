@@ -26,6 +26,7 @@ from aida.config.settings import (
     Settings,
     config_mtime,
     load_knowledge_config,
+    reload_for_editing,
     save_knowledge_config,
 )
 from aida.knowledge.rag import index as kb_index
@@ -51,6 +52,7 @@ from aida.ui.qt._qt import (
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 
@@ -260,7 +262,10 @@ class KnowledgeManagementDialog(QDialog):
         self.setWindowTitle("Knowledge Bases")
         remember_dialog_size(self, 820, 540)
         self._settings = settings
-        self._knowledge_mtime = config_mtime(knowledge_config_path())
+        # Starts from knowledge.yaml as saved now, not this window's copy.
+        self._settings.knowledge, self._knowledge_mtime = reload_for_editing(
+            knowledge_config_path(), load_knowledge_config, settings.knowledge
+        )
         self._bridge = bridge
 
         outer = QHBoxLayout(self)
@@ -296,12 +301,26 @@ class KnowledgeManagementDialog(QDialog):
         details_layout.addStretch(1)
         right.addWidget(details_box, stretch=1)
 
+        status_row = QHBoxLayout()
         self._status_label = QLabel(self)
         self._status_label.setWordWrap(True)
-        right.addWidget(self._status_label)
+        self._status_label.setTextFormat(Qt.TextFormat.PlainText)  # file names, errors
+        status_row.addWidget(self._status_label, stretch=1)
+        self._cancel_button = QPushButton("Cancel", self)
+        self._cancel_button.setToolTip(
+            "Stop the build. Files already indexed stay indexed; Update carries on from there."
+        )
+        self._cancel_button.clicked.connect(self._on_cancel)
+        self._cancel_button.setVisible(False)
+        status_row.addWidget(self._cancel_button)
+        right.addLayout(status_row)
 
         outer.addLayout(right, stretch=2)
 
+        #: The knowledge base this dialog is building, and what the status
+        #: line says about it. A build of another knowledge base (started
+        #: from the main window's panel) is reported there, not here.
+        self._building: str | None = None
         self._busy_text = ""
         if self._bridge is not None:
             for signal, slot in self._bridge_connections():
@@ -489,6 +508,11 @@ class KnowledgeManagementDialog(QDialog):
         kb = self._configs().get(name) if name else None
         if kb is None or self._bridge is None:
             return
+        if self._building is not None:
+            self._status_label.setText(
+                f"{self._building!r} is already being built — wait for it to finish or cancel it"
+            )
+            return
         profile, problem = ingest_embedding_profile(self._settings, kb)
         if problem is not None:
             QMessageBox.warning(self, *problem)
@@ -496,15 +520,36 @@ class KnowledgeManagementDialog(QDialog):
         start = (
             self._bridge.rebuild_knowledge_base if rebuild else self._bridge.update_knowledge_base
         )
+        # Set first: a bridge may report the end of the build at once.
+        self._building = kb.name
+        self._busy_text = f"{'Rebuilding' if rebuild else 'Updating'} {kb.name!r}…"
+        self._status_label.setText(self._busy_text)
+        self._cancel_button.setEnabled(True)
+        self._cancel_button.setVisible(hasattr(self._bridge, "cancel_knowledge_build"))
         # The bridge refuses a second build of one knowledge base (a double
         # click, or one started from the main window's panel).
         if start(kb, profile) is False:
+            self._end_build(kb.name)
             self._status_label.setText(
                 f"{kb.name!r} is already being built — wait for it to finish"
             )
+
+    def _on_cancel(self) -> None:
+        if self._building is None or self._bridge is None:
             return
-        self._busy_text = f"{'Rebuilding' if rebuild else 'Updating'} {kb.name!r}…"
-        self._status_label.setText(self._busy_text)
+        self._cancel_button.setEnabled(False)
+        self._status_label.setText(f"Cancelling {self._building!r}…")
+        self._bridge.cancel_knowledge_build(self._building)
+
+    def _end_build(self, name: str) -> bool:
+        """Whether ``name`` is the build this dialog started; if so it has
+        ended and the status line is free again."""
+        if name != self._building:
+            return False
+        self._building = None
+        self._busy_text = ""
+        self._cancel_button.setVisible(False)
+        return True
 
     def _on_rebuild(self) -> None:
         self._run_ingest(rebuild=True)
@@ -515,25 +560,31 @@ class KnowledgeManagementDialog(QDialog):
     # --- bridge signal handlers --------------------------------------------
 
     def _on_ingest_finished(self, name: str, result: IngestResult) -> None:
-        self._busy_text = ""
-        self._status_label.setText(ingest_summary(name, result))
-        for title, message in ingest_warnings(name, result):
-            QMessageBox.warning(self, title, message)
-        self._refresh_kb_list()
+        if self._end_build(name):
+            self._status_label.setText(ingest_summary(name, result))
+            for title, message in ingest_warnings(name, result):
+                QMessageBox.warning(self, title, message)
+        self._refresh_kb_list()  # any build changes the chunk counts shown
 
     def _on_ingest_progress(self, name: str, done: int, total: int) -> None:
-        if self._busy_text:
+        if name == self._building and self._cancel_button.isEnabled():
             self._status_label.setText(f"{self._busy_text} {done:,} of {total:,} files")
 
     def _on_ingest_cancelled(self, name: str, done: int, total: int) -> None:
-        self._busy_text = ""
-        self._status_label.setText(f"{name}: cancelled after {done:,} of {total:,} files")
+        if self._end_build(name):
+            self._status_label.setText(
+                f"{name}: cancelled after {done:,} of {total:,} files. "
+                "Those stay indexed; Update carries on from there."
+            )
         self._refresh_kb_list()
 
     def _on_ingest_failed(self, name: str, error: str) -> None:
-        self._busy_text = ""
+        if not self._end_build(name):
+            return
         self._status_label.setText(f"{name}: FAILED — {error}")
-        QMessageBox.warning(self, "Knowledge Base Ingest Failed", f"{name}: {error}")
+        QMessageBox.warning(
+            self, "Knowledge Base Ingest Failed", plain_text_html(f"{name}: {error}")
+        )
 
 
 __all__ = [

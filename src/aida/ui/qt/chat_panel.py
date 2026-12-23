@@ -467,6 +467,7 @@ class ErrorBanner(QFrame):
         layout.addLayout(header)
 
         label = QLabel(text, self)
+        label.setTextFormat(Qt.TextFormat.PlainText)  # provider and server messages
         label.setWordWrap(True)
         label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -515,6 +516,7 @@ class StartupNoticeBanner(QFrame):
         header.addWidget(copy_button)
         layout.addLayout(header)
         label = QLabel(self._raw_text, self)
+        label.setTextFormat(Qt.TextFormat.PlainText)  # server and file names, errors
         label.setWordWrap(True)
         label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse

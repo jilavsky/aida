@@ -22,7 +22,7 @@ from aida.config.settings import (
     save_knowledge_config,
 )
 from aida.knowledge.rag import index as kb_index
-from aida.knowledge.rag.ingest import normalize_source_folder
+from aida.knowledge.rag.ingest import EmbeddingCheckFailedError, normalize_source_folder
 from aida.knowledge.rag.ingest import rebuild as ingest_rebuild
 from aida.knowledge.rag.ingest import update as ingest_update
 from aida.knowledge.rag.retrieval import EmbeddingProfileMismatchError, retrieve
@@ -274,6 +274,9 @@ def _run_ingest(args: argparse.Namespace, *, rebuild: bool) -> int:
     try:
         ingest_fn = ingest_rebuild if rebuild else ingest_update
         result = asyncio.run(ingest_fn(conn, kb, embeddings_provider))
+    except EmbeddingCheckFailedError as exc:
+        print(str(exc))
+        return 1
     finally:
         conn.close()
         asyncio.run(embeddings_provider.aclose())

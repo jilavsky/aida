@@ -14,7 +14,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from aida.ui.qt._qt import QComboBox, QFormLayout, Qt, QWidget
+from aida.ui.qt._qt import QComboBox, QFormLayout, QMessageBox, Qt, QWidget
+from aida.workspace.command_allowlist import broad_pattern_warnings
 from aida.workspace.safety import SAFETY_MODE_DESCRIPTIONS, SAFETY_MODE_LABELS
 
 
@@ -82,7 +83,40 @@ def safety_mode_of(combo: QComboBox) -> str:
     return combo.currentData() or "confirm"
 
 
+def confirm_broad_patterns(
+    parent: QWidget, patterns: list[str], already_allowed: list[str]
+) -> bool:
+    """Ask before allowing command patterns that would let almost anything
+    run without confirmation (``python *``, ``curl *``, ``git *``).
+
+    Shows one warning for the patterns in ``patterns`` that are not in
+    ``already_allowed`` and are broad; the same check as Always Allow…, for
+    a list typed in the Security section, the workspace editor or Settings.
+
+    Args:
+        parent: Parent of the message box.
+        patterns: The allowed commands as edited.
+        already_allowed: The list before the edit; patterns in it were
+            asked about already, or saved before this check existed.
+
+    Returns:
+        True when nothing is broad or the user chose to allow it anyway.
+    """
+    warnings = broad_pattern_warnings(patterns, already_allowed)
+    if not warnings:
+        return True
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("Broad Command Pattern")
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText("\n\n".join([*warnings, "Allow it anyway?"]))
+    box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+    box.setDefaultButton(QMessageBox.StandardButton.No)
+    return box.exec() == QMessageBox.StandardButton.Yes
+
+
 __all__ = [
+    "confirm_broad_patterns",
     "fill_safety_mode_combo",
     "form_layout",
     "python_browse_start",

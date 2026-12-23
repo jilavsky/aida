@@ -46,7 +46,12 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.forms import fill_safety_mode_combo, form_layout, safety_mode_of
+from aida.ui.qt.forms import (
+    confirm_broad_patterns,
+    fill_safety_mode_combo,
+    form_layout,
+    safety_mode_of,
+)
 from aida.ui.qt.page_test_dialog import PageTestDialog
 from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.window_state import remember_dialog_size
@@ -373,7 +378,7 @@ class SettingsDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self
         )
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         remember_dialog_size(self, 760)
@@ -566,6 +571,13 @@ class SettingsDialog(QDialog):
 
     def ocr_profile(self) -> str | None:
         return self._ocr_profile_combo.currentData()
+
+    def _on_accept(self) -> None:
+        if not confirm_broad_patterns(
+            self, self.command_allowlist(), self._original.command_allowlist
+        ):
+            return
+        self.accept()
 
     def updated_app_config(self) -> AppConfig:
         """A copy of the ``AppConfig`` this dialog was opened with, with

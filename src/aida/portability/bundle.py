@@ -40,7 +40,7 @@ and readable without AIDA:
 What a bundle deliberately does **not** contain: the conversation database,
 artifacts, knowledge indexes, records, window geometry, or anything that
 would carry one machine's screen layout onto another. Those are the
-"full backup" scope in ``planning/portability.md`` §2, not this.
+"full backup" scope in ``planning/completed/portability.md`` §2, not this.
 """
 
 from __future__ import annotations

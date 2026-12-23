@@ -28,7 +28,7 @@ from aida.ui.qt.schedule_management_dialog import (
     ScheduleManagementDialog,
 )
 from aida.ui.qt.scheduler_bridge import SchedulerBridge
-from tests.ui._qt_test_utils import pump_until
+from tests.ui._qt_test_utils import pump_until, save_settings
 
 
 def _settings_with_workflow(aida_home: Path):
@@ -147,6 +147,7 @@ def test_dialog_lists_configured_schedules(qapp, aida_home: Path):
     settings.schedules.schedules["nightly"] = ScheduleEntry(
         name="nightly", workflow="daily", at="07:00"
     )
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
 
     assert dialog._schedule_list.count() == 1
@@ -165,6 +166,7 @@ def test_detail_panel_shows_last_run_never(qapp, aida_home: Path):
     settings.schedules.schedules["nightly"] = ScheduleEntry(
         name="nightly", workflow="daily", at="07:00"
     )
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
     dialog._schedule_list.setCurrentRow(0)
 
@@ -176,6 +178,7 @@ def test_detail_panel_shows_last_run_never(qapp, aida_home: Path):
 
 def test_add_schedule_persists_to_settings_and_disk(qapp, aida_home: Path, monkeypatch):
     settings = _settings_with_workflow(aida_home)
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
 
     form = ScheduleFormDialog(workflow_names=["daily"])
@@ -200,6 +203,7 @@ def test_add_schedule_rejects_a_duplicate_name(qapp, aida_home: Path, monkeypatc
     settings.schedules.schedules["nightly"] = ScheduleEntry(
         name="nightly", workflow="daily", at="07:00"
     )
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
 
     form = ScheduleFormDialog(workflow_names=["daily"])
@@ -222,6 +226,7 @@ def test_enable_disable_roundtrip(qapp, aida_home: Path):
     settings.schedules.schedules["nightly"] = ScheduleEntry(
         name="nightly", workflow="daily", at="07:00", enabled=True
     )
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
     dialog._schedule_list.setCurrentRow(0)
 
@@ -238,6 +243,7 @@ def test_remove_schedule_deletes_it(qapp, aida_home: Path, monkeypatch):
     settings.schedules.schedules["nightly"] = ScheduleEntry(
         name="nightly", workflow="daily", at="07:00"
     )
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
     dialog._schedule_list.setCurrentRow(0)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -253,6 +259,7 @@ def test_remove_schedule_cancelled_keeps_it(qapp, aida_home: Path, monkeypatch):
     settings.schedules.schedules["nightly"] = ScheduleEntry(
         name="nightly", workflow="daily", at="07:00"
     )
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
     dialog._schedule_list.setCurrentRow(0)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
@@ -270,6 +277,7 @@ def test_run_now_with_no_bridge_warns_instead_of_crashing(qapp, aida_home: Path,
     settings.schedules.schedules["nightly"] = ScheduleEntry(
         name="nightly", workflow="daily", every="1h"
     )
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, None)
     dialog._schedule_list.setCurrentRow(0)
     warned = []
@@ -292,6 +300,7 @@ def test_run_now_fires_via_scheduler_bridge_and_refreshes_last_run(
     )
 
     scheduler = SchedulerBridge(loop_thread, poll_interval_seconds=60)
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, scheduler)
     dialog._schedule_list.setCurrentRow(0)
 
@@ -314,6 +323,7 @@ def test_dialog_disconnects_from_scheduler_bridge_on_close(qapp, loop_thread, ai
     stop reacting to a still-live SchedulerBridge's signals."""
     settings = _settings_with_workflow(aida_home)
     scheduler = SchedulerBridge(loop_thread, poll_interval_seconds=60)
+    save_settings(settings)
     dialog = ScheduleManagementDialog(settings, scheduler)
 
     dialog.done(QDialog.DialogCode.Accepted)
@@ -323,3 +333,18 @@ def test_dialog_disconnects_from_scheduler_bridge_on_close(qapp, loop_thread, ai
     scheduler.run_started.emit("whatever")
     scheduler.run_finished.emit("whatever", True, "conv", "")
     scheduler.stop()
+
+
+def test_dialog_keeps_a_schedule_another_window_saved_before_it_opened(qapp, aida_home: Path):
+    from aida.config.settings import ScheduleEntry, load_schedules_config, save_schedules_config
+
+    this_window = load_settings()
+    other_window = load_settings()
+    other_window.schedules.schedules["theirs"] = ScheduleEntry(name="theirs", workflow="daily")
+    save_schedules_config(other_window.schedules)
+
+    dialog = ScheduleManagementDialog(this_window, None)
+    this_window.schedules.schedules["mine"] = ScheduleEntry(name="mine", workflow="daily")
+    assert dialog._save_schedules_config()
+
+    assert set(load_schedules_config().schedules) == {"theirs", "mine"}

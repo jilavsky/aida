@@ -1,6 +1,6 @@
 """Export and import an AIDA setup as a portable bundle.
 
-Design and scope: `planning/portability.md`. A leaf package by intent — it
+Design and scope: `planning/completed/portability.md`. A leaf package by intent — it
 may read `aida.config` (and, for the import report, `aida.workspace`'s
 validators) but nothing above them imports it, so `aida config export` costs
 nothing at startup for everyone who never runs it.

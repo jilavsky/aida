@@ -9,9 +9,8 @@ opening a PR:
    `PLAN.md` §2 is the list of things considered and deliberately *not*
    committed; if your change is there, say in the PR what concrete need
    has appeared. What has already shipped, and why, is in
-   [`planning/COMPLETED.md`](planning/COMPLETED.md); the archived
-   per-phase checklists are in
-   [`planning/completed/`](planning/completed/README.md).
+   [`planning/completed/`](planning/completed/README.md): the narrative
+   record `COMPLETED.md`, the per-phase checklists and the closed reviews.
 2. Keep the layering rules in [`planning/DESIGN.md`](planning/DESIGN.md) §3
    intact: `aida.core`, `aida.providers`, `aida.mcp`, `aida.workspace`,
    `aida.knowledge`, and `aida.persistence` must never import Qt. Only

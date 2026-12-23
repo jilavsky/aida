@@ -43,6 +43,7 @@ from aida.config.settings import (
     Settings,
     config_mtime,
     load_mcp_config,
+    reload_for_editing,
     save_mcp_config,
 )
 from aida.core.context import list_skills
@@ -89,6 +90,7 @@ from aida.ui.qt._qt import (
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 #: The two transports ``McpServerHandle`` knows how to speak — see
@@ -676,6 +678,11 @@ class GroupsDialog(QDialog):
         close_row.accepted.connect(self.accept)
         layout.addWidget(close_row)
 
+    @property
+    def mcp_config(self) -> McpConfig:
+        """The MCP config this dialog edited, as last saved or reloaded."""
+        return self._mcp_config
+
     def _save_mcp_config(self) -> bool:
         """Saves ``self._mcp_config``, warning (rather than silently
         overwriting) if another AIDA window changed ``mcp.json`` since this
@@ -947,7 +954,9 @@ class _ToolPermissionRow(QWidget):
         self.tool_name = tool_name
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
-        layout.addWidget(QLabel(tool_name, self), stretch=1)
+        name_label = QLabel(tool_name, self)
+        name_label.setTextFormat(Qt.TextFormat.PlainText)  # named by the server
+        layout.addWidget(name_label, stretch=1)
         self.enabled_checkbox = QCheckBox("Enabled", self)
         self.enabled_checkbox.setChecked(not disabled)
         layout.addWidget(self.enabled_checkbox)
@@ -958,7 +967,7 @@ class _ToolPermissionRow(QWidget):
 
 class _ToolCategoryHeader(QWidget):
     """A collapsible section header for one tool category in the Tools tab
-    (planning/mcp_tool_scaling.md Tier 1) — a server exposing ~110 tools
+    — a server exposing ~110 tools
     (pyIrena-mcp) rendered as one flat, ever-scrolling checkbox list before
     this; ``aida.mcp.tool_grouping.group_tool_names`` splits that into
     named categories, and this widget is the header above each one: an
@@ -992,6 +1001,7 @@ class _ToolCategoryHeader(QWidget):
         layout.addWidget(self._toggle_button)
 
         label = QLabel(f"{name}  ({len(rows)} tools)", self)
+        label.setTextFormat(Qt.TextFormat.PlainText)  # from the server's tool names
         label.setStyleSheet("font-weight: bold;")
         layout.addWidget(label, stretch=1)
 
@@ -1053,7 +1063,11 @@ class McpManagementDialog(QDialog):
         self.setWindowTitle("MCP Servers")
         remember_dialog_size(self, 900, 600)
         self._settings = settings
-        self._mcp_mtime = config_mtime(mcp_config_path())
+        # Starts from mcp.json as saved now: a server another AIDA window
+        # added since this one started is kept by this dialog's saves.
+        self._settings.mcp, self._mcp_mtime = reload_for_editing(
+            mcp_config_path(), load_mcp_config, settings.mcp
+        )
         self._bridge = bridge
         self._skills_dir = skills_dir
         self._tool_rows: list[_ToolPermissionRow] = []
@@ -1312,7 +1326,7 @@ class McpManagementDialog(QDialog):
                 hint
             )  # reused as a "row" purely so _clear_tool_rows tears it down too
             return
-        # planning/mcp_tool_scaling.md Tier 1: a server with a handful of
+        # A server with a handful of
         # tools renders exactly as before (group_tool_names returns one
         # name=None section, so no header appears); a big one (pyIrena-mcp,
         # ~110 tools) gets collapsible category headers instead of one
@@ -1771,6 +1785,13 @@ class McpManagementDialog(QDialog):
             parent=self,
         )
         dialog.exec()
+        # The groups dialog saved mcp.json itself, or reloaded it after a
+        # conflict: continue from the file, so this dialog's next save is
+        # not taken for another window's change.
+        self._settings.mcp, self._mcp_mtime = reload_for_editing(
+            mcp_config_path(), load_mcp_config, dialog.mcp_config
+        )
+        self._refresh_server_list()
 
     def _on_skills(self) -> None:
         dialog = SkillsBrowserDialog(self._skills_dir, parent=self)
@@ -1787,7 +1808,7 @@ class McpManagementDialog(QDialog):
         self._refresh_server_list()
 
     def _on_action_failed(self, name: str, error: str) -> None:
-        QMessageBox.warning(self, "MCP Action Failed", f"{name}: {error}")
+        QMessageBox.warning(self, "MCP Action Failed", plain_text_html(f"{name}: {error}"))
         self._refresh_server_list()
 
     def _on_connection_tested(self, name: str, result: ConnectionTestResult) -> None:
@@ -1795,10 +1816,14 @@ class McpManagementDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Connection OK",
-                f"{name}: {result.tool_count} tool(s), {result.elapsed_seconds:.2f}s",
+                plain_text_html(
+                    f"{name}: {result.tool_count} tool(s), {result.elapsed_seconds:.2f}s"
+                ),
             )
         else:
-            QMessageBox.warning(self, "Connection Failed", f"{name}: {result.error}")
+            QMessageBox.warning(
+                self, "Connection Failed", plain_text_html(f"{name}: {result.error}")
+            )
         self._refresh_detail()
 
 

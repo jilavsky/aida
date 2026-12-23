@@ -210,6 +210,36 @@ async def _terminate_tree(proc: asyncio.subprocess.Process) -> None:
         await proc.wait()
 
 
+def _kill_tree_now(proc: asyncio.subprocess.Process) -> None:
+    """End ``proc`` and everything it spawned at once, without awaiting.
+
+    For a run whose task is cancelled (Stop, quitting AIDA): the event loop
+    may be closing and gives the task little time to unwind, so there is no
+    grace period and nothing to wait on. POSIX kills the process group;
+    Windows starts ``taskkill /T /F`` and does not wait for it, falling back
+    to killing the one process."""
+    if proc.returncode is not None:
+        return
+    if sys.platform == "win32":
+        try:
+            subprocess.Popen(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except OSError:
+            with _suppress_process_gone():
+                proc.kill()
+        return
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        with _suppress_process_gone():
+            proc.kill()
+
+
 def _suppress_process_gone():
     """Every step of tearing a process tree down races the tree exiting on
     its own; a process that is already gone is a success, not an error."""
@@ -271,18 +301,25 @@ async def run_subprocess(
 
     timed_out = False
     try:
-        await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except TimeoutError:
-        timed_out = True
-        await _terminate_tree(proc)
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout)
+        except TimeoutError:
+            timed_out = True
+            await _terminate_tree(proc)
 
-    # Whatever the readers managed to collect is kept either way — this is
-    # what makes a timed-out run's partial output available instead of the
-    # empty strings the old communicate()-then-kill path returned.
-    try:
-        await asyncio.wait_for(drains, timeout=TERMINATE_GRACE_SECONDS)
-    except TimeoutError:
+        # Whatever the readers managed to collect is kept either way — this
+        # is what makes a timed-out run's partial output available instead
+        # of the empty strings the old communicate()-then-kill path returned.
+        try:
+            await asyncio.wait_for(drains, timeout=TERMINATE_GRACE_SECONDS)
+        except TimeoutError:
+            drains.cancel()
+    except asyncio.CancelledError:
+        # A cancelled run (Stop, quitting AIDA) must not leave the script
+        # running with nothing in AIDA able to stop it.
+        _kill_tree_now(proc)
         drains.cancel()
+        raise
 
     return RunResult(
         stdout=out_capture.text(),

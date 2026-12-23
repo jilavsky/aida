@@ -97,6 +97,35 @@ class IngestResult:
     chunk_count: int = 0
 
 
+class EmbeddingCheckFailedError(RuntimeError):
+    """A knowledge base built with other embedding or chunk settings needs
+    its index cleared, and the embedding endpoint failed the check made
+    first. The index is left as it was."""
+
+
+#: Embedded once before an index is cleared, to learn that the endpoint
+#: answers; the vector is not stored.
+_EMBEDDING_CHECK_TEXT = "AIDA knowledge base embedding check"
+
+
+async def _check_embeddings_work(
+    kb: KnowledgeBaseConfig, embeddings_provider: EmbeddingsProvider
+) -> None:
+    """Embed one short text, or raise ``EmbeddingCheckFailedError``."""
+    try:
+        vectors = await embeddings_provider.embed([_EMBEDDING_CHECK_TEXT])
+        if len(vectors) != 1 or not len(vectors[0]):
+            raise ValueError("the endpoint returned no vector")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - any failure means "do not clear"
+        raise EmbeddingCheckFailedError(
+            f"Knowledge base {kb.name!r} was built with other embedding or chunk settings "
+            f"and has to be rebuilt, but the embedding endpoint failed a test request "
+            f"({exc}). The index was left as it was; try again when the endpoint answers."
+        ) from exc
+
+
 def _extract_text(path: Path) -> str:
     """Flatten a file's ``read_document()`` artifacts into one text blob
     for chunking."""
@@ -346,13 +375,21 @@ async def _run_ingest(
     An index built with another embedding profile, model or chunk settings
     is emptied first, so a cancelled or partly failed pass never leaves
     vectors from two models side by side, and Update re-indexes every file
-    the cleared index no longer holds."""
+    the cleared index no longer holds. It is emptied only after one test
+    text embeds; otherwise ``EmbeddingCheckFailedError`` is raised and the
+    index is left as it was.
+
+    Raises:
+        EmbeddingCheckFailedError: The index needs clearing and the
+            embedding endpoint does not work.
+    """
     result = IngestResult()
     result.missing_folders = _missing_source_folders(kb.source_folders)
     fingerprint = _build_fingerprint(kb, embeddings_provider)
     if _index_matches(conn, fingerprint):
         kb_index.set_build_fingerprint(conn, fingerprint)
     else:
+        await _check_embeddings_work(kb, embeddings_provider)
         logger.warning(
             "knowledge base %r was built with other embedding or chunk settings — clearing it",
             kb.name,
@@ -482,6 +519,7 @@ async def update(
 
 __all__ = [
     "EMBED_BATCH_SIZE",
+    "EmbeddingCheckFailedError",
     "INGESTIBLE_SUFFIXES",
     "IngestProgress",
     "IngestResult",

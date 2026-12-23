@@ -590,6 +590,34 @@ async def test_changed_chunk_settings_reindex_on_update(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_changed_settings_with_the_endpoint_down_keep_the_index(tmp_path: Path):
+    """The index is cleared only once the endpoint is known to answer: an
+    Update after a chunk-size change, with the endpoint down, fails and
+    leaves every chunk in place."""
+    from aida.knowledge.rag.ingest import EmbeddingCheckFailedError
+
+    class Down(MockEmbeddings):
+        async def embed(self, texts):
+            raise ConnectionError("connection refused")
+
+    corpus = tmp_path / "corpus"
+    _write_corpus(corpus)
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus), MockEmbeddings())
+    chunks_before = kb_index.chunk_count(conn)
+    fingerprint_before = kb_index.build_fingerprint(conn)
+    assert chunks_before > 0
+
+    with pytest.raises(EmbeddingCheckFailedError, match="connection refused"):
+        await update(conn, _kb(corpus, chunk_size=500), Down())
+
+    assert kb_index.chunk_count(conn) == chunks_before
+    assert len(kb_index.indexed_source_mtimes(conn)) == 3
+    assert kb_index.build_fingerprint(conn) == fingerprint_before
+    conn.close()
+
+
+@pytest.mark.asyncio
 async def test_an_index_from_before_fingerprints_is_kept_when_its_profile_matches(
     tmp_path: Path,
 ):

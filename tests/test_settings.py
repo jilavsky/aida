@@ -1382,3 +1382,64 @@ def test_an_existing_config_keeps_its_collapsed_sections(aida_home: Path):
     aida_home.mkdir(parents=True, exist_ok=True)
     (aida_home / "config.yaml").write_text("collapsed_panels: []\n")
     assert load_app_config().collapsed_panels == []
+
+
+def test_update_app_config_mutate_sees_the_saved_values(aida_home: Path):
+    other = load_app_config()
+    other.command_allowlist = ["git status"]
+    save_app_config(other)
+
+    update_app_config(mutate=lambda cfg: cfg.command_allowlist.append("pwd"))
+
+    assert load_app_config().command_allowlist == ["git status", "pwd"]
+
+
+def test_merge_list_edits_keeps_both_sides_changes():
+    from aida.config.settings import merge_list_edits
+
+    base = ["a", "b", "c"]
+    mine = ["a", "c", "mine"]  # removed b, added mine
+    theirs = ["a", "b", "c", "theirs"]  # added theirs
+    assert merge_list_edits(base, mine, theirs) == ["a", "c", "theirs", "mine"]
+    assert merge_list_edits([], ["x"], ["x"]) == ["x"]
+
+
+def test_delete_workspace_config_keeps_the_other_saved_workspaces(aida_home: Path):
+    from aida.config.settings import WorkspaceConfig, delete_workspace_config
+
+    save_workspaces_config(WorkspacesConfig(workspaces={"w1": WorkspaceConfig(name="w1")}))
+    update_workspace_config("w2", if_missing=WorkspaceConfig(name="w2"))  # another window
+
+    result = delete_workspace_config("w1")
+
+    assert set(result.workspaces) == {"w2"}
+    assert set(load_workspaces_config().workspaces) == {"w2"}
+    delete_workspace_config("missing")  # no error
+    assert set(load_workspaces_config().workspaces) == {"w2"}
+
+
+def test_reload_for_editing_returns_the_saved_file_and_its_time(aida_home: Path):
+    from aida.config.paths import app_config_path
+    from aida.config.settings import reload_for_editing
+
+    loaded = load_app_config()
+    other = load_app_config()
+    other.font_size = 21
+    save_app_config(other)
+
+    fresh, mtime = reload_for_editing(app_config_path(), load_app_config, loaded)
+
+    assert fresh.font_size == 21
+    assert mtime == config_mtime(app_config_path())
+
+
+def test_reload_for_editing_keeps_the_loaded_copy_when_the_file_is_broken(aida_home: Path):
+    from aida.config.paths import app_config_path
+    from aida.config.settings import reload_for_editing
+
+    loaded = load_app_config()
+    app_config_path().write_text("font_size: [unclosed\n", encoding="utf-8")
+
+    fresh, _mtime = reload_for_editing(app_config_path(), load_app_config, loaded)
+
+    assert fresh is loaded

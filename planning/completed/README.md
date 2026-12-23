@@ -19,7 +19,7 @@ place to look.
 
 | Looking for | Read |
 |---|---|
-| The narrative account of everything delivered, with rationale | [`../COMPLETED.md`](../COMPLETED.md) |
+| The narrative account of everything delivered, with rationale | [`COMPLETED.md`](COMPLETED.md) |
 | What shipped in which release | [`../../CHANGELOG.md`](../../CHANGELOG.md) |
 | The enduring design and its hard rules | [`../DESIGN.md`](../DESIGN.md) |
 | What is still open | [`../../TODO.md`](../../TODO.md), [`../../PLAN.md`](../../PLAN.md) |
@@ -51,6 +51,7 @@ place to look.
 | [`document_images.md`](document_images.md) | Figure indexing, `get_document_figure`, the optional Mistral OCR backend |
 | [`gui_implementation_guide.md`](gui_implementation_guide.md) | How the Qt layer is put together, and its conventions |
 | [`multiuser_plan.md`](multiuser_plan.md) | Conversation labelling — the "user" organization axis |
+| [`portability.md`](portability.md) | Moving and sharing a setup: the state inventory, Tiers 1 and 2 as built. Tier 3 (full backup) is open in `../../TODO.md` |
 
 ### Review rounds, closed
 
@@ -58,6 +59,7 @@ place to look.
 |---|---|
 | [`improvement_plan_2026-08.md`](improvement_plan_2026-08.md) | The 2026-08 review round — all 35 items closed |
 | [`improvement_plan_2026-09.md`](improvement_plan_2026-09.md) | The 2026-09 review round — all 17 items closed |
+| [`improvement_plan_2026-12.md`](improvement_plan_2026-12.md) | The 1.1.4 pre-release review — R1–R14 closed; its larger follow-ups (L1–L7) and the Windows console check are open in `../../TODO.md` |
 
 ### Historical
 

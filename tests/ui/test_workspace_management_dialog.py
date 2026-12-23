@@ -18,6 +18,7 @@ from aida.config.settings import (
 from aida.ui.qt._qt import QDialog, QMessageBox
 from aida.ui.qt.workspace_management_dialog import WorkspaceFormDialog, WorkspaceManagementDialog
 from aida.workspace.workspaces import WorkspaceConfig
+from tests.ui._qt_test_utils import save_settings
 
 
 def _settings_with_a_profile(aida_home: Path):
@@ -263,6 +264,7 @@ def test_workspace_form_does_not_warn_when_already_relaxed(qapp, aida_home: Path
 def test_dialog_lists_configured_workspaces(qapp, aida_home: Path):
     settings = _settings_with_a_profile(aida_home)
     settings.workspaces.workspaces["pyirena"] = WorkspaceConfig(name="pyirena")
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
     assert dialog._workspace_list.count() == 1
     assert dialog._workspace_list.item(0).text() == "pyirena"
@@ -276,6 +278,7 @@ def test_dialog_with_no_workspaces_is_empty(qapp, aida_home: Path):
 
 def test_add_workspace_persists_to_settings_and_disk(qapp, aida_home: Path, monkeypatch):
     settings = _settings_with_a_profile(aida_home)
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
 
     form = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
@@ -298,6 +301,7 @@ def test_add_workspace_persists_to_settings_and_disk(qapp, aida_home: Path, monk
 def test_add_workspace_rejects_a_duplicate_name(qapp, aida_home: Path, monkeypatch):
     settings = _settings_with_a_profile(aida_home)
     settings.workspaces.workspaces["pyirena"] = WorkspaceConfig(name="pyirena")
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
 
     form = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
@@ -318,6 +322,7 @@ def test_add_workspace_rejects_a_duplicate_name(qapp, aida_home: Path, monkeypat
 def test_remove_workspace_deletes_it(qapp, aida_home: Path, monkeypatch):
     settings = _settings_with_a_profile(aida_home)
     settings.workspaces.workspaces["pyirena"] = WorkspaceConfig(name="pyirena")
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
     dialog._workspace_list.setCurrentRow(0)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -331,6 +336,7 @@ def test_remove_workspace_deletes_it(qapp, aida_home: Path, monkeypatch):
 def test_remove_workspace_cancelled_keeps_it(qapp, aida_home: Path, monkeypatch):
     settings = _settings_with_a_profile(aida_home)
     settings.workspaces.workspaces["pyirena"] = WorkspaceConfig(name="pyirena")
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
     dialog._workspace_list.setCurrentRow(0)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
@@ -345,6 +351,7 @@ def test_detail_panel_shows_validation_warnings(qapp, aida_home: Path):
     settings.workspaces.workspaces["pyirena"] = WorkspaceConfig(
         name="pyirena", source_folders=["/no/such/folder"]
     )
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
     dialog._workspace_list.setCurrentRow(0)
     assert "source folder not currently reachable" in dialog._details_label.text()
@@ -370,6 +377,7 @@ def test_editing_a_workspace_keeps_fields_the_form_does_not_show(
         templates_dir="/data/templates",
         saved_scripts_dir="/data/scripts",
     )
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
     dialog._workspace_list.setCurrentRow(0)
 
@@ -397,6 +405,7 @@ def test_adding_a_workspace_starts_with_no_quick_tasks(qapp, aida_home: Path, mo
     """The carry-over must not leak across dialogs — a brand-new workspace
     has nothing to carry over from."""
     settings = _settings_with_a_profile(aida_home)
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
 
     form = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
@@ -418,6 +427,7 @@ def test_workspace_details_list_the_quick_tasks(qapp, aida_home: Path):
         name="pyirena",
         quick_tasks=[QuickTask(name="Reduce data", text="Reduce today's USAXS runs.")],
     )
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
     dialog._workspace_list.setCurrentRow(0)
 
@@ -429,6 +439,7 @@ def test_workspace_details_show_the_scripting_folders(qapp, aida_home: Path):
     settings.workspaces.workspaces["plans"] = WorkspaceConfig(
         name="plans", templates_dir="/repo/templates"
     )
+    save_settings(settings)
     dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
     dialog._workspace_list.setCurrentRow(0)
 
@@ -436,3 +447,144 @@ def test_workspace_details_show_the_scripting_folders(qapp, aida_home: Path):
     assert "templates_dir: /repo/templates" in text
     # Unset reads as its effective behaviour, not a bare "(none)".
     assert "saved_scripts_dir: (default: <target_folder>/saved_scripts)" in text
+
+
+def _edit_in_dialog(dialog, settings, aida_home: Path, name: str, monkeypatch, edit) -> None:
+    """Edit workspace ``name`` through the dialog's Edit… form; ``edit``
+    changes the form's widgets."""
+    form = WorkspaceFormDialog(
+        settings=settings,
+        skills_dir=aida_home / "skills",
+        workspace=settings.workspaces.workspaces[name],
+    )
+    edit(form)
+    monkeypatch.setattr(
+        "aida.ui.qt.workspace_management_dialog.WorkspaceFormDialog", lambda **kw: form
+    )
+    monkeypatch.setattr(form.__class__, "exec", lambda self: QDialog.DialogCode.Accepted)
+    for row in range(dialog._workspace_list.count()):
+        if dialog._workspace_list.item(row).text() == name:
+            dialog._workspace_list.setCurrentRow(row)
+    dialog._on_edit()
+
+
+def test_editing_one_workspace_keeps_what_another_window_saved(qapp, aida_home: Path, monkeypatch):
+    """Window B sets w2 to confirm and adds notes, and changes the notes of
+    w1, while window A's Workspaces… dialog is open; A then edits w1's
+    target folder. Every one of B's changes is still saved."""
+    from aida.config.settings import update_workspace_config
+
+    settings = _settings_with_a_profile(aida_home)
+    settings.workspaces.workspaces["w1"] = WorkspaceConfig(name="w1", target_folder="/a")
+    settings.workspaces.workspaces["w2"] = WorkspaceConfig(name="w2", safety="relaxed")
+    save_settings(settings)
+    dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
+
+    update_workspace_config("w2", {"safety": "confirm", "notes": "check the beam"})
+    update_workspace_config("w1", {"notes": "from window B"})
+
+    _edit_in_dialog(
+        dialog,
+        settings,
+        aida_home,
+        "w1",
+        monkeypatch,
+        lambda form: form._target_folder_edit.setText("/b"),
+    )
+
+    saved = load_workspaces_config(aida_home).workspaces
+    assert saved["w1"].target_folder == "/b"
+    assert saved["w1"].notes == "from window B"
+    assert saved["w2"].safety == "confirm"
+    assert saved["w2"].notes == "check the beam"
+    # The dialog now shows what is saved, including B's changes.
+    assert settings.workspaces.workspaces["w2"].safety == "confirm"
+
+
+def test_workspaces_dialog_starts_from_the_saved_file(qapp, aida_home: Path, monkeypatch):
+    """A workspace changed by another window before the dialog opened is
+    shown, and edited, as saved — not as this window loaded it."""
+    from aida.config.settings import update_workspace_config
+
+    settings = _settings_with_a_profile(aida_home)
+    settings.workspaces.workspaces["w1"] = WorkspaceConfig(name="w1", safety="relaxed")
+    save_settings(settings)
+    update_workspace_config("w1", {"safety": "confirm"})  # window B
+    update_workspace_config(
+        "w3", if_missing=WorkspaceConfig(name="w3")
+    )  # window B adds a workspace
+
+    dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
+
+    names = [dialog._workspace_list.item(i).text() for i in range(dialog._workspace_list.count())]
+    assert names == ["w1", "w3"]
+    assert settings.workspaces.workspaces["w1"].safety == "confirm"
+
+
+def test_removing_a_workspace_keeps_one_another_window_added(qapp, aida_home: Path, monkeypatch):
+    from aida.config.settings import update_workspace_config
+
+    settings = _settings_with_a_profile(aida_home)
+    settings.workspaces.workspaces["w1"] = WorkspaceConfig(name="w1")
+    save_settings(settings)
+    dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
+    update_workspace_config("w2", if_missing=WorkspaceConfig(name="w2"))  # window B
+
+    dialog._workspace_list.setCurrentRow(0)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    dialog._on_remove()
+
+    assert set(load_workspaces_config(aida_home).workspaces) == {"w2"}
+
+
+def test_adding_a_workspace_another_window_added_meanwhile_is_refused(
+    qapp, aida_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+
+    settings = _settings_with_a_profile(aida_home)
+    save_settings(settings)
+    dialog = WorkspaceManagementDialog(settings, aida_home / "skills")
+    update_workspace_config(
+        "w1", if_missing=WorkspaceConfig(name="w1", notes="window B's")
+    )  # window B
+
+    form = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
+    form._name_edit.setText("w1")
+    monkeypatch.setattr(
+        "aida.ui.qt.workspace_management_dialog.WorkspaceFormDialog", lambda **kw: form
+    )
+    monkeypatch.setattr(form.__class__, "exec", lambda self: QDialog.DialogCode.Accepted)
+    warnings: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warnings.append(a[1]))
+    dialog._on_add()
+
+    assert warnings == ["Already Exists"]
+    assert load_workspaces_config(aida_home).workspaces["w1"].notes == "window B's"
+
+
+def test_workspace_form_asks_before_saving_a_broad_typed_pattern(
+    qapp, aida_home: Path, monkeypatch
+):
+    settings = _settings_with_a_profile(aida_home)
+    workspace = WorkspaceConfig(name="w", command_allowlist=["python *"])
+    dialog = WorkspaceFormDialog(
+        settings=settings, skills_dir=aida_home / "skills", workspace=workspace
+    )
+    asked: list[str] = []
+    answer = {"value": QMessageBox.StandardButton.No}
+
+    def fake_exec(box):
+        asked.append(box.text())
+        return answer["value"]
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    # A pattern saved before is not asked about again; a new broad one is.
+    dialog._command_allowlist_edit.setPlainText("python *\ncurl *\ngit log *")
+    dialog._on_accept()
+    assert len(asked) == 1 and "'curl *'" in asked[0] and "python" not in asked[0]
+    assert dialog.result() != QDialog.DialogCode.Accepted
+
+    answer["value"] = QMessageBox.StandardButton.Yes
+    dialog._on_accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted

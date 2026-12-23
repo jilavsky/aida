@@ -25,6 +25,7 @@ from aida.config.settings import (
     config_mtime,
     list_workflow_names,
     load_schedules_config,
+    reload_for_editing,
     save_schedules_config,
 )
 from aida.core.scheduling import ScheduleConfigError, parse_schedule_timing
@@ -286,7 +287,10 @@ class ScheduleManagementDialog(QDialog):
         self.setWindowTitle("Schedules")
         remember_dialog_size(self, 820, 540)
         self._settings = settings
-        self._schedules_mtime = config_mtime(schedules_path())
+        # Starts from schedules.yaml as saved now, not this window's copy.
+        self._settings.schedules, self._schedules_mtime = reload_for_editing(
+            schedules_path(), load_schedules_config, settings.schedules
+        )
         self._scheduler_bridge = scheduler_bridge
         #: Names with a run currently in flight (started, not yet
         #: finished) — purely a display nicety so "Run Now" gives visible
