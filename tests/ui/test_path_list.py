@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtTest import QTest
 
 from aida.ui.qt._qt import QApplication, QKeySequence, Qt
@@ -24,7 +26,8 @@ def test_add_folder_uses_the_picker_and_skips_duplicates(qapp, monkeypatch) -> N
     )
     edit.add_folder_button.click()
     edit.add_folder_button.click()
-    assert edit.paths() == ["/data/one", "/data/new"]
+    # Qt's "/" becomes the platform's separator (a no-op off Windows).
+    assert edit.paths() == ["/data/one", os.path.normpath("/data/new")]
     assert len(changes) == 1
 
 
@@ -43,7 +46,7 @@ def test_add_files_is_offered_only_when_asked_for(qapp, monkeypatch) -> None:
         lambda *a, **k: (["/notes/a.md", "/notes/b.md"], ""),
     )
     edit.add_files_button.click()
-    assert edit.paths() == ["/notes/a.md", "/notes/b.md"]
+    assert edit.paths() == [os.path.normpath("/notes/a.md"), os.path.normpath("/notes/b.md")]
 
 
 def test_type_a_path_adds_an_editable_row(qapp) -> None:

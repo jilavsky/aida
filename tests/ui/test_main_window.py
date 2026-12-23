@@ -4299,8 +4299,9 @@ def test_folder_drop_question_shows_a_tag_in_the_folder_name_literally(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
     )
     try:
-        window.input_box.folder_dropped.emit(str(tmp_path / "<b>bold</b>"))
-        assert "&lt;b&gt;bold&lt;/b&gt;" in prompts[0]
+        # No "/" in the tag: on Windows it is a path separator.
+        window.input_box.folder_dropped.emit(str(tmp_path / "<b>bold"))
+        assert "&lt;b&gt;bold" in prompts[0]
         assert "<b>" not in prompts[0]
         assert prompts[0].startswith(plain_text_html("")[:-4])
     finally:
