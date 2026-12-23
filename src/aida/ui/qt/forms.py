@@ -11,6 +11,9 @@ behaviour the Fusion and Windows styles already have.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 from aida.ui.qt._qt import QFormLayout, QWidget
 
 
@@ -28,4 +31,28 @@ def form_layout(parent: QWidget | None = None) -> QFormLayout:
     return form
 
 
-__all__ = ["form_layout"]
+def python_browse_start(current: str | None) -> str:
+    """Folder a "Browse…" for a Python interpreter opens in.
+
+    The folder of ``current`` when it names an existing file or folder,
+    otherwise the folder of the Python AIDA runs under. In a conda install
+    that is ``<base>/envs/<env>/bin`` (``<env>`` on Windows), two levels from
+    every other environment, which is what makes the dialog usable for
+    someone who has never looked for one.
+
+    Args:
+        current: The interpreter path in the field, possibly empty.
+
+    Returns:
+        A folder path.
+    """
+    if current and current.strip():
+        path = Path(current.strip()).expanduser()
+        if path.is_file():
+            return str(path.parent)
+        if path.is_dir():
+            return str(path)
+    return str(Path(sys.executable).parent)
+
+
+__all__ = ["form_layout", "python_browse_start"]

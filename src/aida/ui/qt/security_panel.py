@@ -12,8 +12,6 @@ below it, read-only.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from aida.ui.qt._qt import (
     QAbstractItemView,
     QCheckBox,
@@ -33,6 +31,7 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
+from aida.ui.qt.forms import python_browse_start
 
 #: Rows of the allowed-commands list visible without scrolling.
 COMMAND_ROWS_VISIBLE = 5
@@ -340,8 +339,9 @@ class SecurityPanel(QGroupBox):
         self.python_interpreter_changed.emit(text)
 
     def _on_browse_interpreter(self) -> None:
-        start = str(Path(self._interpreter).parent) if self._interpreter else ""
-        path, _filter = QFileDialog.getOpenFileName(self, "Python Interpreter", start)
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Python Interpreter", python_browse_start(self._interpreter)
+        )
         if not path:
             return
         self._interpreter_edit.setText(path)

@@ -55,7 +55,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.forms import form_layout
+from aida.ui.qt.forms import form_layout, python_browse_start
 from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.window_state import remember_dialog_size
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
@@ -317,7 +317,7 @@ class WorkspaceFormDialog(QDialog):
 
     def _on_browse_interpreter(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(
-            self, "Python Interpreter", self._interpreter_edit.text()
+            self, "Python Interpreter", python_browse_start(self._interpreter_edit.text())
         )
         if path:
             self._interpreter_edit.setText(path)
