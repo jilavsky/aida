@@ -1,11 +1,13 @@
 """File ▸ New Window: launch a second, independent AIDA GUI process.
 
 - **Normal case (every platform, including a macOS venv or conda env)**:
-  ``sys.executable -c "from aida.cli.__main__ import main_gui; raise
+  ``sys.executable -P -c "from aida.cli.__main__ import main_gui; raise
   SystemExit(main_gui())" --new-window`` — the same interpreter and
   environment this process already runs in, so a ``pip install -e .``
   checkout spawns correctly. The ``-c`` form routes through ``main_gui`` so
   a missing or broken PySide6 still produces its friendly diagnosis.
+  ``-P`` keeps the current folder off the import path: ``-c`` would put it
+  first, and a ``yaml.py`` in a data folder would replace the real module.
 - **Inside an AIDA ``.app`` bundle on macOS**: Launch Services folds a
   second launch of a bundle into the running instance, so the bundle is
   started with ``open -n -a <bundle> --args --new-window`` instead. Only a
@@ -60,6 +62,7 @@ def new_window_command() -> list[str]:
             return ["open", "-n", "-a", bundle, "--args", NEW_WINDOW_FLAG]
     return [
         sys.executable,
+        "-P",
         "-c",
         "from aida.cli.__main__ import main_gui; raise SystemExit(main_gui())",
         NEW_WINDOW_FLAG,

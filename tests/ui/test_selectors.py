@@ -3,6 +3,8 @@ display, MCP quick panel."""
 
 from __future__ import annotations
 
+import os
+
 from aida.ui.qt._qt import Qt
 from aida.ui.qt.selectors import (
     MCP_PANEL_COLUMNS,
@@ -174,7 +176,8 @@ def test_folder_display_shows_none_by_default(qapp):
 def test_folder_display_set_folders_updates_labels(qapp):
     display = FolderDisplay()
     display.set_folders(source_folders=["/data/a", "/data/b"], target_folder="/out")
-    assert "/out" in display._target_label.text()
+    # The full text: what fits on screen depends on the platform's font.
+    assert "/out" in display._target_label.full_text()
     assert display.source_folders == ["/data/a", "/data/b"]
     assert display.target_folder == "/out"
     assert display._source_label.isHidden()  # "(none)" placeholder hidden once non-empty
@@ -595,7 +598,10 @@ def test_folder_menu_opens_and_copies_the_path(qapp, tmp_path, monkeypatch):
     from aida.ui.qt.selectors import FILE_MANAGER_NAME, folder_menu
 
     opened = []
-    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    # toLocalFile() gives "/" separators on Windows too.
+    monkeypatch.setattr(
+        QDesktopServices, "openUrl", lambda url: opened.append(os.path.normpath(url.toLocalFile()))
+    )
     host = QWidget()
     menu = folder_menu(str(tmp_path), host)
     actions = {action.text(): action for action in menu.actions()}

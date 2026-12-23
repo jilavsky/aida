@@ -100,3 +100,51 @@ async def test_run_python_script_expands_a_tilde_interpreter(tmp_path: Path, mon
     result = await run_python_script(script, interpreter="~/py", cwd=tmp_path, timeout=30)
     assert result.returncode == 0
     assert "hi" in result.stdout
+
+
+def _pid_alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="checks POSIX process ids")
+async def test_cancelling_a_run_ends_the_script_and_what_it_started(tmp_path: Path):
+    """Quitting AIDA cancels the task running a script; the script and its
+    own child must not be left running."""
+    import asyncio
+    import time
+
+    pid_file = tmp_path / "pids.txt"
+    script = (
+        "import os, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
+        "time.sleep(60)\n"
+    )
+    task = asyncio.ensure_future(
+        run_subprocess([sys.executable, "-c", script], cwd=tmp_path, timeout=60.0)
+    )
+    deadline = time.monotonic() + 15
+    while not (pid_file.exists() and pid_file.read_text().strip()):
+        assert time.monotonic() < deadline, "the script never started"
+        await asyncio.sleep(0.05)
+    pids = [int(pid) for pid in pid_file.read_text().split()]
+
+    started = time.monotonic()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert time.monotonic() - started < 1.0  # no grace period on cancellation
+
+    deadline = time.monotonic() + 5
+    while any(_pid_alive(pid) for pid in pids) and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    assert not any(_pid_alive(pid) for pid in pids)

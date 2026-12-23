@@ -221,11 +221,24 @@ outside the workspace folders still asks, allowed or not.
 
 For a program whose arguments decide what it does, the suggestion is the
 exact command instead: shells and interpreters (`bash -c …`,
-`python x.py`), programs that run other programs (`sudo`, `env`, `xargs`,
-`conda run`, `uv run`) and programs that delete or overwrite (`rm`, `mv`,
-`find`, `git clean`). `python *` or `rm *` would let the agent run anything.
-If you widen such a pattern with `*`, or enter a bare `*`, AIDA explains
-what it would allow and asks before saving it.
+`python x.py`, `awk`, `sqlite3`), programs that run other programs (`sudo`,
+`env`, `xargs`, `make`, `conda run`, `uv run`, `npm run`, `docker run`),
+programs that delete, write or overwrite any file their arguments name
+(`rm`, `mv`, `find`, `sed`, `curl`, `wget`, `cp`, `ln`, `tar`, `unzip`,
+`git clean`), and subcommands that change an environment or a repository
+(`pip install`, `conda install`, `git config`, `git branch`, `git stash`).
+`python *` or `curl *` would let the agent do almost anything. If you widen
+such a pattern with `*`, or enter a bare `*`, AIDA explains what it would
+allow and asks before saving it. It asks the same wherever you type a
+pattern: in Always Allow…, the **Security** section, the workspace editor
+and **Settings**.
+
+```{warning}
+AIDA checks the folder a command runs in, not the files its arguments
+name. An allowed command reaches files outside the workspace folders if
+its arguments point there: with `cat *` allowed, `cat ~/.ssh/config` runs
+without asking. Keep allowed commands to fixed, known-safe invocations.
+```
 
 Allowed commands changed in **Settings** (the ones allowed in every
 workspace) apply to the running chat as soon as you click OK.

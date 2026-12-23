@@ -19,6 +19,7 @@ Responsibilities, each mapping directly to a Phase 5 acceptance criterion:
 from __future__ import annotations
 
 import copy
+import dataclasses
 import html
 import time
 from pathlib import Path
@@ -28,24 +29,23 @@ from aida._docs import docs_url
 from aida.coding.runner import DEFAULT_RUN_TIMEOUT_SECONDS
 from aida.config.logging_setup import configure_logging, get_logger
 from aida.config.paths import (
-    app_config_path,
     config_dir,
     ensure_records_dir,
     ensure_scratch_dir,
     skills_dir,
 )
 from aida.config.settings import (
+    AppConfig,
     ConfigFileError,
     QuickTask,
     Settings,
     WorkflowConfig,
     WorkflowStep,
-    config_mtime,
     list_workflow_names,
     load_settings,
     load_workspaces_config,
+    merge_list_edits,
     merge_workspace_fields,
-    save_app_config,
     save_workflow,
     update_app_config,
     update_workspace_config,
@@ -94,7 +94,6 @@ from aida.ui.qt.chat_panel import ChatPanel
 from aida.ui.qt.code_editor_dialog import CodeEditorDialog
 from aida.ui.qt.collapsible import CollapsibleSection
 from aida.ui.qt.column_splitter import ColumnSplitter
-from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.conversation_header import ConversationHeader
 from aida.ui.qt.conversations_sidebar import ConversationsSidebar
 from aida.ui.qt.icon import app_icon
@@ -113,6 +112,7 @@ from aida.ui.qt.notes_panel import NotesPanel
 from aida.ui.qt.onboarding_dialog import OnboardingDialog
 from aida.ui.qt.profiles_dialog import ProfilesDialog
 from aida.ui.qt.quick_tasks_panel import QuickTaskData, QuickTasksPanel
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.schedule_management_dialog import ScheduleManagementDialog
 from aida.ui.qt.scheduler_bridge import SchedulerBridge
 from aida.ui.qt.security_panel import SecurityPanel
@@ -374,10 +374,8 @@ class MainWindow(QMainWindow):
         self._remembered_column_widths: dict[int, int] = {}
         # Configuration dialogs reopen at the size they were closed at. A
         # dialog records its size while it closes, before the code that
-        # opened it has saved anything; the write waits for the event loop
-        # (and for open_settings_dialog's own save, see _hold_app_config_writes).
+        # opened it has saved anything; the write waits for the event loop.
         self._pending_dialog_sizes: dict[str, list[int]] = {}
-        self._hold_app_config_writes = False
         self._dialog_size_timer = QTimer(self)
         self._dialog_size_timer.setSingleShot(True)
         self._dialog_size_timer.setInterval(0)
@@ -530,9 +528,12 @@ class MainWindow(QMainWindow):
         self.conversation_header = ConversationHeader(self)
         self.chat_panel = ChatPanel(self)
         self.input_box = InputBox(self)
+        # Both disabled while a chat starts: an edit made then would be
+        # replaced by the workspace when the chat is ready (see
+        # _refresh_folder_display). Security stays disabled without a
+        # workspace.
         self.folder_display = FolderDisplay(self)
-        # Workspace-scoped like the folders: disabled until a workspace chat
-        # is ready (see _refresh_folder_display).
+        self.folder_display.setEnabled(False)
         self.security_panel = SecurityPanel(self)
         self.security_panel.setEnabled(False)
         self.mcp_panel = McpQuickPanel(self)
@@ -763,7 +764,7 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
 
-        # Moving a setup between machines (planning/portability.md) used to
+        # Moving a setup between machines (planning/completed/portability.md) used to
         # be file-by-file copying out of ~/.aida, with no way to tell which
         # of it was safe to hand to someone else — a real mcp.json here had
         # an API key sitting in plain text in a server's env block. These
@@ -1689,13 +1690,8 @@ class MainWindow(QMainWindow):
 
     def _flush_dialog_sizes(self) -> None:
         """Write the dialog sizes recorded since the last flush, as entries
-        merged into the file's ``dialog_sizes``. Waits while
-        ``open_settings_dialog`` saves, whose modification-time check would
-        otherwise take this write for another window's."""
+        merged into the file's ``dialog_sizes``."""
         if not self._pending_dialog_sizes:
-            return
-        if self._hold_app_config_writes:
-            self._dialog_size_timer.start()
             return
         pending, self._pending_dialog_sizes = self._pending_dialog_sizes, {}
         try:
@@ -1740,6 +1736,7 @@ class MainWindow(QMainWindow):
     def _on_startup_failed(self, message: str) -> None:
         self._end_startup_wait()
         self._refresh_mcp_panel()
+        self._refresh_folder_display()  # no chat: empty panels, enabled again
         self.statusBar().showMessage("Startup failed", 5000)
         # U4: the single most common startup failure — a genuine first run,
         # nothing configured yet — used to land on a bare "No profile
@@ -1780,7 +1777,7 @@ class MainWindow(QMainWindow):
             )
 
     def _on_turn_failed(self, message: str) -> None:
-        QMessageBox.warning(self, "Turn Failed", message)
+        QMessageBox.warning(self, "Turn Failed", plain_text_html(message))
 
     def _ask_confirmation(self, request) -> ConfirmAnswer:
         """Builds and runs the actual confirmation dialog — split out from
@@ -1805,6 +1802,9 @@ class MainWindow(QMainWindow):
                 box.setText(_command_confirmation_html(request))
             else:
                 box.setWindowTitle("Confirm Action")
+                # The detail holds the model's tool arguments and file names:
+                # rendered as HTML, a tag in them could hide what is approved.
+                box.setTextFormat(Qt.TextFormat.PlainText)
                 box.setText(request.detail)
             deny_button = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
             allow_button = box.addButton("Allow", QMessageBox.ButtonRole.YesRole)
@@ -2131,7 +2131,10 @@ class MainWindow(QMainWindow):
             # rendered as "'C:\\Users\\...\\extra'", doubled backslashes shown
             # right in the dialog text. A path never needs Python's repr()
             # quoting; a plain manual single-quote wrap shows the real path.
-            f"Add '{folder}' as a source folder for workspace {self._current_workspace_config.name!r}?",
+            plain_text_html(
+                f"Add '{folder}' as a source folder for workspace "
+                f"{self._current_workspace_config.name!r}?"
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2311,6 +2314,10 @@ class MainWindow(QMainWindow):
 
         self.chat_panel.clear()
         self.statusBar().showMessage("Starting session…")
+        # Until the new chat is ready (_refresh_folder_display): an edit
+        # made meanwhile would be replaced by the workspace's saved values.
+        self.folder_display.setEnabled(False)
+        self.security_panel.setEnabled(False)
         self.bridge = ChatBridge(self._loop_thread, self)
         self._wire_bridge_signals()
         kwargs: dict = {}
@@ -2708,7 +2715,7 @@ class MainWindow(QMainWindow):
         server that never actually started."""
         self._refresh_mcp_panel()
         self.statusBar().showMessage(f"MCP server {name} did not start", 8000)
-        QMessageBox.warning(self, "MCP Server", f"{name}: {message}")
+        QMessageBox.warning(self, "MCP Server", plain_text_html(f"{name}: {message}"))
 
     def _refresh_folder_display(self) -> None:
         """Load the active workspace into the Folders and Security panels.
@@ -2745,6 +2752,7 @@ class MainWindow(QMainWindow):
             python_interpreter=config.python_interpreter if config else None,
             global_allowlist=list(self.settings.app.command_allowlist),
         )
+        self.folder_display.setEnabled(True)
         self.security_panel.setEnabled(config is not None)
         self._update_relaxed_badge()
 
@@ -3379,6 +3387,10 @@ class MainWindow(QMainWindow):
         if sizes == list(self.settings.app.splitter_sizes):
             return
         self.settings.app.splitter_sizes = sizes
+        if self._is_new_window:
+            # Like its geometry (closeEvent): the saved layout belongs to the
+            # primary window, which a New Window must not rearrange.
+            return
         self._save_app_fields("splitter_sizes")
 
     def _on_toggle_conversations_column(self) -> None:
@@ -3824,26 +3836,18 @@ class MainWindow(QMainWindow):
         self._save_app_fields("known_users")
 
     def open_settings_dialog(self) -> None:
-        # Captured at dialog-open, not at save: this is the one
-        # `save_app_config` call site in this class that follows a user
-        # sitting in a modal dialog for a while (every other call here is
-        # automatic background bookkeeping — last workspace, splitter
-        # sizes, panel collapse state — saved continuously as a matter of
-        # course, where a conflict warning would be constant, meaningless
-        # noise for the two-instances-on-purpose workflow this file
-        # otherwise leaves unguarded on purpose). Only this one save is
-        # worth telling the user about if another AIDA window changed
-        # config.yaml in the meantime.
-        app_mtime = config_mtime(app_config_path())
-        self._hold_app_config_writes = True
-        try:
-            self._run_settings_dialog(app_mtime)
-        finally:
-            self._hold_app_config_writes = False
+        """Run Settings and save the fields the user changed in it.
 
-    def _run_settings_dialog(self, app_mtime: float | None) -> None:
+        Only those fields are written, over config.yaml as saved now, so
+        what another AIDA window saved, and this window's own bookkeeping
+        saved while the dialog was open, is kept. A list the user edited
+        (allowed folders, allowed commands) keeps what the other window
+        added to it."""
+        # A copy: this window's bookkeeping may change self.settings.app
+        # while the dialog is open, and that is not an edit made in it.
+        opened_with = copy.deepcopy(self.settings.app)
         dialog = SettingsDialog(
-            self.settings.app,
+            opened_with,
             self.settings.providers.profiles,
             self,
             chat_profile_name=self.bridge.session.profile_name
@@ -3853,14 +3857,20 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
         previous_safety_mode = self.settings.app.default_safety_mode
-        self.settings.app = dialog.updated_app_config()
+        edited = dialog.updated_app_config()
+        changed = [
+            f.name
+            for f in dataclasses.fields(AppConfig)
+            if getattr(edited, f.name) != getattr(opened_with, f.name)
+        ]
+        saved = self._save_settings_dialog_fields(opened_with, edited, changed)
+        for name in changed:
+            setattr(self.settings.app, name, copy.deepcopy(getattr(saved, name)))
         # U3: the global default gets the same one-time relaxed-mode
         # warning a workspace's own safety field already shows on the
         # CLI/GUI workspace editor (relaxed_mode_warning_if_newly_enabled)
         # — flipping the *default* every new workspace inherits deserves
-        # the same heads-up as flipping one workspace's own setting. Shown
-        # after the save below: a modal box runs the event loop, and the
-        # save must come first (see _flush_dialog_sizes).
+        # the same heads-up as flipping one workspace's own setting.
         relaxed_warning = relaxed_mode_warning_if_newly_enabled(
             previous_safety_mode, self.settings.app.default_safety_mode
         )
@@ -3904,19 +3914,40 @@ class MainWindow(QMainWindow):
         self.scheduler_bridge.activity.quiet_period_seconds = (
             self.settings.app.scheduler_quiet_period_seconds
         )
-        # Not reloaded-on-conflict the way the MCP/Schedule dialogs are:
-        # every change above already took effect live in this running
-        # session regardless of whether the disk write below succeeds, so
-        # replacing self.settings.app with whatever's on disk would revert
-        # the visible UI out from under settings the user can see just
-        # changed. A conflict here just means this particular save didn't
-        # reach disk — the warning says so; the user's edits still apply
-        # for the rest of this session.
-        save_or_warn_conflict(
-            self, lambda: save_app_config(self.settings.app, expected_mtime=app_mtime)
-        )
         if relaxed_warning:
             QMessageBox.warning(self, "Relaxed Mode", relaxed_warning)
+
+    def _save_settings_dialog_fields(
+        self, opened_with: AppConfig, edited: AppConfig, changed: list[str]
+    ) -> AppConfig:
+        """Write the ``changed`` fields of ``edited`` to config.yaml and
+        return the config as saved. A list field gets the user's additions
+        and removals (``edited`` against ``opened_with``) applied to the
+        file's list; any other field takes the user's value. When the write
+        fails, ``edited`` is returned: the change still applies to this
+        window, and a message says it was not saved."""
+        if not changed:
+            return edited
+
+        def apply_edits(cfg: AppConfig) -> None:
+            for name in changed:
+                mine, theirs = getattr(edited, name), getattr(cfg, name)
+                if isinstance(mine, list) and isinstance(theirs, list):
+                    base = getattr(opened_with, name)
+                    value = merge_list_edits(base if isinstance(base, list) else [], mine, theirs)
+                else:
+                    value = mine
+                setattr(cfg, name, copy.deepcopy(value))
+
+        try:
+            return update_app_config(mutate=apply_edits)
+        except (ConfigFileError, ConfigLockTimeoutError, OSError) as exc:
+            QMessageBox.warning(
+                self,
+                "Settings Not Saved",
+                f"The settings apply to this window but could not be saved:\n\n{exc}",
+            )
+            return edited
 
     # --- shutdown ----------------------------------------------------------
 

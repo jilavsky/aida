@@ -4,9 +4,9 @@
 `aida` · PyPI distribution `aida-workbench` · MIT · Python >= 3.11 · PySide6.
 
 **Status: 1.1.4, released 2026-12-23.** All ten phases are implemented,
-tested (2,836 tests, three OSes, CI green on all six matrix legs) and in
+tested (2,962 tests, three OSes, CI green on all six matrix legs) and in
 daily use. This file holds **only what is not done** —
-anything ticked here has been moved to `planning/COMPLETED.md`, and
+anything ticked here has been moved to `planning/completed/COMPLETED.md`, and
 anything shipped is dated in `CHANGELOG.md`. If you find a `[x]` below,
 it is a bug in this file.
 
@@ -17,7 +17,7 @@ and it is the only place §2 (considered, not committed) exists.
 
 - The working list, and what 1.0 needs → [`TODO.md`](TODO.md)
 - What AIDA is, and every design decision behind it → [`planning/DESIGN.md`](planning/DESIGN.md)
-- What has been delivered, with rationale → [`planning/COMPLETED.md`](planning/COMPLETED.md)
+- What has been delivered, with rationale → [`planning/completed/COMPLETED.md`](planning/completed/COMPLETED.md)
 - What shipped in which release → [`CHANGELOG.md`](CHANGELOG.md)
 - Per-phase checklists, archived → [`planning/completed/`](planning/completed/README.md)
 - User-facing setup and configuration → [`docs/`](docs/index.md)
@@ -55,43 +55,28 @@ gets a dated note appended there; error messages say *which* layer failed.
 
 ## 1. Planned
 
-### 1.1 Post-1.0 feedback loop — the current priority
+### 1.1 Post-1.0 feedback loop
 
-Nothing here is speculative work; it is what the first releases are for.
-
-- [X] Verify `pip install "aida-workbench[gui,docs,science]"` → working
-      `aida-gui` on a clean macOS, Windows, and Linux machine. *Publishing
-      is done* — 1.0.1 is on PyPI, released through `publish.yml`; what
-      remains is the clean-machine check, including that a bare
-      `pip install aida-workbench` resolves correctly instead of silently
-      landing on the abandoned `0.0.1` snapshot.
-- [X] First outside users installing from PyPI, with issues triaged into this
-      file rather than fixed ad hoc.
-- [X] Watch for the two things most likely to bite a new user: a provider
-      profile that won't connect, and an MCP server that won't start. Both
-      have diagnostics; the question is whether they are *findable*.
-- [X] Verify the pyIrena coexistence matrix on a real beamline machine
-      (Windows and macOS, conda rather than a venv) — it has been verified
-      in a clean Linux venv, both install orders, but conda's own resolver
-      and Windows path handling are the ones that actually matter here.
-      See `docs/guides/pyirena.md`.
-- [X] Mirror any future pyIrena PySide6 pin change into AIDA's `gui` extra.
-      The two are deliberately kept identical so no pip resolution order can
-      break the other package; nothing enforces that automatically.
+*Closed 2026-12-23: outside users have installed from PyPI (clean machines
+on all three OSes, also into conda-forge environments) and set up provider
+profiles and MCP servers on their own. Mirroring pyIrena's PySide6 pin is a
+standing rule, now in `planning/DESIGN.md` §8.*
 
 ### 1.2 Phase 10 — the distribution half (`phase10_automation_distribution.md`)
 
 The **automation** half shipped 2026-09-03: `aida run`, stored workflows,
 the in-app scheduler with its deferral policy, and `docs/guides/workflows.md`.
-Full account in [`planning/COMPLETED.md`](planning/COMPLETED.md) §9. What
+Full account in [`planning/completed/COMPLETED.md`](planning/completed/COMPLETED.md) §9. What
 remains is distribution, plus one deliberate deferral:
 
 *Closed 2026-10-16: release automation. `.github/workflows/publish.yml`
 has existed and run for real since v0.2.0; its tag check was genuinely
 missing and is now in place (see the `[1.0.0]` entry in `CHANGELOG.md`).*
 
-- [X] conda: keep `environment.yml` current; evaluate a conda-forge feedstock
-      once PyPI releases are routine (record the decision either way).
+*Closed 2026-12-23: conda-forge feedstock, not pursued — users install
+from PyPI into conda environments without problems (`planning/DESIGN.md`
+§9). `environment.yml` stays current as part of every release.*
+
 - [ ] *Deferred, not scheduled:* `aida schedule install/uninstall/status`
       generating native launchd/Task Scheduler/systemd artefacts — only if
       a user actually asks for "logged out, not just closed". `ScheduleEntry.
@@ -102,15 +87,15 @@ missing and is now in place (see the `[1.0.0]` entry in `CHANGELOG.md`).*
 Every one of these is a *manual* check the phase files left open because no
 sandbox can perform it. They are the acceptance evidence for work already
 believed complete. Items verified so far — the pyirena-mcp keystone, MCP
-group switching, UC2, UC3, and live `ollama-local`/`argo-claude` profiles
-— are recorded in `planning/COMPLETED.md`.
+group switching, UC2, UC3, live `ollama-local`/`argo-claude` profiles,
+and (2026-12-23) `bait_mcp`, retrieval quality on a real corpus and the
+Windows smoke checklist — are recorded in `planning/completed/COMPLETED.md`.
 
 *Closed 2026-10-16: CI green on all three OSes — run `38281164466`, all
 six matrix legs (ubuntu/macos/windows × 3.11/3.13) plus the `package`
 job, and green on the two pushes before it. The phase files that each
 left this box open for the same reason are ticked too.*
 
-- [X] bait_mcp connects and lists its tools from AIDA (no instrument needed).
 - [ ] **UC5:** check beamline status via an AIEvaluator script plus bait_mcp
       from an AIDA workspace. See `planning/AIEVALUATOR_EPICS_MCP_SETUP.md` for the
       pre-flight commands.
@@ -118,16 +103,11 @@ left this box open for the same reason are ticked too.*
       passages, index rebuilt from the GUI; the same knowledge base working
       with local *and* Argo embeddings; the ten canned USAXS questions
       answered with correct citations.
-- [X] RAG benchmark on a real corpus (USAXS instructions + a pyIrena docs
-      folder + an Obsidian vault). Speed is settled (see §2.4); what is
-      owed is retrieval quality on real documents.
-- [X] Stop button interrupts a long generation cleanly and the app stays
-      usable; manual smoke checklist on Windows (done on macOS 2026-11-23).
 
 ### 1.5 Small, decided, not yet done
 
 Reviewed 2026-08-29 and again 2026-09-04. Everything that was quick and
-unambiguous is done and archived in `planning/COMPLETED.md` §7; what is
+unambiguous is done and archived in `planning/completed/COMPLETED.md` §7; what is
 left below either needs a real UX decision, needs domain knowledge only
 the user can supply, or is a read-through rather than a mechanical edit.
 
@@ -144,7 +124,7 @@ pass below.*
       fresh and become false as the code moves on — the review caught two
       that had already gone stale. The rule going forward: a code comment
       states the *current* invariant and why it exists; the history and the
-      rationale move to `planning/COMPLETED.md` or a short decision record.
+      rationale move to `planning/completed/COMPLETED.md` or a short decision record.
       A read-through, done file by file: `core/session.py` and
       `ui/qt/bridge.py` on 2026-11-11 (November 2026 review, D3); the
       rest when next touched.
@@ -176,7 +156,7 @@ naming what the target machine is still missing. **Tier 2**: `--list`,
 (`aida.portability.closure`), `--check` as a genuinely side-effect-free dry
 run, `--map FROM=TO` prefix path remapping, and the import dialog's
 Contents/Paths tabs. Full analysis in
-[`planning/portability.md`](planning/portability.md); user-facing guide in
+[`planning/completed/portability.md`](planning/completed/portability.md); user-facing guide in
 [`docs/guides/moving-and-sharing.md`](docs/guides/moving-and-sharing.md). What remains:
 
 - [ ] **Tier 3 — full backup and restore.** `aida.db`, `artifacts/`,
@@ -198,7 +178,7 @@ Contents/Paths tabs. Full analysis in
 ### 1.7 GUI usability pass: rename for providers and MCP servers
 
 Steps 1–3 shipped in 1.1.4. The evaluation, decisions and what was built
-are in `planning/COMPLETED.md` §17. What remains is step 4 (working list in
+are in `planning/completed/COMPLETED.md` §17. What remains is step 4 (working list in
 `TODO.md` §3):
 
 - **Real rename** for provider profiles and MCP servers, not
@@ -263,16 +243,10 @@ concrete asks for it.
   (shipped), and the MCP management dialog's Tools tab now groups a large
   server's tools into collapsible categories (`aida.mcp.tool_grouping`,
   shipped) instead of one flat scrolling checkbox list — both curation-UX
-  fixes, see `CHANGELOG.md`. **Still open:** neither reduces the 128-tool
-  cap or the per-turn schema-token cost if a workspace's selected
-  categories still add up to a large combined count. That needs Tier 2: a
-  fixed 3-4-tool dispatcher pattern built in pyIrena-mcp itself
-  (`pyirena_list_categories`/`list_tools`/`describe_tool`/`call`) reusing
-  pyIrena's existing `pyirena.api.control.schemas.TOOL_SCHEMA_BY_NAME`
-  registry — needs matching AIDA-side work (unpacking dispatcher calls for
-  `ToolCallRow` display, and re-deriving `confirm_tools` gating from the
-  dispatched tool name rather than the wrapper's). Full analysis in
-  [`planning/mcp_tool_scaling.md`](planning/mcp_tool_scaling.md).
+  fixes, see `CHANGELOG.md`. A dispatcher pattern in pyIrena-mcp (3-4
+  tools that list and call the rest) would lower the cap and the per-turn
+  schema cost further; *not pursued (2026-12-23)*: MCP servers work well
+  enough at this scale with groups and categories.
 - **MCP Apps / rich interactive tool outputs**, if the ecosystem standardizes
   them.
 - **Interactive plots** (a pyqtgraph pane fed by structured data artifacts) as

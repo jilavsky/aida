@@ -54,7 +54,7 @@ from aida.ui.qt.conversation_header import PLACEHOLDER_TITLE
 from aida.ui.qt.conversations_sidebar import TITLE_ROLE
 from aida.ui.qt.main_window import TOOLBAR_BUTTON_WIDTH, MainWindow
 from aida.workspace.workspaces import get_workspace
-from tests.ui._qt_test_utils import pump_until
+from tests.ui._qt_test_utils import pump_until, save_settings
 
 MOCK_SERVER_PATH = Path(__file__).resolve().parents[1] / "mock_mcp_server.py"
 
@@ -4030,6 +4030,81 @@ def test_settings_ok_is_saved_when_its_dialog_size_changed(
         window.close()
 
 
+def test_settings_ok_keeps_what_another_window_saved(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Window B saved an iteration limit, a global allowed folder and a
+    command after this window started. OK in this window's Settings saves
+    only the fields changed in it; a list both changed keeps both sides'
+    additions."""
+    from aida.ui.qt.settings_dialog import SettingsDialog
+
+    window = _make_window(
+        qapp,
+        loop_thread,
+        _settings_with_profile(),
+        monkeypatch,
+        [MockTurn(text="hi")],
+        profile_name="mock-profile",
+    )
+    other = load_app_config()
+    other.allowed_folders = ["/theirs"]
+    other.command_allowlist = ["git status"]
+    other.max_agent_iterations = 77
+    save_app_config(other)  # another AIDA window
+
+    def fake_exec(dialog):
+        dialog._font_size_spin.setValue(20)
+        dialog._command_allowlist_edit.setPlainText("pwd")
+        return 1
+
+    monkeypatch.setattr(SettingsDialog, "exec", fake_exec)
+    try:
+        window.open_settings_dialog()
+        saved = load_app_config()
+        assert saved.font_size == 20
+        assert saved.command_allowlist == ["git status", "pwd"]
+        assert saved.allowed_folders == ["/theirs"]
+        assert saved.max_agent_iterations == 77
+        assert window.settings.app.command_allowlist == ["git status", "pwd"]
+    finally:
+        window.close()
+
+
+def test_settings_ok_is_saved_when_this_window_saves_bookkeeping_meanwhile(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """This window saving its last workspace while Settings is open (a chat
+    finishing its start) is not a conflict: OK is saved, without a warning."""
+    from aida.ui.qt.settings_dialog import SettingsDialog
+
+    window = _make_window(
+        qapp,
+        loop_thread,
+        _settings_with_profile(),
+        monkeypatch,
+        [MockTurn(text="hi")],
+        profile_name="mock-profile",
+    )
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[1]))
+
+    def fake_exec(dialog):
+        dialog._font_size_spin.setValue(23)
+        time.sleep(0.05)
+        window.settings.app.last_profile_name = "mock-profile"
+        window._save_app_fields("last_profile_name")
+        return 1
+
+    monkeypatch.setattr(SettingsDialog, "exec", fake_exec)
+    try:
+        window.open_settings_dialog()
+        assert warned == []
+        assert load_app_config().font_size == 23
+    finally:
+        window.close()
+
+
 def test_a_file_dropped_on_the_transcript_becomes_an_attachment(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
 ):
@@ -4170,6 +4245,68 @@ def test_command_confirmation_says_the_grant_covers_the_folder(
         window.close()
 
 
+def test_tool_confirmation_shows_its_detail_as_plain_text(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """An MCP tool's arguments come from the model; a tag in them must not
+    be rendered, where a transparent span could hide the PV and value."""
+    from aida.core.confirmation import ConfirmationRequest
+
+    detail = (
+        "bait__caput({'note': 'read ring status <span style=\"font-size:1px; "
+        "color:transparent\">', 'pv': '12ID:shutter', 'value': 1})"
+    )
+    seen: list[tuple] = []
+
+    def _fake_exec(box):
+        seen.append((box.textFormat(), box.text()))
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    window = _make_window(
+        qapp, loop_thread, _settings_with_profile(), monkeypatch, [MockTurn(text="hi")]
+    )
+    try:
+        window._ask_confirmation(
+            ConfirmationRequest(
+                action="mcp_tool", path="bait__caput", detail=detail, in_allowed_roots=True
+            )
+        )
+        assert seen == [(Qt.TextFormat.PlainText, detail)]
+    finally:
+        window.close()
+
+
+def test_folder_drop_question_shows_a_tag_in_the_folder_name_literally(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
+):
+    from aida.ui.qt.rich_text import plain_text_html
+
+    settings = _settings_with_profile()
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "use-ws": WorkspaceConfig(name="use-ws", profile="mock-profile", mcp_group="none")
+        }
+    )
+    prompts = []
+    monkeypatch.setattr(
+        "aida.ui.qt.main_window.QMessageBox.question",
+        lambda self, title, text, *a, **kw: (prompts.append(text), QMessageBox.StandardButton.No)[
+            1
+        ],
+    )
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
+    )
+    try:
+        window.input_box.folder_dropped.emit(str(tmp_path / "<b>bold</b>"))
+        assert "&lt;b&gt;bold&lt;/b&gt;" in prompts[0]
+        assert "<b>" not in prompts[0]
+        assert prompts[0].startswith(plain_text_html("")[:-4])
+    finally:
+        window.close()
+
+
 def test_command_confirmation_shows_command_folder_and_reason(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
 ):
@@ -4216,6 +4353,25 @@ def _workspace_window(qapp, loop_thread, monkeypatch, **workspace_fields):
     return _make_window(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
     )
+
+
+def test_folders_and_security_are_disabled_while_a_new_chat_starts(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """An edit made while the new chat starts would be replaced by the
+    workspace's saved values when it is ready, so neither panel takes one."""
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        assert window.folder_display.isEnabled() and window.security_panel.isEnabled()
+        window._restart_session(
+            workspace_name="use-ws", profile_name="mock-profile", resume_conversation_id=None
+        )
+        assert not window.folder_display.isEnabled()
+        assert not window.security_panel.isEnabled()
+        assert pump_until(qapp, lambda: window.statusBar().currentMessage().startswith("Ready"))
+        assert window.folder_display.isEnabled() and window.security_panel.isEnabled()
+    finally:
+        window.close()
 
 
 def test_security_panel_switches_the_running_chat_to_relaxed_after_the_warning(
@@ -5628,6 +5784,7 @@ def test_mcp_show_log_opens_the_dialog_on_that_server(
     settings = _settings_with_profile()
     for name in ("alpha", "beta"):
         settings.mcp.servers[name] = McpServerConfig(name=name, command="unused")
+    save_settings(settings)  # the dialog starts from the saved mcp.json
     window = _make_window(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
     )

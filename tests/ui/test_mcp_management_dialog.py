@@ -32,7 +32,7 @@ from aida.ui.qt.mcp_management_dialog import (
     _AddGroupDialog,
     _ToolPermissionRow,
 )
-from tests.ui._qt_test_utils import pump_until
+from tests.ui._qt_test_utils import pump_until, save_settings
 
 MOCK_SERVER_PATH = Path(__file__).resolve().parents[1] / "mock_mcp_server.py"
 
@@ -55,6 +55,7 @@ def _mock_server_config(name: str = "mock-mcp") -> McpServerConfig:
 def test_dialog_with_no_bridge_shows_configured_servers(qapp, aida_home: Path):
     settings = load_settings()
     settings.mcp = McpConfig(servers={"pyirena": McpServerConfig(name="pyirena", command="/opt/x")})
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     assert dialog._server_list.count() == 1
     assert "pyirena" in dialog._server_list.item(0).text()
@@ -74,6 +75,7 @@ def test_add_server_persists_to_settings_and_disk(qapp, aida_home: Path):
     from aida.config.settings import load_mcp_config
 
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
 
     form = ServerFormDialog(mcp_config=settings.mcp, skills_dir=aida_home / "skills")
@@ -150,6 +152,7 @@ def test_edit_server_via_dialog_action(qapp, aida_home: Path):
     settings.mcp = McpConfig(
         servers={"pyirena": McpServerConfig(name="pyirena", command="/old", groups=["a"])}
     )
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog._server_list.setCurrentRow(0)
 
@@ -266,6 +269,7 @@ def test_remove_server_with_confirmation(qapp, aida_home: Path, monkeypatch):
 
     settings = load_settings()
     settings.mcp = McpConfig(servers={"pyirena": McpServerConfig(name="pyirena", command="/x")})
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog._server_list.setCurrentRow(0)
 
@@ -279,6 +283,7 @@ def test_remove_server_with_confirmation(qapp, aida_home: Path, monkeypatch):
 def test_remove_server_declined_keeps_it(qapp, aida_home: Path, monkeypatch):
     settings = load_settings()
     settings.mcp = McpConfig(servers={"pyirena": McpServerConfig(name="pyirena", command="/x")})
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog._server_list.setCurrentRow(0)
 
@@ -293,6 +298,7 @@ def test_remove_server_declined_keeps_it(qapp, aida_home: Path, monkeypatch):
 
 def test_import_from_file_adds_new_server(qapp, aida_home: Path, tmp_path: Path, monkeypatch):
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
 
     config_file = tmp_path / "claude_desktop.json"
@@ -319,6 +325,7 @@ def test_import_conflict_prompts_and_respects_no(
     settings.mcp = McpConfig(
         servers={"pyirena": McpServerConfig(name="pyirena", command="/existing")}
     )
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
 
     config_file = tmp_path / "import.json"
@@ -520,6 +527,7 @@ def test_start_and_stop_a_server_updates_status_and_tools(
     settings = _settings_with_profile()
     settings.mcp = McpConfig(servers={"mock-mcp": _mock_server_config()})
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")])
+    save_settings(settings)
     dialog = McpManagementDialog(settings, bridge, aida_home / "skills")
     try:
         dialog._server_list.setCurrentRow(0)
@@ -568,6 +576,7 @@ def test_disabled_tool_is_absent_from_the_next_turns_schemas(
             MockTurn(text="done"),
         ],
     )
+    save_settings(settings)
     dialog = McpManagementDialog(settings, bridge, aida_home / "skills")
     try:
         dialog._server_list.setCurrentRow(0)
@@ -673,6 +682,7 @@ def test_breaking_a_server_on_purpose_shows_error_status_and_why(
         }
     )
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")])
+    save_settings(settings)
     dialog = McpManagementDialog(settings, bridge, aida_home / "skills")
     monkeypatch.setattr(
         QMessageBox, "warning", lambda *a, **k: None
@@ -708,6 +718,7 @@ def test_raw_inspector_shows_image_content_for_a_plot_call(
             MockTurn(text="done"),
         ],
     )
+    save_settings(settings)
     dialog = McpManagementDialog(settings, bridge, aida_home / "skills")
     try:
         dialog._server_list.setCurrentRow(0)
@@ -762,6 +773,7 @@ def test_tools_tab_is_scrollable_not_ever_growing(qapp, aida_home: Path):
             )
         }
     )
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog._server_list.setCurrentRow(0)
 
@@ -773,7 +785,7 @@ def test_tools_tab_is_scrollable_not_ever_growing(qapp, aida_home: Path):
 
 
 def test_tools_tab_groups_a_large_servers_tools_into_categories(qapp, aida_home: Path):
-    """planning/mcp_tool_scaling.md Tier 1: a pyIrena-shaped tool list must
+    """A pyIrena-shaped tool list must
     render as collapsible categories, not one flat 110-row list — and
     every tool must still end up as a real _ToolPermissionRow, so
     _on_save_tool_permissions (which reads dialog._tool_rows) is
@@ -788,6 +800,7 @@ def test_tools_tab_groups_a_large_servers_tools_into_categories(qapp, aida_home:
             )
         }
     )
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog._server_list.setCurrentRow(0)
 
@@ -812,6 +825,7 @@ def test_tools_tab_category_select_all_bulk_disables_and_persists(qapp, aida_hom
     settings.mcp = McpConfig(
         servers={"pyirena": McpServerConfig(name="pyirena", command="/x", disabled_tools=[])}
     )
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     # _refresh_tools_tab only learns about a tool via _live_tool_names,
     # disabled_tools, or confirm_tools — stub the first so every tool
@@ -850,8 +864,10 @@ def test_closing_the_dialog_disconnects_it_from_the_bridge(
     settings.mcp = McpConfig(servers={"mock-mcp": _mock_server_config()})
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")])
     try:
+        save_settings(settings)
         first = McpManagementDialog(settings, bridge, aida_home / "skills")
         first.done(0)  # simulate closing it, same hook QDialog.exec()/close() go through
+        save_settings(settings)
         second = McpManagementDialog(settings, bridge, aida_home / "skills")
 
         popped: list[str] = []
@@ -883,6 +899,7 @@ def test_add_pyirena_explains_the_install_when_nothing_is_found(qapp, aida_home,
     )
 
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog.add_pyirena()
 
@@ -909,6 +926,7 @@ def test_add_pyirena_confirms_before_writing_anything(qapp, aida_home, monkeypat
     )
 
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog.add_pyirena()
 
@@ -934,6 +952,7 @@ def test_add_pyirena_writes_the_server_and_installs_its_skills(qapp, aida_home, 
     )
 
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog.add_pyirena()
 
@@ -957,6 +976,7 @@ def test_add_bernardyn_explains_the_install_when_nothing_is_found(qapp, aida_hom
     )
 
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog.add_bernardyn()
 
@@ -981,6 +1001,7 @@ def test_add_bernardyn_confirms_before_writing_anything(qapp, aida_home, monkeyp
     )
 
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog.add_bernardyn()
 
@@ -1006,6 +1027,7 @@ def test_add_bernardyn_writes_the_server_in_both_groups(qapp, aida_home, monkeyp
     )
 
     settings = load_settings()
+    save_settings(settings)
     dialog = McpManagementDialog(settings, None, aida_home / "skills")
     dialog.add_bernardyn()
 
@@ -1109,3 +1131,20 @@ def test_skills_browser_open_folder_creates_a_missing_folder_first(
     # Path, not a raw string — see the sibling test above.
     assert len(opened) == 1
     assert Path(opened[0]) == skills_dir
+
+
+def test_dialog_keeps_a_server_another_window_saved_before_it_opened(qapp, aida_home: Path):
+    """The dialog starts from mcp.json as saved, not from this window's
+    copy loaded at startup, so its save keeps another window's server."""
+    from aida.config.settings import load_mcp_config, save_mcp_config
+
+    this_window = load_settings()
+    other_window = load_settings()
+    other_window.mcp.servers["theirs"] = McpServerConfig(name="theirs", command="/opt/theirs")
+    save_mcp_config(other_window.mcp)
+
+    dialog = McpManagementDialog(this_window, None, aida_home / "skills")
+    this_window.mcp.servers["mine"] = McpServerConfig(name="mine", command="/opt/mine")
+    assert dialog._save_mcp_config()
+
+    assert set(load_mcp_config().servers) == {"theirs", "mine"}

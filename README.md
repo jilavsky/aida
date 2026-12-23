@@ -126,13 +126,14 @@ in-app scheduler — see [Workflows](https://jilavsky-docs.readthedocs.io/projec
 moving a setup between machines
 ([Moving and sharing](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/moving-and-sharing.html)).
 
-What is still open — manual acceptance checks that need a real beamline, a
-conda-forge decision, full backup/restore — is in [`TODO.md`](TODO.md).
-[`PLAN.md`](PLAN.md) holds the reasoning behind each item, and its §2 the
-things considered and deliberately not committed. What has been delivered,
-and why, is in [`planning/COMPLETED.md`](planning/COMPLETED.md); the
-per-phase checklists are archived in
-[`planning/completed/`](planning/completed/README.md).
+What is still open — manual acceptance checks that need a real beamline,
+follow-ups from the last code review, full backup/restore — is in
+[`TODO.md`](TODO.md). [`PLAN.md`](PLAN.md) holds the reasoning behind each
+item, and its §2 the things considered and deliberately not committed. What
+has been delivered, and why, is in
+[`planning/completed/`](planning/completed/README.md): the narrative record
+[`COMPLETED.md`](planning/completed/COMPLETED.md), the per-phase checklists
+and the closed review rounds.
 
 Released and unreleased changes, version by version, are in
 [`CHANGELOG.md`](CHANGELOG.md).

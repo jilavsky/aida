@@ -119,19 +119,24 @@ def _environment_name(prefix: Path) -> str:
 
 def find_python_environments() -> list[PythonEnvironment]:
     """The Python environments found in the usual places (see the module
-    docstring), AIDA's own first, the rest by name. Each interpreter is
-    listed once."""
+    docstring), AIDA's own first, the rest by name. Each environment is
+    listed once.
+
+    An environment is identified by its folder, not by its interpreter: a
+    venv's ``python`` is a link to the Python it was made from, so with AIDA
+    in a venv made from conda base both would resolve to one executable and
+    one of them would be missing from the list."""
     found: dict[str, PythonEnvironment] = {}
 
-    def add(name: str, path: Path) -> None:
+    def add(name: str, path: Path, prefix: Path) -> None:
         try:
-            key = str(path.resolve())
+            key = str(prefix.resolve())
         except OSError:
-            key = str(path)
+            key = str(prefix)
         found.setdefault(key, PythonEnvironment(name=name, path=str(path)))
 
-    own = Path(sys.executable)
-    add(f"AIDA's own ({_environment_name(Path(sys.prefix))})", own)
+    own_prefix = Path(sys.prefix)
+    add(f"AIDA's own ({_environment_name(own_prefix)})", Path(sys.executable), own_prefix)
     prefixes: list[Path] = []
     for root in _conda_roots():
         prefixes.append(root)
@@ -141,13 +146,13 @@ def find_python_environments() -> list[PythonEnvironment]:
                 prefixes.extend(sorted(child for child in envs.iterdir() if child.is_dir()))
     prefixes.extend(_conda_listed_prefixes())
     prefixes.append(Path.home() / ".venv")
-    others: list[tuple[str, Path]] = []
+    others: list[tuple[str, Path, Path]] = []
     for prefix in prefixes:
         python = _python_in(prefix)
         if python is not None:
-            others.append((_environment_name(prefix), python))
-    for name, python in sorted(others, key=lambda item: item[0].casefold()):
-        add(name, python)
+            others.append((_environment_name(prefix), python, prefix))
+    for name, python, prefix in sorted(others, key=lambda item: item[0].casefold()):
+        add(name, python, prefix)
     return list(found.values())
 
 

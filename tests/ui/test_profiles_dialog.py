@@ -24,6 +24,7 @@ from aida.ui.qt.profiles_dialog import (
     ProfilesDialog,
     ProviderProfileFormDialog,
 )
+from tests.ui._qt_test_utils import save_settings
 
 
 class _InMemoryKeyring(KeyringBackend):
@@ -235,6 +236,7 @@ def test_dialog_lists_configured_provider_profiles(qapp, aida_home):
     settings.providers.profiles["argo-claude"] = ProviderProfile(
         name="argo-claude", kind="anthropic", model="claude-x"
     )
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
     assert dialog._provider_list.count() == 1
     assert "argo-claude" in dialog._provider_list.item(0).text()
@@ -249,6 +251,7 @@ def test_dialog_with_no_profiles_is_empty(qapp, aida_home):
 def test_add_provider_profile_persists_to_settings_and_disk(qapp, aida_home, monkeypatch):
     _use_memory_keyring(monkeypatch)
     settings = load_settings()
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
 
     form = ProviderProfileFormDialog()
@@ -271,6 +274,7 @@ def test_add_provider_profile_persists_to_settings_and_disk(qapp, aida_home, mon
 def test_add_provider_profile_with_secret_value_writes_to_keychain(qapp, aida_home, monkeypatch):
     _use_memory_keyring(monkeypatch)
     settings = load_settings()
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
 
     form = ProviderProfileFormDialog()
@@ -296,6 +300,7 @@ def test_add_provider_profile_survives_a_locked_keyring(qapp, aida_home, monkeyp
     from keyring.errors import KeyringLocked
 
     settings = load_settings()
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
 
     form = ProviderProfileFormDialog()
@@ -325,6 +330,7 @@ def test_add_provider_profile_rejects_a_duplicate_name(qapp, aida_home, monkeypa
     settings.providers.profiles["argo-claude"] = ProviderProfile(
         name="argo-claude", kind="anthropic"
     )
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
 
     form = ProviderProfileFormDialog()
@@ -345,6 +351,7 @@ def test_remove_provider_profile_deletes_it(qapp, aida_home, monkeypatch):
     settings.providers.profiles["argo-claude"] = ProviderProfile(
         name="argo-claude", kind="anthropic"
     )
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
     dialog._provider_list.setCurrentRow(0)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -357,6 +364,7 @@ def test_remove_provider_profile_deletes_it(qapp, aida_home, monkeypatch):
 
 def test_add_embedding_profile_persists(qapp, aida_home, monkeypatch):
     settings = load_settings()
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
 
     form = EmbeddingProfileFormDialog()
@@ -375,6 +383,7 @@ def test_add_embedding_profile_persists(qapp, aida_home, monkeypatch):
 def test_remove_embedding_profile_deletes_it(qapp, aida_home, monkeypatch):
     settings = load_settings()
     settings.providers.embedding_profiles["local-embed"] = EmbeddingProfile(name="local-embed")
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
     dialog._embedding_list.setCurrentRow(0)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -396,6 +405,7 @@ def test_test_provider_calls_bridge_validate(qapp, loop_thread, aida_home):
     bridge = ChatBridge(loop_thread)
     calls = []
     bridge.validate_provider_profile = lambda profile: calls.append(profile.name)
+    save_settings(settings)
     dialog = ProfilesDialog(settings, bridge)
     dialog._provider_list.setCurrentRow(0)
 
@@ -411,6 +421,7 @@ def test_test_embedding_calls_bridge_validate(qapp, loop_thread, aida_home):
     bridge = ChatBridge(loop_thread)
     calls = []
     bridge.validate_embedding_provider_profile = lambda profile: calls.append(profile.name)
+    save_settings(settings)
     dialog = ProfilesDialog(settings, bridge)
     dialog._embedding_list.setCurrentRow(0)
 
@@ -424,6 +435,7 @@ def test_profile_validated_shows_information_dialog_on_success(qapp, aida_home, 
     settings.providers.profiles["argo-claude"] = ProviderProfile(
         name="argo-claude", kind="anthropic"
     )
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
 
     shown = []
@@ -436,6 +448,7 @@ def test_profile_validated_shows_information_dialog_on_success(qapp, aida_home, 
 
 def test_profile_validated_shows_warning_dialog_on_failure(qapp, aida_home, monkeypatch):
     settings = load_settings()
+    save_settings(settings)
     dialog = ProfilesDialog(settings, None)
 
     warned = []
@@ -444,3 +457,22 @@ def test_profile_validated_shows_warning_dialog_on_failure(qapp, aida_home, monk
         "argo-claude", ProfileValidation(name="argo-claude", ok=False, detail="not reachable")
     )
     assert warned == [True]
+
+
+def test_dialog_keeps_a_profile_another_window_saved_before_it_opened(qapp, aida_home):
+    from aida.config.settings import save_providers_config
+
+    this_window = load_settings()
+    other_window = load_settings()
+    other_window.providers.profiles["theirs"] = ProviderProfile(
+        name="theirs", kind="openai_compat", model="m"
+    )
+    save_providers_config(other_window.providers)
+
+    dialog = ProfilesDialog(this_window, None)
+    this_window.providers.profiles["mine"] = ProviderProfile(
+        name="mine", kind="openai_compat", model="m"
+    )
+    assert dialog._save_providers()
+
+    assert {"theirs", "mine"} <= set(load_providers_config().profiles)

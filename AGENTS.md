@@ -12,9 +12,9 @@ PyPI name `aida-workbench`, import package `aida`, CLI `aida`, GUI `aida-gui`.
 
 | Need | Look in |
 |---|---|
-| What is open | `TODO.md`, then `PLAN.md` §1 for the reasoning |
+| What is open | `TODO.md` (the one working list), then `PLAN.md` §1 for the reasoning; larger open topics have their own file in `planning/` |
 | Why AIDA is shaped this way | `planning/DESIGN.md` (§3 layering, §5 safety, §8 dependencies) |
-| What shipped, and why | `CHANGELOG.md`, `planning/COMPLETED.md` |
+| What shipped, and why | `CHANGELOG.md`, `planning/completed/` (`COMPLETED.md` is the narrative record; `README.md` indexes the rest) |
 | User documentation | `docs/`: a Sphinx/MyST site on Read the Docs (`docs/index.md` is the table of contents; sections `getting-started/`, `guides/`, `reference/`; `conf.py` is the family template, edit only its PER-PACKAGE block) |
 | Sample skills (bundled into the wheel) | `skills/` |
 | Where the GUI's Documentation button goes | `src/aida/_docs.py` (`docs_url()`; no Qt) |
@@ -69,7 +69,7 @@ process, Qt object churn has caused rare native crashes.
 - **Engine output.** The engine never prints; startup problems go into
   `StartupNotices` and each frontend shows them.
 - **Comments state the current invariant**, not the history of how a bug was
-  found. History belongs in git and `planning/COMPLETED.md`.
+  found. History belongs in git and `planning/completed/COMPLETED.md`.
 - **Every user-visible change** gets a bullet under `[Unreleased]` in
   `CHANGELOG.md`, and docs in `docs/` are updated in the same change.
 - **Docs pages.** A new page is listed by hand in its section's `index.md`

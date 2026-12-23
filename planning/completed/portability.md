@@ -1,6 +1,7 @@
 # Moving and sharing an AIDA setup
 
-**Status: Tiers 1 and 2 shipped 2026-09-11; Tier 3 open.** Written from a real
+**Status: Tiers 1 and 2 shipped 2026-09-11; Tier 3 open. Moved to
+`planning/completed/` on 2026-12-23.** Written from a real
 need: a setup developed on one machine has to reach a work computer, a
 colleague, and — at the beamline — whichever workstation is free that day.
 Today that is manual file-by-file copying, and it is getting worse as the
@@ -10,7 +11,7 @@ deliverables (a share bundle and a full backup) built on one format. The
 share bundle is now built, and so is selective import — `aida.portability`,
 `aida config export/import`, File → Export/Import Setup… — see §10 for what
 shipped and §9 for the decisions that shaped it. User-facing guide:
-[`docs/guides/moving-and-sharing.md`](../docs/guides/moving-and-sharing.md).
+[`docs/guides/moving-and-sharing.md`](../../docs/guides/moving-and-sharing.md).
 
 Related: `planning/completed/multiuser_plan.md` (the `{user}` axis, already shipped —
 it interacts with path rewriting), `planning/DESIGN.md` §4 (the two-root
@@ -450,7 +451,8 @@ reported unresolvable command into a working one.
 
 ## 12. Still open
 
-Tier 3 only, tracked in PLAN.md §1.6. Two smaller things noticed while
+Tier 3 only, tracked in `TODO.md` §2 (reasoning in `PLAN.md` §1.6). Two
+smaller things noticed while
 building Tier 1 and deliberately left alone:
 
 - `knowledge.yaml` is written mode 0644 while every other config file is

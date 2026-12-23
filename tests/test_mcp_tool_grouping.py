@@ -3,7 +3,7 @@ from __future__ import annotations
 from aida.mcp.tool_grouping import group_tool_names
 
 # The real ~110 tool names pyIrena-mcp registers (pyirena/mcp/server.py),
-# the motivating case for planning/mcp_tool_scaling.md Tier 1. Hardcoded
+# the motivating case for tool categories. Hardcoded
 # rather than imported since pyIrena is a separate, optional dependency —
 # this is a regression fixture, not a live contract check.
 PYIRENA_TOOL_NAMES = [

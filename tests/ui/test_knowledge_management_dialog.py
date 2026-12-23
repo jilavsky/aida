@@ -22,7 +22,7 @@ from aida.config.settings import (
 from aida.knowledge.rag import index as kb_index
 from aida.providers.mock import MockProvider, MockTurn
 from aida.providers.mock_embeddings import MockEmbeddings
-from aida.ui.qt._qt import QMessageBox
+from aida.ui.qt._qt import QMessageBox, QObject, Signal
 from aida.ui.qt.bridge import ChatBridge
 from aida.ui.qt.knowledge_management_dialog import (
     KnowledgeBaseFormDialog,
@@ -30,7 +30,7 @@ from aida.ui.qt.knowledge_management_dialog import (
 )
 from aida.ui.qt.main_window import MainWindow
 from aida.ui.qt.retrieval_widget import RetrievalRow
-from tests.ui._qt_test_utils import pump_until
+from tests.ui._qt_test_utils import pump_until, save_settings
 
 
 def _settings_with_profile(name: str = "mock-profile") -> Settings:
@@ -69,6 +69,7 @@ def test_dialog_with_no_bridge_shows_configured_knowledge_bases(qapp, aida_home:
             "usaxs-docs": KnowledgeBaseConfig(name="usaxs-docs", embedding_profile="embed-profile")
         }
     )
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
     assert dialog._kb_list.count() == 1
     assert "usaxs-docs" in dialog._kb_list.item(0).text()
@@ -87,6 +88,7 @@ def test_add_knowledge_base_persists_to_settings_and_disk(qapp, aida_home: Path)
     from aida.config.settings import load_knowledge_config
 
     settings = _settings_with_embedding_profile()
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
 
     form = KnowledgeBaseFormDialog(embedding_profile_names=["embed-profile"])
@@ -122,6 +124,7 @@ def test_edit_knowledge_base_via_dialog_action(qapp, aida_home: Path):
             )
         }
     )
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
     dialog._kb_list.setCurrentRow(0)
 
@@ -154,6 +157,7 @@ def test_remove_knowledge_base_yes_deletes_config_and_index_file(
     )
     index_path = knowledge_db_path("usaxs-docs")
     kb_index.connect(index_path).close()
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
     dialog._kb_list.setCurrentRow(0)
 
@@ -179,6 +183,7 @@ def test_remove_knowledge_base_no_removes_config_but_keeps_index_file(
     )
     index_path = knowledge_db_path("usaxs-docs")
     kb_index.connect(index_path).close()
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
     dialog._kb_list.setCurrentRow(0)
 
@@ -197,6 +202,7 @@ def test_remove_knowledge_base_cancelled_keeps_it(qapp, aida_home: Path, monkeyp
             "usaxs-docs": KnowledgeBaseConfig(name="usaxs-docs", embedding_profile="embed-profile")
         }
     )
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
     dialog._kb_list.setCurrentRow(0)
 
@@ -214,6 +220,7 @@ def test_add_without_any_embedding_profile_configured_offers_to_open_providers_d
     — by offering to open the new Providers… dialog right here. Declining
     (answer=No) behaves like the old bare warning: nothing added."""
     settings = load_settings()  # no embedding_profiles configured at all
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
 
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
@@ -226,6 +233,7 @@ def test_add_without_any_embedding_profile_opens_providers_dialog_on_yes(
     qapp, aida_home: Path, monkeypatch
 ):
     settings = load_settings()  # no embedding_profiles configured at all
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, None)
 
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -289,6 +297,7 @@ def test_rebuild_ingests_the_corpus_and_updates_the_list(
         }
     )
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch)
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, bridge)
     try:
         dialog._kb_list.setCurrentRow(0)
@@ -342,6 +351,7 @@ def test_a_second_click_while_a_build_runs_starts_no_second_build(
         }
     )
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch)
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, bridge)
     try:
         dialog._kb_list.setCurrentRow(0)
@@ -370,6 +380,7 @@ def test_rebuild_with_unbuildable_embedding_profile_reports_failure(
         }
     )
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch)
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, bridge)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
     try:
@@ -403,6 +414,7 @@ def test_rebuild_with_a_missing_source_folder_warns_instead_of_silently_no_oping
         }
     )
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch)
+    save_settings(settings)
     dialog = KnowledgeManagementDialog(settings, bridge)
     warned = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(True))
@@ -436,8 +448,10 @@ def test_closing_the_dialog_disconnects_it_from_the_bridge(
     )
     bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch)
     try:
+        save_settings(settings)
         first = KnowledgeManagementDialog(settings, bridge)
         first.done(0)  # simulate closing it, same hook QDialog.exec()/close() go through
+        save_settings(settings)
         second = KnowledgeManagementDialog(settings, bridge)
 
         second._kb_list.setCurrentRow(0)
@@ -497,6 +511,8 @@ def test_full_workflow_rebuild_then_chat_turn_shows_retrieval_row(
             "session must have resolved the workspace's KB"
         )
 
+        save_settings(settings)
+
         dialog = KnowledgeManagementDialog(settings, window.bridge)
         dialog._kb_list.setCurrentRow(0)
         dialog._on_rebuild()
@@ -544,3 +560,85 @@ def test_lowering_the_chunk_size_pulls_the_overlap_down_with_it(qapp):
 
     assert dialog._chunk_overlap_spin.value() <= 499
     assert dialog.result_config().chunk_overlap < dialog.result_config().chunk_size
+
+
+def test_dialog_keeps_a_knowledge_base_another_window_saved_before_it_opened(qapp, aida_home: Path):
+    from aida.config.settings import load_knowledge_config, save_knowledge_config
+
+    this_window = load_settings()
+    other_window = load_settings()
+    other_window.knowledge.knowledge_bases["theirs"] = KnowledgeBaseConfig(name="theirs")
+    save_knowledge_config(other_window.knowledge)
+
+    dialog = KnowledgeManagementDialog(this_window, None)
+    this_window.knowledge.knowledge_bases["mine"] = KnowledgeBaseConfig(name="mine")
+    assert dialog._save_knowledge_config()
+
+    assert set(load_knowledge_config().knowledge_bases) == {"theirs", "mine"}
+
+
+class _StubKbBridge(QObject):
+    """Just the knowledge-base build surface of ``ChatBridge``."""
+
+    kb_ingest_finished = Signal(str, object)
+    kb_ingest_failed = Signal(str, str)
+    kb_ingest_progress = Signal(str, int, int)
+    kb_ingest_cancelled = Signal(str, int, int)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started: list[str] = []
+        self.cancelled: list[str] = []
+
+    def rebuild_knowledge_base(self, kb, profile) -> bool:
+        self.started.append(kb.name)
+        return True
+
+    update_knowledge_base = rebuild_knowledge_base
+
+    def cancel_knowledge_build(self, name: str) -> bool:
+        self.cancelled.append(name)
+        return True
+
+
+def _dialog_with_two_kbs(aida_home: Path):
+    settings = _settings_with_embedding_profile()
+    settings.knowledge = KnowledgeConfig(
+        knowledge_bases={
+            name: KnowledgeBaseConfig(name=name, embedding_profile="embed-profile")
+            for name in ("alpha", "beta")
+        }
+    )
+    save_settings(settings)
+    bridge = _StubKbBridge()
+    dialog = KnowledgeManagementDialog(settings, bridge)
+    dialog._kb_list.setCurrentRow(1)  # beta
+    return dialog, bridge
+
+
+def test_progress_of_another_knowledge_base_is_not_shown_as_this_build(qapp, aida_home: Path):
+    dialog, bridge = _dialog_with_two_kbs(aida_home)
+    dialog._on_update()
+    assert bridge.started == ["beta"]
+
+    bridge.kb_ingest_progress.emit("alpha", 3, 9)  # built from the main window's panel
+    assert "3 of 9" not in dialog._status_label.text()
+    bridge.kb_ingest_failed.emit("alpha", "boom")
+    assert "FAILED" not in dialog._status_label.text()
+
+    bridge.kb_ingest_progress.emit("beta", 2, 5)
+    assert dialog._status_label.text() == "Updating 'beta'… 2 of 5 files"
+
+
+def test_cancel_stops_this_dialogs_build(qapp, aida_home: Path):
+    dialog, bridge = _dialog_with_two_kbs(aida_home)
+    assert dialog._cancel_button.isHidden()
+    dialog._on_rebuild()
+    assert not dialog._cancel_button.isHidden()
+
+    dialog._cancel_button.click()
+    assert bridge.cancelled == ["beta"]
+    bridge.kb_ingest_cancelled.emit("beta", 1, 4)
+
+    assert "cancelled after 1 of 4 files" in dialog._status_label.text()
+    assert dialog._cancel_button.isHidden()

@@ -32,8 +32,14 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
-from aida.ui.qt.forms import fill_safety_mode_combo, safety_mode_of, select_safety_mode
+from aida.ui.qt.forms import (
+    confirm_broad_patterns,
+    fill_safety_mode_combo,
+    safety_mode_of,
+    select_safety_mode,
+)
 from aida.ui.qt.python_field import PythonInterpreterField
+from aida.workspace.command_allowlist import broad_pattern_warnings
 
 #: The safety mode in the collapsed section's one-line summary.
 SAFETY_MODE_SHORT = {"confirm": "asks before changes", "relaxed": "relaxed, no asking"}
@@ -69,6 +75,9 @@ class SecurityPanel(QGroupBox):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Security", parent)
         self._patterns: list[str] = []
+        # A broad pattern typed into the list is asked about once its editor
+        # has closed; edits reported meanwhile wait for that answer.
+        self._asking_about_patterns = False
         self._interpreter = ""
         self._unsaved = False
 
@@ -334,17 +343,51 @@ class SecurityPanel(QGroupBox):
         return None
 
     def _on_command_edited(self, _item: QListWidgetItem) -> None:
+        if self._asking_about_patterns:
+            return
         rows = self._rows()
         if rows != self._patterns:
-            self._patterns = rows
-            self._remove_command_button.setEnabled(bool(rows))
-            self.command_allowlist_changed.emit(list(rows))
+            if broad_pattern_warnings(rows, self._patterns):
+                # Not applied until the user answers: a broad pattern would
+                # let the running chat run commands unasked meanwhile.
+                self._asking_about_patterns = True
+                QTimer.singleShot(0, self._confirm_edited_rows)
+                return
+            self._apply_rows(rows)
         if self._command_list.state() != QAbstractItemView.State.EditingState:
             self._tidy_command_rows()
 
+    def _confirm_edited_rows(self) -> None:
+        """Ask about the broad patterns typed into the list; a refused one
+        is dropped from it, the other edits are kept."""
+        if self._command_list.state() == QAbstractItemView.State.EditingState:
+            QTimer.singleShot(50, self._confirm_edited_rows)
+            return
+        rows = self._rows()
+        try:
+            if not confirm_broad_patterns(self, rows, self._patterns):
+                rows = [
+                    row
+                    for row in rows
+                    if row in self._patterns or not broad_pattern_warnings([row], [])
+                ]
+        finally:
+            self._asking_about_patterns = False
+        if rows != self._patterns:
+            self._apply_rows(rows)
+        self._tidy_command_rows()
+
+    def _apply_rows(self, rows: list[str]) -> None:
+        self._patterns = rows
+        self._remove_command_button.setEnabled(bool(rows))
+        self.command_allowlist_changed.emit(list(rows))
+
     def _tidy_command_rows(self) -> None:
         """Show one row per allowed pattern: drop blank rows and duplicates
-        an edit left behind. Waits while a row is being edited."""
+        an edit left behind. Waits while a row is being edited or a typed
+        pattern is being asked about."""
+        if self._asking_about_patterns:
+            return
         if self._command_list.state() == QAbstractItemView.State.EditingState:
             return
         shown = [self._command_list.item(row).text() for row in range(self._command_list.count())]

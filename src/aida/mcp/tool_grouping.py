@@ -1,8 +1,8 @@
 """Group a server's tool names into categories for the Tools tab.
 
-planning/mcp_tool_scaling.md (Tier 1): pyIrena-mcp alone can expose ~110
-tools, and curating `McpServerConfig.disabled_tools` one checkbox per tool
-in `McpManagementDialog`'s Tools tab doesn't scale past a handful.
+pyIrena-mcp alone can expose ~110 tools, and curating
+`McpServerConfig.disabled_tools` one checkbox per tool in
+`McpManagementDialog`'s Tools tab doesn't scale past a handful.
 
 This is a *generic* longest-common-prefix-then-bucket algorithm over each
 name's `_`-separated tokens, not a `pyirena_ctrl_` regex — it produces

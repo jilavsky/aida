@@ -89,10 +89,15 @@ At the right-hand end, separated from the rest:
   with the first. It starts a new AIDA process using the same Python
   environment, so you do not need a terminal to start `aida-gui` again. The
   new window opens at 75% of the screen size near its top-left corner, and
-  closing it never changes the first window's saved size or position. Both
-  windows share one `~/.aida`: conversations started in one appear in the
-  other's sidebar, and AIDA's database and config files are safe to use
-  from two copies at once.
+  neither closing it nor dragging its columns changes the first window's
+  saved size, position or column widths. Both windows share one `~/.aida`:
+  conversations started in one appear in the other's sidebar, and AIDA's
+  database and config files are safe to use from two copies at once. Each
+  **Configure** dialog starts from the files as saved, so it shows what the
+  other window saved, and saves only what you change in it. One exception:
+  notes, quick tasks and skills of a workspace open in both windows are
+  saved whole, so the window that saves last wins. Type a workspace's notes
+  in one window at a time.
 - **File → Open Config / Records / Scratch / Skills Folder** — opens each
   of AIDA's own folders in the system file browser, so you never have to
   hunt for them. The config, scratch and skills folders live under

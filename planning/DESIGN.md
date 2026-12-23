@@ -439,7 +439,7 @@ demonstrated need.
 |---|---|---|
 | LLM SDKs | `openai`, `anthropic` | both already in pyIrena's gui extra |
 | MCP | official `mcp` Python SDK | client side; version-range chosen for coexistence with `pyirena[mcp]` in one env |
-| GUI | `PySide6` (extra: `gui`) | via `_qt.py` shim |
+| GUI | `PySide6` (extra: `gui`) | via `_qt.py` shim; version pin identical to `pyirena[gui]`'s (below) |
 | Persistence | `sqlite3` stdlib | no ORM |
 | Config | `PyYAML` + std `json` | |
 | Secrets | `keyring` | env-var fallback |
@@ -449,6 +449,13 @@ demonstrated need.
 | RAG (Phase 8) | **Decided:** plain SQLite (own schema, own file per knowledge base) + pure-Python cosine similarity — no vector DB. *2026-11-11:* vectors cached and normalised per chat; NumPy used if importable, never required. Realistic corpora here (instrument docs, one Obsidian vault) are hundreds to low thousands of chunks; brute-force ranking is tens of milliseconds at that scale, so `sqlite-vec`/ChromaDB add a second persistence engine for no measured benefit. See `planning/completed/phase08_rag.md`. | LlamaIndex only if the minimal path proves insufficient at real corpus sizes |
 | Agent scripts | `numpy`, `matplotlib`, `h5py` (extra: `science`) | Not imported by AIDA; installed for `run_python_script` and skill scripts in AIDA's own Python. The conda `environment.yml` includes them. |
 | Code editor (Phase 9) | Qt plain-text editor + syntax highlighting; consider `QScintilla` only if needed | |
+
+**The PySide6 pin mirrors pyIrena's, always.** Both packages often go into
+one environment, and pip resolving them one after the other sees only the
+requirement it was asked for, so a looser pin here could pick a release
+pyIrena excludes for a real reason. When pyIrena's `gui` extra changes its
+PySide6 pin, change AIDA's `gui` extra the same way. Nothing enforces this;
+the reasoning is also next to the pin in `pyproject.toml`.
 
 pyIrena is **not** an import dependency — AIDA talks to it only through
 `pyirena-mcp` (stdio subprocess, which may live in its own conda env; the `command`
@@ -464,8 +471,11 @@ shared).
   `aida-workbench` on PyPI (bare `aida` was auto-blocked — see Section 2
   changelog, 2026-08-18). Import name stays `aida`.
 - Phase 10: real PyPI releases (following pyIrena's publish workflow pattern:
-  version in `pyproject.toml` authoritative, tag-checked), conda-forge feedstock
-  considered after PyPI is stable.
+  version in `pyproject.toml` authoritative, tag-checked). A conda-forge
+  feedstock (AIDA as a conda package, `conda install -c conda-forge
+  aida-workbench`) was considered and **not pursued** (2026-12-23): users
+  install from PyPI into conda-forge environments without problems.
+  Revisit only if a user needs AIDA installable by conda alone.
 - Native app bundles (PyInstaller/Briefcase) are a Phase 10 *investigation*, not a
   commitment — `pip install aida-workbench[gui]` + `aida-gui` entry point is
   acceptable for the target audience (they already install pyIrena this way).

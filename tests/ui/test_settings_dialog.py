@@ -557,3 +557,19 @@ def test_page_test_dialog_shows_figures_in_their_tab_and_in_the_preview(qapp, tm
     assert paragraphs == ["# Results", "![fig-1](fig-1)", "Figure 3. I(q).", "![fig-2](fig-2)"]
     assert dialog.markdown() == markdown  # the raw tab is left as returned
     dialog.close()
+
+
+def test_settings_asks_before_saving_a_broad_typed_pattern(qapp, monkeypatch) -> None:
+    from aida.config.settings import AppConfig
+    from aida.ui.qt._qt import QDialog, QMessageBox
+    from aida.ui.qt.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(AppConfig(command_allowlist=["git status"]), {})
+    asked: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: asked.append(box.text()) or QMessageBox.StandardButton.No
+    )
+    dialog._command_allowlist_edit.setPlainText("git status\nsed *")
+    dialog._on_accept()
+    assert len(asked) == 1 and "'sed *'" in asked[0]
+    assert dialog.result() != QDialog.DialogCode.Accepted

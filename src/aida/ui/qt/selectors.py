@@ -41,6 +41,7 @@ from aida.ui.qt._qt import (
     Signal,
 )
 from aida.ui.qt.elided_label import ElidedLabel
+from aida.ui.qt.path_list import native_path
 
 NO_WORKSPACE_LABEL = "(no workspace)"
 
@@ -542,7 +543,7 @@ class FolderDisplay(QGroupBox):
 
     def _on_add_source_folder(self) -> None:
         start = self._source_folders[-1] if self._source_folders else ""
-        folder = QFileDialog.getExistingDirectory(self, "Add Source Folder", start)
+        folder = native_path(QFileDialog.getExistingDirectory(self, "Add Source Folder", start))
         if folder:
             self.add_source_folders([folder])
 
@@ -554,8 +555,10 @@ class FolderDisplay(QGroupBox):
         self.source_folders_changed.emit(list(self._source_folders))
 
     def _on_change_target_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(
-            self, "Change Target Folder", self._target_folder or ""
+        folder = native_path(
+            QFileDialog.getExistingDirectory(
+                self, "Change Target Folder", self._target_folder or ""
+            )
         )
         if not folder:
             return
@@ -580,7 +583,7 @@ class FolderDisplay(QGroupBox):
 def _dropped_folders(mime) -> list[str]:
     if not mime.hasUrls():
         return []
-    paths = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+    paths = [native_path(url.toLocalFile()) for url in mime.urls() if url.isLocalFile()]
     return [path for path in paths if Path(path).is_dir()]
 
 

@@ -17,6 +17,7 @@ from aida.ui.qt._qt import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    Qt,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -106,6 +107,9 @@ class ToolCallRow(QFrame):
         # longest unbreakable token, so it wraps to fit whatever width the
         # window actually has instead of demanding more.
         self._summary_label.setWordWrap(True)
+        # The summary holds the model's arguments; as HTML a tag in them
+        # could hide the rest.
+        self._summary_label.setTextFormat(Qt.TextFormat.PlainText)
         header.addWidget(self._summary_label, stretch=1)
         self._toggle_button = QPushButton("Details", self)
         self._toggle_button.clicked.connect(self.toggle_expanded)

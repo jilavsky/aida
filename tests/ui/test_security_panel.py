@@ -205,3 +205,59 @@ def test_test_button_reports_version_and_pyirena(qapp, monkeypatch) -> None:
     panel._python_field.test_button.click()
     label = panel._python_field.result_label
     assert pump_until(qapp, lambda: label.text() == "Python 3.12.4 · pyIrena 1.3.1")
+
+
+def _type_command(qapp, panel: SecurityPanel, text: str) -> None:
+    from tests.ui._qt_test_utils import pump_until
+
+    panel._on_add_command()
+    row = panel._command_list.item(panel._command_list.count() - 1)
+    # Add opened an editor on the new row; typing ends by closing it.
+    panel._command_list.closePersistentEditor(row)
+    row.setText(text)
+    pump_until(qapp, lambda: not panel._asking_about_patterns, timeout=2.0)
+
+
+def test_a_typed_broad_pattern_is_asked_about_and_dropped_on_no(qapp, monkeypatch) -> None:
+    from aida.ui.qt._qt import QMessageBox
+
+    panel = _panel()
+    lists = _record(panel.command_allowlist_changed)
+    asked: list[str] = []
+
+    def answer_no(box):
+        asked.append(box.text())
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "exec", answer_no)
+    _type_command(qapp, panel, "curl *")
+
+    assert len(asked) == 1 and "'curl *'" in asked[0]
+    assert lists == []
+    assert panel.command_allowlist == ["git status"]
+    texts = [panel._command_list.item(i).text() for i in range(panel._command_list.count())]
+    assert texts == ["git status"]
+
+
+def test_a_typed_broad_pattern_is_kept_on_yes(qapp, monkeypatch) -> None:
+    from aida.ui.qt._qt import QMessageBox
+
+    panel = _panel()
+    lists = _record(panel.command_allowlist_changed)
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: QMessageBox.StandardButton.Yes)
+    _type_command(qapp, panel, "git *")
+
+    assert lists == [["git status", "git *"]]
+
+
+def test_a_narrow_typed_pattern_is_not_asked_about(qapp, monkeypatch) -> None:
+    from aida.ui.qt._qt import QMessageBox
+
+    panel = _panel()
+    lists = _record(panel.command_allowlist_changed)
+    asked: list = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box) or 0)
+    _type_command(qapp, panel, "git log *")
+
+    assert asked == []
+    assert lists == [["git status", "git log *"]]

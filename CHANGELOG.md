@@ -7,7 +7,7 @@ beta cycle leading up to a release (as `0.1.0b1`–`0.1.0b7` did for `0.1.0`).
 See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for where 1.0 stands and what is still open.
 
 This file is the terse, dated "what changed and for whom," by release. Two
-other files are easy to confuse it with: [`planning/COMPLETED.md`](https://github.com/jilavsky/aida/blob/main/planning/COMPLETED.md)
+other files are easy to confuse it with: [`planning/completed/COMPLETED.md`](https://github.com/jilavsky/aida/blob/main/planning/completed/COMPLETED.md)
 holds the fuller design rationale behind shipped work, in narrative form, not
 tied to a version number; [`planning/DESIGN.md`](https://github.com/jilavsky/aida/blob/main/planning/DESIGN.md) §2 has
 its own "Changelog" — dated amendments to the *design document itself* (a
@@ -15,6 +15,24 @@ decision revised), unrelated to what shipped when. Entries below link to
 `COMPLETED.md` where useful; [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) tracks what's still open.
 
 ## [Unreleased]
+
+### Changed
+
+- **More command patterns ask before they are allowed, wherever they are typed.** Always Allow… now suggests the exact command, and `program *` warns, also for programs that run other programs or write any file their arguments name (`awk`, `sqlite3`, `make`, `sed`, `curl`, `wget`, `cp`, `ln`, `tar`, `unzip`, `npm run`, `docker run`) and for subcommands that change an environment or a repository (`pip install`, `conda install`, `git config`, `git branch`, `git stash`). The same warning now appears for a pattern typed in the Security section, the workspace editor or Settings, not only in Always Allow…. The safety page now states that an allowed command's arguments are not checked against the allowed folders (`cat *` reads any file). See [Safety and permissions](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/reference/safety-and-permissions.html).
+- **The source distribution leaves out the planning notes, talk material and local agent settings**, which made up most of its size.
+
+### Fixed
+
+- **A configuration dialog no longer undoes what another AIDA window saved.** Workspaces…, MCP Servers…, Providers…, Knowledge Bases… and Schedules… now start from the files as saved when they open, not from the copy this window loaded at startup; Workspaces… writes only the fields you changed, and Remove deletes just that workspace. Settings saves only the fields changed in it, keeps another window's additions to the allowed folders and commands, and is no longer refused as "changed by another AIDA window" when this window saved its own last workspace meanwhile. Before, a workspace switched to `confirm` in one window could go back to `relaxed` after an edit in the other. See [GUI overview](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/getting-started/gui-overview.html).
+- **A confirmation shows the tool's arguments exactly as sent.** The text was rendered as HTML, so an argument holding a tag (from a document or web page the model read) could hide the rest, for example the PV name and value of an instrument write. Tool names on the MCP Tools tab, the collapsed tool-call rows, error and startup banners, and MCP, provider and folder messages are shown as plain text too.
+- **Quitting AIDA ends a running script and everything it started.** The script used to keep running after the window closed, with nothing in AIDA able to stop it.
+- **Update or Rebuild no longer empties a knowledge base when the embedding endpoint is down.** After a change of embedding profile, model or chunk settings, AIDA now embeds one test text before clearing the index; if the endpoint does not answer, the build fails and the index is left as it was. See [Knowledge bases](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/knowledge-bases.html).
+- **The Knowledge Bases… dialog shows only the progress of the build it started, and has a Cancel button.** A build started from the main window's panel no longer shows its count under the dialog's "Updating …" line.
+- **The Folders and Security sections are disabled while a new chat starts**, so an edit made then is not silently replaced by the workspace's saved values when the chat is ready.
+- **The Python environments menu lists both conda base and a venv made from it.** A venv's `python` links to the Python it was made from, and the two were taken for one environment.
+- **File → New Window no longer imports modules from the current folder**, where a file such as `yaml.py` in a data folder replaced the real module.
+- **Dragging a column in a New Window no longer changes the first window's saved column widths**, as closing it already did not.
+- **On Windows, a folder added by dropping it or with Add Folder… / Browse is saved with backslashes** (`C:\data`), like a typed one. Qt hands these paths back with `/`, so the same folder could be listed twice and did not match the one saved in a workspace.
 
 ## [1.1.4] - 2026-12-23
 
@@ -323,7 +341,7 @@ database or bundle format changes from 1.1.0; files from 1.1.0 load unchanged.
 Repeating workflow steps for long unattended batch jobs, provider retries
 for a busy Argo proxy, skills that carry their own scripts, much faster
 knowledge-base retrieval, and the fixes from the November 2026 code review
-(recorded in [`planning/COMPLETED.md`](https://github.com/jilavsky/aida/blob/main/planning/COMPLETED.md) §13). Config
+(recorded in [`planning/completed/COMPLETED.md`](https://github.com/jilavsky/aida/blob/main/planning/completed/COMPLETED.md) §13). Config
 files, databases and bundles from 1.0.x load unchanged, and neither
 database schema changes.
 
@@ -530,7 +548,7 @@ feature left. What that review found, and what is still open (manual
 acceptance checks that need a real beamline, a conda-forge decision, full
 backup and restore), is in [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md). The six weeks of work
 between 0.1.0b1 and here are written up in
-[`planning/COMPLETED.md`](https://github.com/jilavsky/aida/blob/main/planning/COMPLETED.md) §12.
+[`planning/completed/COMPLETED.md`](https://github.com/jilavsky/aida/blob/main/planning/completed/COMPLETED.md) §12.
 
 ### Added
 
@@ -894,7 +912,7 @@ buries the conversation it belongs to.
   a bundle *cannot* carry and this machine does not have: missing conda
   envs, unreachable folders, secrets to set. See
   [`docs/guides/moving-and-sharing.md`](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/moving-and-sharing.html) and
-  [`planning/portability.md`](https://github.com/jilavsky/aida/blob/main/planning/portability.md).
+  [`planning/completed/portability.md`](https://github.com/jilavsky/aida/blob/main/planning/completed/portability.md).
 
 - **`edit_file`: the agent can now change part of a file instead of
   rewriting all of it.** Until now the only way to modify a file was
@@ -1540,12 +1558,12 @@ nothing behaves as 0.1.0b3 did.
   automatic + manual (`/compact`, **Compact Conversation**) conversation
   summarization when a session runs low on context. See
   [`docs/reference/context-and-limits.md`](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/reference/context-and-limits.html) and
-  `planning/COMPLETED.md` §6.
+  `planning/completed/COMPLETED.md` §6.
 - One-click pyIrena MCP setup: `aida mcp add-pyirena` / `aida mcp
   find-pyirena` and an **Add pyIrena…** button in the MCP management
   dialog, which detect an installed `pyirena-mcp`, write its server
   config, and install the matching bundled skills. See
-  [`docs/guides/pyirena.md`](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/pyirena.html) and `planning/COMPLETED.md` §4.
+  [`docs/guides/pyirena.md`](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/pyirena.html) and `planning/completed/COMPLETED.md` §4.
 - Estimated tool count per MCP group in the Groups dialog, summed over
   each group's running member servers.
 - `{{image:ARTIFACT_ID}}` placeholder support in `write_markdown_report`
@@ -1570,7 +1588,7 @@ nothing behaves as 0.1.0b3 did.
   an empty reply instead of the text that had already arrived; MCP
   subprocesses leaking on a startup error path other than the one that
   was handled; source folders on an unmounted share being fabricated as
-  empty local directories. See `planning/COMPLETED.md` §3.
+  empty local directories. See `planning/completed/COMPLETED.md` §3.
 
 ## [0.1.0b1] - 2026-08-28
 
@@ -1578,7 +1596,7 @@ Initial public beta. Phases 1-9 of `PLAN.md`: config and diagnostics, the
 provider layer and agent loop, MCP with typed artifacts, persistence and
 workspaces, the PySide6 GUI, documents and the safety model, MCP
 management UI, RAG, and coding/scripting. See the README's "What it does"
-for the feature summary as of this release, and `planning/COMPLETED.md`
+for the feature summary as of this release, and `planning/completed/COMPLETED.md`
 §§1-2 for the full build history behind it.
 
 ## [0.0.1] - 2026-08-18

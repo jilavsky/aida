@@ -123,10 +123,12 @@ class CommandAllowlist:
 _SUBCOMMAND_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
 
 #: Programs whose arguments decide everything they do: shells and
-#: interpreters (``bash -c``, ``python x.py``), programs that run another
-#: program (``sudo``, ``env``, ``xargs``), and programs that delete or
-#: overwrite (``rm``, ``find -delete``). ``program *`` would allow anything
-#: at all, so for these the exact command is suggested.
+#: interpreters (``bash -c``, ``python x.py``, ``awk 'BEGIN{system(...)}'``),
+#: programs that run another program (``sudo``, ``env``, ``xargs``,
+#: ``make``), and programs that delete, write or overwrite any file their
+#: arguments name (``rm``, ``find -delete``, ``sed -i``, ``curl -o``,
+#: ``cp``, ``tar xf``). ``program *`` would allow almost anything, so for
+#: these the exact command is suggested.
 _ARGUMENTS_DECIDE_PROGRAMS = frozenset(
     {
         # shells
@@ -135,18 +137,24 @@ _ARGUMENTS_DECIDE_PROGRAMS = frozenset(
         # interpreters
         "python", "pythonw", "py", "ipython", "perl", "ruby", "node", "deno",
         "rscript", "julia", "osascript", "php", "lua", "tclsh", "wish",
+        "awk", "gawk", "mawk", "nawk", "sqlite",
         # programs that run other programs
         "sudo", "su", "doas", "env", "xargs", "nohup", "nice", "time", "timeout",
         "exec", "watch", "parallel", "ssh", "open", "start", "npx", "uvx", "pipx",
+        "make", "gmake", "ninja",
         # programs that delete, move or overwrite
         "rm", "rmdir", "del", "erase", "rd", "mv", "move", "dd", "shred", "truncate",
         "chmod", "chown", "chgrp", "find", "kill", "killall", "pkill", "taskkill",
         "rsync", "mkfs", "format", "diskutil", "shutdown", "reboot",
+        # programs that write or overwrite whatever file their arguments name
+        "sed", "gsed", "curl", "wget", "ln", "cp", "copy", "xcopy", "robocopy",
+        "scp", "install", "tee", "unzip", "tar", "7z", "patch",
     }
 )  # fmt: skip
 
-#: ``program subcommand`` pairs that run or delete what their arguments name
-#: (``conda run python x.py``, ``git clean -fdx``): exact command, as above.
+#: ``program subcommand`` pairs that run, delete or change what their
+#: arguments name (``conda run python x.py``, ``git clean -fdx``,
+#: ``docker run``, ``pip install``, ``git config``): exact command, as above.
 _ARGUMENTS_DECIDE_SUBCOMMANDS = frozenset(
     {
         ("conda", "run"), ("mamba", "run"), ("micromamba", "run"), ("uv", "run"),
@@ -154,6 +162,16 @@ _ARGUMENTS_DECIDE_SUBCOMMANDS = frozenset(
         ("npm", "exec"), ("pnpm", "exec"), ("yarn", "exec"), ("conda", "remove"),
         ("git", "clean"), ("git", "reset"), ("git", "rm"), ("git", "restore"),
         ("git", "checkout"), ("git", "push"),
+        # run another program
+        ("npm", "run"), ("pnpm", "run"), ("yarn", "run"), ("docker", "run"),
+        ("docker", "exec"), ("podman", "run"), ("podman", "exec"),
+        # change an environment
+        ("pip", "install"), ("pip", "uninstall"), ("conda", "install"),
+        ("conda", "update"), ("conda", "create"), ("mamba", "install"),
+        ("mamba", "update"), ("mamba", "remove"), ("micromamba", "install"),
+        ("micromamba", "remove"), ("npm", "install"), ("uv", "pip"), ("uv", "add"),
+        # change or delete in git
+        ("git", "config"), ("git", "branch"), ("git", "stash"),
     }
 )  # fmt: skip
 
@@ -219,10 +237,10 @@ def wildcard_pattern_warning(pattern: str) -> str | None:
     """Why ``pattern`` would allow far more than it seems to, or ``None``.
 
     A pattern ending in ``*`` for a shell, an interpreter, a program that
-    runs other programs or one that deletes (``python *``, ``bash *``,
-    ``rm *``, ``conda run *``) lets the agent run anything at all without
-    asking; so does a bare ``*``. The GUI shows this before saving such a
-    pattern.
+    runs other programs or one that deletes or writes files (``python *``,
+    ``bash *``, ``rm *``, ``curl *``, ``conda run *``) lets the agent run
+    almost anything without asking; so does a bare ``*``. The GUI shows
+    this before saving such a pattern, wherever it is typed.
     """
     try:
         tokens = split_command(pattern)
@@ -237,8 +255,8 @@ def wildcard_pattern_warning(pattern: str) -> str | None:
     if _arguments_decide(prefix):
         return (
             f"{pattern!r} allows {shown} with any arguments. For this program the arguments "
-            "decide what runs or what is deleted, so it lets the agent do almost anything "
-            "without asking."
+            "decide what runs, or which files are written or deleted, so it lets the agent "
+            "do almost anything without asking."
         )
     if len(prefix) == 1:
         program = _program_name(prefix[0])
@@ -247,9 +265,24 @@ def wildcard_pattern_warning(pattern: str) -> str | None:
             listed = ", ".join(f"{shown} {sub}" for sub in risky)
             return (
                 f"{pattern!r} allows every {shown} subcommand, including {listed}, which "
-                "run, delete or publish whatever their arguments name."
+                "run, change, delete or publish whatever their arguments name."
             )
     return None
+
+
+def broad_pattern_warnings(patterns: list[str], already_allowed: list[str]) -> list[str]:
+    """``wildcard_pattern_warning`` for each pattern in ``patterns`` that is
+    not in ``already_allowed``: what a newly typed list of allowed commands
+    would let run without asking, for the GUI to ask about before saving."""
+    known = set(already_allowed)
+    warnings = []
+    for pattern in dict.fromkeys(patterns):
+        if pattern in known:
+            continue
+        warning = wildcard_pattern_warning(pattern)
+        if warning is not None:
+            warnings.append(warning)
+    return warnings
 
 
 def _quote(token: str) -> str:
@@ -264,4 +297,10 @@ def _quote(token: str) -> str:
     return f'"{token}"'
 
 
-__all__ = ["CommandAllowlist", "split_command", "suggest_pattern", "wildcard_pattern_warning"]
+__all__ = [
+    "CommandAllowlist",
+    "broad_pattern_warnings",
+    "split_command",
+    "suggest_pattern",
+    "wildcard_pattern_warning",
+]

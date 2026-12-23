@@ -7,17 +7,17 @@ open work only.
 
 Sections 1–11 were written as the work landed, and are dated as they were
 written; §12 brings the record up to 1.0.0. What is still open is in
-[`../TODO.md`](../TODO.md).
+[`../TODO.md`](../../TODO.md).
 
 Where to look for detail:
 
 | Document | What it holds |
 |---|---|
-| [`DESIGN.md`](DESIGN.md) | The enduring design: objective, decisions table, architecture + hard rules, config model, safety model, documents, testing philosophy, dependency policy, distribution. Formerly `PLAN.md` §§1–9. |
-| [`completed/`](completed/README.md) | Every planning document for work that is delivered, indexed — the ten per-phase checklists, the design notes behind shipped features, and the closed review rounds. Moved there 2026-10-16. |
-| `completed/phase01…phase10_*.md` | The original per-phase checklists, still ticked box by box. |
-| [`improvement_plan_2026-08.md`](completed/improvement_plan_2026-08.md) | The full-codebase review of 2026-08-22 and the 35 items it produced, each with a dated "Done" note explaining what was actually changed and which tests cover it. |
-| [`local_scientific_ai_agent_proposal.md`](completed/local_scientific_ai_agent_proposal.md) | The original pre-`PLAN.md` proposal, kept for history. |
+| [`DESIGN.md`](../DESIGN.md) | The enduring design: objective, decisions table, architecture + hard rules, config model, safety model, documents, testing philosophy, dependency policy, distribution. Formerly `PLAN.md` §§1–9. |
+| [`README.md`](README.md) | The index of this folder: every planning document for work that is delivered — the ten per-phase checklists, the design notes behind shipped features, and the closed review rounds. |
+| `phase01…phase10_*.md` | The original per-phase checklists, still ticked box by box. |
+| [`improvement_plan_2026-08.md`](improvement_plan_2026-08.md) | The full-codebase review of 2026-08-22 and the 35 items it produced, each with a dated "Done" note explaining what was actually changed and which tests cover it. |
+| [`local_scientific_ai_agent_proposal.md`](local_scientific_ai_agent_proposal.md) | The original pre-`PLAN.md` proposal, kept for history. |
 
 ---
 
@@ -267,9 +267,9 @@ New docs: `docs/pyirena.md`, plus pointers from the README, `installation.md`,
 The failure this prevented: a long pyIrena analysis conversation dying
 halfway through, with no in-app recovery. Full design, steps, and measured
 numbers in
-[`planning/completed/context_management.md`](completed/context_management.md) (marked
+[`planning/completed/context_management.md`](context_management.md) (marked
 implemented); user-facing docs in
-[`docs/reference/context-and-limits.md`](../docs/reference/context-and-limits.md).
+[`docs/reference/context-and-limits.md`](../../docs/reference/context-and-limits.md).
 
 - **Count what is actually sent.** MCP tool schemas, tool-call
   arguments/results (dense-estimated), and vision images are now all
@@ -389,7 +389,7 @@ Every non-interactive `ConfirmCallback` consumer (tests, headless mode's
 untouched — only the two interactive raw callbacks changed their return
 type, and only the two places that supply *defaults* wrap them.
 Documented in
-[docs/reference/safety-and-permissions.md](../docs/reference/safety-and-permissions.md#allow-for-this-chat).
+[docs/reference/safety-and-permissions.md](../../docs/reference/safety-and-permissions.md#allow-for-this-chat).
 
 ---
 
@@ -397,7 +397,7 @@ Documented in
 
 `PLAN.md` §1.2 tracked Phase 10 as one item with fourteen checkboxes; this
 is what got ticked. The *shape* was decided first, in
-[`phase10_scheduling_design.md`](completed/phase10_scheduling_design.md): four layers
+[`phase10_scheduling_design.md`](phase10_scheduling_design.md): four layers
 (`run` → `workflow` → `schedule` → trigger), where only the top layer
 touches the operating system. Three conclusions from that design drove
 what was built:
@@ -408,7 +408,7 @@ what was built:
 2. **In-app scheduler first, OS schedulers later and additively (Option
    A).** The launchd/Task Scheduler/systemd installers remain deliberately
    unbuilt — see
-   [`docs/guides/workflows.md`](../docs/guides/workflows.md#why-no-os-level-scheduler).
+   [`docs/guides/workflows.md`](../../docs/guides/workflows.md#why-no-os-level-scheduler).
    Nothing built for the in-app scheduler is thrown away if they are added
    later (`ScheduleEntry.trigger` exists for exactly this reason).
 3. **The blocker nobody sees coming is secrets, not clocks.** The existing
@@ -450,7 +450,7 @@ Delivered:
   activity soft-blocks it for a configurable quiet period (default 5 min),
   waived after a configurable cap (default 1 h) except mid-turn. The
   status bar shows **⏳ N jobs waiting**; both timings are in Settings.
-  See [`docs/guides/workflows.md`](../docs/guides/workflows.md#deferred-not-skipped--the-scheduler-and-you-at-the-same-time)
+  See [`docs/guides/workflows.md`](../../docs/guides/workflows.md#deferred-not-skipped--the-scheduler-and-you-at-the-same-time)
   and §7 of the design doc.
 - `docs/workflows.md` — usage for all three layers, headless confirmation
   and secrets caveats up front, and why OS-level triggers were deferred
@@ -495,7 +495,7 @@ chat context).
 Note for anyone extending this: these readers extract **text only**.
 Images embedded in a PDF, DOCX or PPTX are not extracted and never reach
 the model — see `PLAN.md` §2.4 and
-[`document_images.md`](completed/document_images.md).
+[`document_images.md`](document_images.md).
 
 ---
 
@@ -503,9 +503,9 @@ the model — see `PLAN.md` §2.4 and
 
 Four days of work, delivered as `PLAN.md` §1.3 plus the four phases of
 `documents_implementation.md`. The design rationale lives in
-[`multiuser_plan.md`](completed/multiuser_plan.md),
-[`document_images.md`](completed/document_images.md) and
-[`documents_implementation.md`](completed/documents_implementation.md); this is the
+[`multiuser_plan.md`](multiuser_plan.md),
+[`document_images.md`](document_images.md) and
+[`documents_implementation.md`](documents_implementation.md); this is the
 summary of what exists now.
 
 **Conversation organization — a `user` label, not authentication.** A
@@ -558,7 +558,7 @@ hung suite.
 Sections 1–11 above stop at 0.1.0b1. What follows covers the six weeks
 that turned a beta into a release: two betas, the first non-beta release
 (0.1.0, 2026-09-16), 0.2.0 (2026-10-01), and the round after it. The
-per-release detail is in [`../CHANGELOG.md`](../CHANGELOG.md); this is the
+per-release detail is in [`../CHANGELOG.md`](../../CHANGELOG.md); this is the
 shape of it, which the changelog's reverse-chronological entries do not
 show.
 
@@ -587,7 +587,7 @@ closure (`aida.portability.closure`), `--map FROM=TO` prefix remapping,
 the import dialog's Contents/Paths tabs, and `--check` as a genuinely
 side-effect-free dry run — it had been creating things while claiming not
 to. Analysis in [`portability.md`](portability.md); user guide in
-[`../docs/guides/moving-and-sharing.md`](../docs/guides/moving-and-sharing.md). Tier 3
+[`../docs/guides/moving-and-sharing.md`](../../docs/guides/moving-and-sharing.md). Tier 3
 (the database, artifacts and indexes) stays open.
 
 ### Reach — remote MCP, and three more one-click presets
@@ -598,7 +598,7 @@ to. Analysis in [`portability.md`](portability.md); user guide in
   properly; this is that implementation.
 - **`aida mcp add-aievaluator` and `add-epics-mcp`** generalize the
   `add-pyirena` pattern to the two servers
-  [`PLAN_INSTRUMENT_INTEGRATION.md`](PLAN_INSTRUMENT_INTEGRATION.md)
+  [`PLAN_INSTRUMENT_INTEGRATION.md`](../PLAN_INSTRUMENT_INTEGRATION.md)
   needs. The EPICS preset's write rules ship marked `TODO(verify)`
   against the real PVs on purpose — a safety policy nobody has checked
   against the instrument should say so in the code.
@@ -614,8 +614,9 @@ when talking to a provider directly). Two curation fixes shipped:
 `aida.core.session` warns past 100 tools, and the MCP dialog's Tools tab
 groups a large server's tools into collapsible categories
 (`aida.mcp.tool_grouping`) instead of one flat scrolling list. Neither
-lowers the cap; the dispatcher-pattern fix that would belongs in
-pyirena-mcp and is analysed in [`mcp_tool_scaling.md`](mcp_tool_scaling.md).
+lowers the cap. A dispatcher pattern in pyirena-mcp that would was
+analysed and, by 2026-12-23, dropped: MCP servers work well enough at this
+scale, and the analysis was deleted.
 
 ### Making a long turn legible, and stoppable
 
@@ -704,7 +705,7 @@ Every phase implemented, 2426 tests green on three OSes, `aida-workbench`
 on PyPI with an automated publish workflow, and six weeks of real use
 behind the rough edges. The open list — manual acceptance demos that need
 a beamline, a conda-forge decision, portability Tier 3 — is in
-[`../TODO.md`](../TODO.md), and none of it is a missing feature.
+[`../TODO.md`](../../TODO.md), and none of it is a missing feature.
 
 ## 13. The November 2026 code review, and 1.1.0 (2026-11-09 → 2026-11-13)
 
@@ -1130,3 +1131,28 @@ exact command, and widening the pattern asks first.
 
 Step 4, renaming provider profiles and MCP servers with their references
 rewritten, is still open (`PLAN.md` §1.7).
+
+## 18. Manual verification closed (2026-12-23)
+
+Five checks that no sandbox can perform, owed since 1.0, were done by hand
+and confirmed on 2026-12-23. They were the acceptance evidence for work
+already believed complete; none needed a code change.
+
+- **Clean-machine install from PyPI on macOS, Windows and Linux.**
+  `pip install "aida-workbench[gui,docs,science]"` gives a working
+  `aida-gui`, and a bare `pip install aida-workbench` resolves to the
+  current release rather than the abandoned `0.0.1` snapshot.
+- **pyIrena coexistence on a real beamline machine**, Windows and macOS,
+  under conda. Before this it was verified only in a clean Linux venv
+  (both install orders, §4); conda's resolver and Windows path handling
+  were the cases that mattered. See `docs/guides/pyirena.md`.
+- **`bait_mcp` connects and lists its tools from AIDA**, with no
+  instrument attached. UC5 (beamline status through an AIEvaluator script
+  plus `bait_mcp`) is still open in `TODO.md`.
+- **Retrieval quality on a real corpus**: USAXS instructions, a pyIrena
+  docs folder and an Obsidian vault. Speed was settled earlier (about
+  0.03 s per query at 11,800 chunks). UC1 in full (local *and* Argo
+  embeddings, the ten canned USAXS questions) is still open.
+- **Manual smoke checklist on Windows**: Stop interrupts a long generation
+  cleanly and the app stays usable, and the flagship pyIrena demo runs.
+  The macOS run was done on 2026-11-23.

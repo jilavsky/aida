@@ -36,6 +36,7 @@ from aida.config.settings import (
     Settings,
     config_mtime,
     load_providers_config,
+    reload_for_editing,
     save_providers_config,
 )
 from aida.ui.qt._qt import (
@@ -446,7 +447,10 @@ class ProfilesDialog(QDialog):
         self.setWindowTitle("Providers")
         remember_dialog_size(self, 780, 540)
         self._settings = settings
-        self._providers_mtime = config_mtime(providers_config_path())
+        # Starts from providers.yaml as saved now, not this window's copy.
+        self._settings.providers, self._providers_mtime = reload_for_editing(
+            providers_config_path(), load_providers_config, settings.providers
+        )
         self._bridge = bridge
 
         layout = QVBoxLayout(self)

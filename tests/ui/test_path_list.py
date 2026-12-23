@@ -104,3 +104,12 @@ def test_a_list_that_allows_files_takes_a_dropped_file(qapp, tmp_path) -> None:
     edit = PathListEdit([], allow_files=True)
     _drop(edit, file)
     assert edit.paths() == [str(file)]
+
+
+def test_native_path_keeps_a_cancelled_dialogs_empty_result(qapp, tmp_path) -> None:
+    """``os.path.normpath("")`` is ``"."``; a cancelled dialog must still add
+    nothing. A Qt path (``/`` separators) comes back in the platform's form."""
+    from aida.ui.qt.path_list import native_path
+
+    assert native_path("") == ""
+    assert native_path(tmp_path.as_posix()) == str(tmp_path)

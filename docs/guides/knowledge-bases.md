@@ -143,7 +143,10 @@ the profile's model, the chunk size or the chunk overlap has changed since
 the index was built, the next Update or Rebuild clears it first and says
 so, then indexes every file again. If that pass is cancelled or a file
 fails, the index holds only what the new settings built, and **Update**
-finishes the rest.
+finishes the rest. Before clearing, AIDA embeds one short test text; if
+the embedding endpoint does not answer (a remote server that is down, a
+local one not started), the build fails with that message and the index
+is left as it was.
 
 Both report the same counts — files added, updated, removed, and skipped
 (unreadable files, recorded rather than aborting the whole pass), plus the
@@ -198,7 +201,8 @@ indexed, and the next **Update** carries on from there. A knowledge base
 already being built, from this section or from **Knowledge Bases…**, is
 not started a second time; the status line says so. The result (files added, updated,
 removed) is shown when it finishes. **Knowledge Bases…** opens the full
-dialog, which shows the same count.
+dialog, which shows the same count and a **Cancel** button for a build
+started there.
 
 (knowledge-bases-workspace)=
 ## Attaching a knowledge base to a workspace

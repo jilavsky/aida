@@ -132,3 +132,50 @@ def test_suggest_pattern_quotes_a_program_path_with_spaces() -> None:
     pattern = suggest_pattern('"/Applications/My Tool/run" --x')
     assert pattern == '"/Applications/My Tool/run" *'
     assert CommandAllowlist(patterns=[pattern]).is_allowed('"/Applications/My Tool/run" --x')
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "awk '{print $1}' data.txt",
+        "docker run -it ubuntu",
+        "npm run build",
+        "curl -o out.txt https://example.org",
+        "sed -i s/a/b/ notes.txt",
+        "ln -s a b",
+        "unzip data.zip",
+        "sqlite3 runs.db",
+        "cp a b",
+        "tar xf data.tar",
+        "pip install numpy",
+        "conda install numpy",
+        "git config user.name x",
+        "git branch -D old",
+        "git stash drop",
+    ],
+)
+def test_commands_that_run_write_or_change_get_an_exact_suggestion(command: str):
+    """``program *`` for these would run other programs, write any file or
+    change an environment without asking."""
+    from aida.workspace.command_allowlist import split_command
+
+    suggested = suggest_pattern(command)
+    assert split_command(suggested) == split_command(command)
+    tokens = split_command(command)
+    broad = " ".join([*tokens[:2], "*"]) if len(tokens) > 2 else f"{tokens[0]} *"
+    assert wildcard_pattern_warning(broad) is not None
+
+
+def test_read_only_families_still_get_a_wildcard_without_warning():
+    assert suggest_pattern("git log --oneline -5") == "git log *"
+    assert wildcard_pattern_warning("git log *") is None
+    assert suggest_pattern("docker ps -a") == "docker ps *"
+    assert wildcard_pattern_warning("docker ps *") is None
+
+
+def test_broad_pattern_warnings_skips_patterns_already_allowed():
+    from aida.workspace.command_allowlist import broad_pattern_warnings
+
+    assert broad_pattern_warnings(["curl *", "ls *"], ["curl *"]) == []
+    warnings = broad_pattern_warnings(["curl *", "ls *", "git *"], [])
+    assert len(warnings) == 2

@@ -58,7 +58,9 @@ def test_new_window_command_outside_bundle_reexecs_current_interpreter(monkeypat
     monkeypatch.setattr("aida.ui.qt.new_window.find_app_bundle", lambda *a, **k: None)
     command = new_window_command()
     assert command[0] == sys.executable
-    assert "main_gui" in command[2]
+    # -P: the current folder is not put on the import path.
+    assert command[1:3] == ["-P", "-c"]
+    assert "main_gui" in command[3]
     assert command[-1] == NEW_WINDOW_FLAG
 
 
@@ -143,3 +145,25 @@ def test_closing_a_new_window_does_not_save_app_config(
     saved.clear()
     primary.close()
     assert saved != []
+
+
+def test_dragging_a_column_in_a_new_window_does_not_save_widths(
+    qapp, loop_thread, aida_home, records_home, monkeypatch
+):
+    """The saved column widths belong to the primary window, like its
+    geometry; a New Window keeps its own for as long as it is open."""
+    saved = []
+    monkeypatch.setattr(
+        "aida.ui.qt.main_window.update_app_config", lambda *a, **k: saved.append((a, k))
+    )
+    for is_new_window in (True, False):
+        window = _make_window(qapp, loop_thread, monkeypatch, is_new_window=is_new_window)
+        try:
+            saved.clear()
+            sizes = window._splitter.sizes()
+            window._splitter.setSizes([sizes[0] + 40, sizes[1], max(sizes[2] - 40, 1)])
+            window._save_splitter_sizes()  # what the drag's debounce timer calls
+            wrote_widths = any("splitter_sizes" in (a[0] if a else {}) for a, _k in saved)
+            assert wrote_widths is not is_new_window
+        finally:
+            window.close()

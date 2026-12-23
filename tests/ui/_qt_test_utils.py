@@ -38,3 +38,26 @@ def pump_until(
         time.sleep(interval)
     qapp.processEvents()
     return predicate()
+
+
+def save_settings(settings) -> None:
+    """Write every config file of ``settings`` to the test's ``~/.aida``.
+
+    A configuration dialog starts from the files as saved, not from the
+    ``Settings`` it is given, so a test that set something up in memory
+    saves it before opening the dialog."""
+    from aida.config.settings import (
+        save_app_config,
+        save_knowledge_config,
+        save_mcp_config,
+        save_providers_config,
+        save_schedules_config,
+        save_workspaces_config,
+    )
+
+    save_app_config(settings.app)
+    save_providers_config(settings.providers)
+    save_workspaces_config(settings.workspaces)
+    save_mcp_config(settings.mcp)
+    save_knowledge_config(settings.knowledge)
+    save_schedules_config(settings.schedules)
