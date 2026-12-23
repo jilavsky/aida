@@ -3928,6 +3928,63 @@ def test_view_menu_hides_restores_and_resets_the_side_columns(
         window.close()
 
 
+def test_handle_buttons_hide_and_restore_the_side_columns(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """The arrow buttons on the side handles do what the View menu does, for
+    users who never find the drag, and their arrows follow the layout."""
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        window._splitter.setSizes([200, 650, 250])
+        qapp.processEvents()
+        left, right = window._splitter.handle(1), window._splitter.handle(2)
+
+        right.button.click()
+        qapp.processEvents()
+        assert window._splitter.sizes()[2] == 0
+        assert not window._column_actions[2].isChecked()
+        assert right.button.arrowType() == Qt.ArrowType.LeftArrow
+
+        right.button.click()
+        qapp.processEvents()
+        assert window._splitter.sizes()[2] > 0
+        assert right.button.arrowType() == Qt.ArrowType.RightArrow
+
+        left.button.click()
+        qapp.processEvents()
+        assert window._splitter.sizes()[0] == 0
+        assert left.button.arrowType() == Qt.ArrowType.RightArrow
+    finally:
+        window.close()
+
+
+def test_main_window_remembers_dialog_sizes_in_config(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.ui.qt._qt import QDialog
+    from aida.ui.qt.window_state import remember_dialog_size
+
+    class _ProbeDialog(QDialog):
+        pass
+
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        dialog = _ProbeDialog(window)
+        remember_dialog_size(dialog, 500, 300)
+        dialog.resize(640, 380)
+        dialog.reject()
+        assert window.settings.app.dialog_sizes["_ProbeDialog"] == [640, 380]
+        assert load_settings().app.dialog_sizes["_ProbeDialog"] == [640, 380]
+    finally:
+        window.close()
+
+
 def test_a_file_dropped_on_the_transcript_becomes_an_attachment(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
 ):

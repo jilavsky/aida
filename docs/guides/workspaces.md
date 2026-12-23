@@ -153,7 +153,7 @@ at all: `profile`, `mcp_group`, `skills`, `knowledge_bases`,
 and folder pickers for `templates_dir` and `saved_scripts_dir`.
 
 ```{figure} img/workspaces/workspaces-02-edit-form.png
-:alt: The Edit Workspace form for saxs-analysis, scrolled to the top. Fields for name, profile, source folders, target folder, sidecar folder name, MCP group, skills and knowledge bases as tick lists, safety mode, system prompt with a Use a File Reference button, and the Scripting group with enabled, Python interpreter, command allowlist, script and command timeout and templates folder. OK and Cancel at the bottom.
+:alt: The Edit Workspace form for saxs-analysis, scrolled to the top. Fields for name, profile, source folders as a list with Add Folder…, Type a Path and Remove buttons, target folder, sidecar folder name, MCP group, skills and knowledge bases as tick lists, safety mode, system prompt with a Use a File Reference button, and the Scripting group with enabled, Python interpreter, command allowlist, script and command timeout and templates folder. OK and Cancel at the bottom.
 
 **Edit…** on `saxs-analysis`: the form scrolls; OK and Cancel stay visible.
 ```
@@ -161,6 +161,11 @@ and folder pickers for `templates_dir` and `saved_scripts_dir`.
 The only two fields it does not edit are `quick_tasks` and `notes`, each of
 which has its own panel in the main window; both survive an edit here
 untouched.
+
+**Source folders** in the form is a list: **Add Folder…** opens a folder
+picker, **Type a Path** adds a row to type into (for a `{user}` placeholder,
+say), **Remove** drops the selected rows, and folders dropped from Finder or
+Explorer are added. Double-click a row to edit it.
 
 You can paste folder paths into the form exactly as you copied them. When
 you press OK, AIDA removes the extras that copying adds: surrounding quotes

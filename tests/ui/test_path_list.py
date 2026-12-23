@@ -1,0 +1,73 @@
+"""``PathListEdit``: Add / Remove / type / paste for path lists in forms."""
+
+from __future__ import annotations
+
+from PySide6.QtTest import QTest
+
+from aida.ui.qt._qt import QApplication, QKeySequence, Qt
+from aida.ui.qt.path_list import PathListEdit
+
+
+def test_paths_round_trip_and_skip_blank_rows(qapp) -> None:
+    edit = PathListEdit(["/data/one", "/data/two"])
+    assert edit.paths() == ["/data/one", "/data/two"]
+    edit.set_paths(["/x", "  ", ""])
+    assert edit.paths() == ["/x"]
+
+
+def test_add_folder_uses_the_picker_and_skips_duplicates(qapp, monkeypatch) -> None:
+    edit = PathListEdit(["/data/one"])
+    changes: list[None] = []
+    edit.changed.connect(lambda: changes.append(None))
+    monkeypatch.setattr(
+        "aida.ui.qt.path_list.QFileDialog.getExistingDirectory", lambda *a, **k: "/data/new"
+    )
+    edit.add_folder_button.click()
+    edit.add_folder_button.click()
+    assert edit.paths() == ["/data/one", "/data/new"]
+    assert len(changes) == 1
+
+
+def test_cancelled_picker_changes_nothing(qapp, monkeypatch) -> None:
+    edit = PathListEdit(["/data/one"])
+    monkeypatch.setattr("aida.ui.qt.path_list.QFileDialog.getExistingDirectory", lambda *a, **k: "")
+    edit.add_folder_button.click()
+    assert edit.paths() == ["/data/one"]
+
+
+def test_add_files_is_offered_only_when_asked_for(qapp, monkeypatch) -> None:
+    assert PathListEdit().add_files_button is None
+    edit = PathListEdit(allow_files=True)
+    monkeypatch.setattr(
+        "aida.ui.qt.path_list.QFileDialog.getOpenFileNames",
+        lambda *a, **k: (["/notes/a.md", "/notes/b.md"], ""),
+    )
+    edit.add_files_button.click()
+    assert edit.paths() == ["/notes/a.md", "/notes/b.md"]
+
+
+def test_type_a_path_adds_an_editable_row(qapp) -> None:
+    edit = PathListEdit()
+    edit.type_button.click()
+    item = edit.list_widget.item(0)
+    assert item.flags() & Qt.ItemFlag.ItemIsEditable
+    assert edit.paths() == []  # an empty row is not a path
+    item.setText("/home/{user}/data")
+    assert edit.paths() == ["/home/{user}/data"]
+
+
+def test_remove_drops_the_selected_rows(qapp) -> None:
+    edit = PathListEdit(["/a", "/b", "/c"])
+    edit.list_widget.item(1).setSelected(True)
+    edit.remove_button.click()
+    assert edit.paths() == ["/a", "/c"]
+    edit.set_paths([])
+    assert edit.remove_button.isEnabled() is False
+
+
+def test_pasting_into_the_list_adds_one_row_per_line(qapp) -> None:
+    edit = PathListEdit(["/a"])
+    QApplication.clipboard().setText("/b\n\n/c\n/a\n")
+    paste = QKeySequence(QKeySequence.StandardKey.Paste)[0]
+    QTest.keyClick(edit.list_widget, paste.key(), paste.keyboardModifiers())
+    assert edit.paths() == ["/a", "/b", "/c"]

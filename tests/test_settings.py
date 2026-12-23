@@ -1222,3 +1222,15 @@ def test_tool_result_char_caps_load_from_yaml_and_bad_values_fall_back():
     assert config.tool_result_char_caps == {"*fetch*": 6000}
     assert AppConfig.from_dict({"tool_result_char_caps": ["x"]}).tool_result_char_caps == {}
     assert AppConfig.from_dict({}).auto_continue_on_stall is True
+
+
+def test_dialog_sizes_load_from_yaml_and_bad_values_fall_back():
+    """Configuration dialogs' remembered sizes: a mapping of class name to
+    [width, height]. A malformed value drops the whole field to its empty
+    default rather than failing the load."""
+    config = AppConfig.from_dict({"dialog_sizes": {"SettingsDialog": [760, "540"]}})
+    assert config.dialog_sizes == {"SettingsDialog": [760, 540]}
+    assert config.to_dict()["dialog_sizes"] == {"SettingsDialog": [760, 540]}
+    assert AppConfig.from_dict({"dialog_sizes": {"SettingsDialog": "760x540"}}).dialog_sizes == {}
+    assert AppConfig.from_dict({"dialog_sizes": [1, 2]}).dialog_sizes == {}
+    assert AppConfig.from_dict({}).dialog_sizes == {}

@@ -51,6 +51,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.window_state import remember_dialog_size
 
 #: Deliberately a QComboBox choice, not a pair of QRadioButtons — every
 #: other Qt widget type this dialog needs is already re-exported from
@@ -112,7 +113,7 @@ class ScheduleFormDialog(QDialog):
         super().__init__(parent)
         self._is_edit = entry is not None
         self.setWindowTitle("Edit Schedule" if self._is_edit else "Add Schedule")
-        self.resize(480, 440)
+        remember_dialog_size(self, 600, 480)
 
         layout = QVBoxLayout(self)
         form = form_layout()
@@ -283,7 +284,7 @@ class ScheduleManagementDialog(QDialog):
     def __init__(self, settings: Settings, scheduler_bridge, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Schedules")
-        self.resize(680, 460)
+        remember_dialog_size(self, 820, 540)
         self._settings = settings
         self._schedules_mtime = config_mtime(schedules_path())
         self._scheduler_bridge = scheduler_bridge

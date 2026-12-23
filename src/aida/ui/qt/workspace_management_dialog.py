@@ -56,6 +56,8 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.window_state import remember_dialog_size
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
 from aida.workspace.workspaces import (
     WorkspaceConfig,
@@ -91,7 +93,7 @@ class WorkspaceFormDialog(QDialog):
         self._original = workspace
         self._previous_safety = workspace.safety if workspace else None
         self.setWindowTitle("Edit Workspace" if self._is_edit else "Add Workspace")
-        self.resize(620, 680)
+        remember_dialog_size(self, 760, 720)
 
         layout = QVBoxLayout(self)
 
@@ -123,10 +125,10 @@ class WorkspaceFormDialog(QDialog):
                 self._profile_combo.setCurrentIndex(index)
         form.addRow("Profile:", self._profile_combo)
 
-        self._source_folders_edit = QPlainTextEdit(
-            "\n".join(workspace.source_folders) if workspace else "", self
+        self._source_folders_edit = PathListEdit(
+            list(workspace.source_folders) if workspace else [], parent=self
         )
-        self._source_folders_edit.setPlaceholderText("One folder per line")
+        self._source_folders_edit.setToolTip("Folders the agent may read from.")
         form.addRow("Source folders:", self._source_folders_edit)
 
         target_row = QHBoxLayout()
@@ -378,9 +380,7 @@ class WorkspaceFormDialog(QDialog):
             name=self._name_edit.text().strip(),
             profile=None if profile == "(none)" else profile,
             source_folders=[
-                normalize_pasted_path(line)
-                for line in self._source_folders_edit.toPlainText().splitlines()
-                if line.strip()
+                normalize_pasted_path(path) for path in self._source_folders_edit.paths()
             ],
             target_folder=normalize_pasted_path(self._target_folder_edit.text()) or None,
             sidecar_folder_name=self._sidecar_edit.text().strip() or "figures",
@@ -445,7 +445,7 @@ class WorkspaceManagementDialog(QDialog):
     def __init__(self, settings: Settings, skills_dir: Path, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Workspaces")
-        self.resize(680, 460)
+        remember_dialog_size(self, 820, 540)
         self._settings = settings
         self._skills_dir = skills_dir
 

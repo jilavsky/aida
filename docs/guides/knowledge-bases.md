@@ -77,12 +77,15 @@ leaves the index behind.
 
 Open **Configure → Knowledge Bases…** to launch the knowledge
 management dialog, then click **Add…**. The form has the same fields as the
-CLI: name, source folders (one folder or file per line), an embedding
-profile dropdown, chunk size, and chunk overlap. As with the CLI, Add is
+CLI: name, source folders, an embedding profile dropdown, chunk size, and
+chunk overlap. Source folders is a list of folders and individual files:
+**Add Folder…** and **Add Files…** open pickers, **Type a Path** adds a row
+to type or paste into, and folders or files dropped from Finder or Explorer
+are added. As with the CLI, Add is
 blocked with a warning dialog if no embedding profile is configured yet.
 
 ```{figure} img/knowledge-bases/knowledge-bases-02-add-form.png
-:alt: The knowledge base form with name usaxs-notes, one source folder per line, the embedding profile dropdown set to ollama-embed, chunk size 1000 and chunk overlap 150.
+:alt: The knowledge base form with name usaxs-notes, a source folders list holding one folder with Add Folder…, Add Files…, Type a Path and Remove buttons beside it, the embedding profile dropdown set to ollama-embed, chunk size 1000 and chunk overlap 150.
 
 The form behind **Add…** and **Edit…** (here editing `usaxs-notes`).
 ```

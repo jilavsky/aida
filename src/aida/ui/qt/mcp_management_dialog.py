@@ -89,6 +89,7 @@ from aida.ui.qt._qt import (
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
+from aida.ui.qt.window_state import remember_dialog_size
 
 #: The two transports ``McpServerHandle`` knows how to speak — see
 #: ``McpServerConfig.type``. Matches ``SAFETY_MODES``'s pattern in
@@ -326,6 +327,7 @@ class ServerFormDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 680)
 
     def _on_type_changed(self, type_value: str) -> None:
         is_http = type_value == "http"
@@ -1050,7 +1052,7 @@ class McpManagementDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("MCP Servers")
-        self.resize(760, 520)
+        remember_dialog_size(self, 900, 600)
         self._settings = settings
         self._mcp_mtime = config_mtime(mcp_config_path())
         self._bridge = bridge

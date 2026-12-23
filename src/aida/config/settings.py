@@ -124,6 +124,17 @@ def _coerce(kind: str, value: Any) -> Any:
         if any(isinstance(v, bool) for v in value.values()):
             raise ValueError("expected numbers, got a boolean")
         return {str(k): int(v) for k, v in value.items()}
+    if base == "dict[str,list[int]]":
+        if not isinstance(value, dict):
+            raise ValueError("expected a mapping")
+        result: dict[str, list[int]] = {}
+        for key, item in value.items():
+            if isinstance(item, str) or not isinstance(item, (list, tuple)):
+                raise ValueError(f"expected a list of numbers for {key!r}")
+            if any(isinstance(number, bool) for number in item):
+                raise ValueError("expected numbers, got a boolean")
+            result[str(key)] = [int(number) for number in item]
+        return result
     if base == "dict[str,str]":
         if not isinstance(value, dict):
             raise ValueError("expected a mapping")
@@ -505,6 +516,10 @@ class AppConfig:
     # of columns is ignored the same way, so adding or removing a column
     # can't strand a user with a broken layout.
     splitter_sizes: list[int] = field(default_factory=list)
+    # Last size ([width, height]) of each configuration dialog, keyed by
+    # its class name, so a dialog widened to fit long paths opens that wide
+    # next time. Empty: every dialog opens at its default size.
+    dialog_sizes: dict[str, list[int]] = field(default_factory=dict)
     # Phase 10 (planning/completed/phase10_scheduling_design.md §7): how long after
     # the user's last interaction the in-app scheduler waits before it will
     # start a due job. Without this, a scheduled run fired the instant it
@@ -708,6 +723,7 @@ class AppConfig:
             "collapsed_panels": self.collapsed_panels,
             "tool_call_display": self.tool_call_display,
             "splitter_sizes": self.splitter_sizes,
+            "dialog_sizes": self.dialog_sizes,
             "scheduler_quiet_period_seconds": self.scheduler_quiet_period_seconds,
             "scheduler_max_defer_seconds": self.scheduler_max_defer_seconds,
             "transcript_tool_results": self.transcript_tool_results,
@@ -751,6 +767,7 @@ _APP_FIELD_KINDS: dict[str, str] = {
     "collapsed_panels": "list[str]",
     "tool_call_display": "str",
     "splitter_sizes": "list[int]",
+    "dialog_sizes": "dict[str,list[int]]",
     "scheduler_quiet_period_seconds": "int",
     "scheduler_max_defer_seconds": "int",
     "transcript_tool_results": "str",

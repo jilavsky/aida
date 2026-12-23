@@ -47,6 +47,8 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.page_test_dialog import PageTestDialog
+from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.window_state import remember_dialog_size
 
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
 SAFETY_MODES = ["confirm", "relaxed"]
@@ -211,12 +213,13 @@ class SettingsDialog(QDialog):
             self._default_safety_combo.setCurrentIndex(index)
         form.addRow("Default safety mode:", self._default_safety_combo)
 
-        self._allowed_folders_edit = QPlainTextEdit("\n".join(app_config.allowed_folders), self)
-        self._allowed_folders_edit.setPlaceholderText(
-            "One folder per line — implicitly allowed for every workspace/session,\n"
-            "on top of that workspace's own source/target folders"
+        self._allowed_folders_edit = PathListEdit(
+            list(app_config.allowed_folders), visible_rows=3, parent=self
         )
-        self._allowed_folders_edit.setMaximumHeight(80)
+        self._allowed_folders_edit.setToolTip(
+            "Allowed for every workspace and chat, on top of each workspace's own "
+            "source and target folders."
+        )
         form.addRow("Global allowed folders:", self._allowed_folders_edit)
 
         self._command_allowlist_edit = QPlainTextEdit("\n".join(app_config.command_allowlist), self)
@@ -376,6 +379,7 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 760)
 
     def _on_browse_records_dir(self) -> None:
         folder = QFileDialog.getExistingDirectory(
@@ -527,11 +531,7 @@ class SettingsDialog(QDialog):
         return self._transcript_tool_results_combo.currentText()
 
     def allowed_folders(self) -> list[str]:
-        return [
-            line.strip()
-            for line in self._allowed_folders_edit.toPlainText().splitlines()
-            if line.strip()
-        ]
+        return self._allowed_folders_edit.paths()
 
     def command_allowlist(self) -> list[str]:
         return [

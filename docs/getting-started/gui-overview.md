@@ -121,7 +121,9 @@ At the right-hand end, separated from the rest:
   already sent into a stored workflow. See [workflows.md](../guides/workflows.md).
 - **View → Conversations Column / Session Column / Reset Column Widths** —
   show or hide either side column, or put all three back to their default
-  widths. The way back from a column you dragged shut.
+  widths. The small ◀ / ▶ buttons on the edges between the columns do the
+  same for the side columns, and stay at the window edge when a column is
+  hidden, so a click brings it back. Dragging an edge still works.
 - **View → Tool Calls → Hidden / Grouped / Expanded** — how much of the
   agent's tool use the transcript shows. See "Tool calls in the transcript"
   below.
@@ -295,6 +297,13 @@ menu's, see above.
 
 (gui-overview-dialogs)=
 ## Dialogs reachable from the Configure menu
+
+Each configuration dialog opens at the size you last left it, so one you
+widened to fit long paths stays wide. Lists of folders (a workspace's source
+folders, a knowledge base's sources, the global allowed folders) have
+**Add Folder…**, **Type a Path** and **Remove** buttons; you can also drop
+folders on the list from Finder or Explorer, paste paths into it (one row
+per line), or double-click a row to edit it.
 
 % CHECK(Jan): the Code Editor dialog at the end of this list opens from the toolbar, not the
 % Configure menu; the Workflows… and Schedules… dialogs (Configure menu) are not listed.

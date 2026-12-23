@@ -95,10 +95,9 @@ reworded command "Allow for This Chat".
 
 ### Step 2
 
-- [ ] ◀/▶ buttons on the splitter handles.
-- [ ] Reusable folder-list widget with Add… / Remove for workspace source
-      folders, knowledge-base source folders and global allowed folders.
-- [ ] Larger default dialog sizes, remembered per dialog.
+Done on branch `feature/gui-usability-step1` (CHANGELOG `[Unreleased]`):
+◀/▶ buttons on the splitter handles, the folder-list widget in the three
+forms, and larger, remembered dialog sizes.
 
 ### Step 3: right column
 

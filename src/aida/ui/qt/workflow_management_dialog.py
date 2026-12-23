@@ -58,6 +58,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.window_state import remember_dialog_size
 
 NO_PROFILE_LABEL = "(workspace default)"
 NO_MCP_GROUP_LABEL = "(workspace default)"
@@ -80,7 +81,7 @@ class StepFormDialog(QDialog):
     def __init__(self, *, step: WorkflowStep | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Edit Step" if step else "Add Step")
-        self.resize(440, 380)
+        remember_dialog_size(self, 560, 420)
 
         layout = QVBoxLayout(self)
         form = form_layout()
@@ -175,7 +176,7 @@ class WorkflowFormDialog(QDialog):
         super().__init__(parent)
         self._is_edit = is_edit if is_edit is not None else workflow is not None
         self.setWindowTitle("Edit Workflow" if self._is_edit else "Add Workflow")
-        self.resize(560, 600)
+        remember_dialog_size(self, 680, 640)
         self._steps: list[WorkflowStep] = list(workflow.steps) if workflow else []
 
         layout = QVBoxLayout(self)
@@ -387,7 +388,7 @@ class WorkflowManagementDialog(QDialog):
     def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Workflows")
-        self.resize(680, 460)
+        remember_dialog_size(self, 820, 540)
         self._settings = settings
 
         outer = QHBoxLayout(self)

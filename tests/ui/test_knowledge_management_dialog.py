@@ -91,7 +91,7 @@ def test_add_knowledge_base_persists_to_settings_and_disk(qapp, aida_home: Path)
 
     form = KnowledgeBaseFormDialog(embedding_profile_names=["embed-profile"])
     form._name_edit.setText("usaxs-docs")
-    form._folders_edit.setPlainText("/data/usaxs\n/data/obsidian")
+    form._folders_edit.set_paths(["/data/usaxs", "/data/obsidian"])
     form._chunk_size_spin.setValue(500)
     form.accept()
 
@@ -130,7 +130,7 @@ def test_edit_knowledge_base_via_dialog_action(qapp, aida_home: Path):
         embedding_profile_names=["embed-profile"],
     )
     assert form._name_edit.isReadOnly(), "name must not be changeable on edit"
-    form._folders_edit.setPlainText("/new")
+    form._folders_edit.set_paths(["/new"])
     updated = form.result_config()
 
     settings.knowledge.knowledge_bases["usaxs-docs"] = updated
@@ -254,7 +254,7 @@ def test_form_normalizes_a_file_uri_source_folder(qapp, aida_home: Path):
     with no error anywhere. The form now normalizes it to a plain path at
     save time, same as the CLI's `aida kb add/edit`."""
     form = KnowledgeBaseFormDialog(embedding_profile_names=["embed-profile"])
-    form._folders_edit.setPlainText("file:///data/usaxs")
+    form._folders_edit.set_paths(["file:///data/usaxs"])
     config = form.result_config()
     assert config.source_folders == ["/data/usaxs"]
 

@@ -73,7 +73,6 @@ from aida.ui.qt._qt import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSplitter,
     Qt,
     QTimer,
     QToolBar,
@@ -85,6 +84,7 @@ from aida.ui.qt.bridge import AsyncLoopThread, ChatBridge
 from aida.ui.qt.chat_panel import ChatPanel
 from aida.ui.qt.code_editor_dialog import CodeEditorDialog
 from aida.ui.qt.collapsible import CollapsibleSection
+from aida.ui.qt.column_splitter import ColumnSplitter
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.conversation_header import ConversationHeader
 from aida.ui.qt.conversations_sidebar import ConversationsSidebar
@@ -116,6 +116,7 @@ from aida.ui.qt.window_state import (
     apply_new_window_geometry,
     apply_window_state,
     capture_window_state,
+    dialog_sizes,
 )
 from aida.ui.qt.workflow_management_dialog import WorkflowFormDialog, WorkflowManagementDialog
 from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
@@ -279,6 +280,10 @@ class MainWindow(QMainWindow):
         self._splitter_save_timer.setInterval(SPLITTER_SAVE_DELAY_MS)
         self._splitter_save_timer.timeout.connect(self._save_splitter_sizes)
         self._remembered_column_widths: dict[int, int] = {}
+        # Configuration dialogs reopen at the size they were closed at.
+        dialog_sizes.attach(
+            lambda: self.settings.app.dialog_sizes, lambda: save_app_config(self.settings.app)
+        )
 
         self._build_ui()
         self._wire_ui_signals()
@@ -482,10 +487,16 @@ class MainWindow(QMainWindow):
         session_scroll.setWidgetResizable(True)
         session_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        self._splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self._splitter = ColumnSplitter(self)
         self._splitter.addWidget(self.sidebar)
         self._splitter.addWidget(chat_column)
         self._splitter.addWidget(session_scroll)
+        # Arrow buttons on the two side handles, for users who never find the
+        # drag; they do exactly what View > Show Conversations / Show
+        # Session Panels do.
+        self._splitter.add_column_toggle(CONVERSATIONS_COLUMN, name="the conversations list")
+        self._splitter.add_column_toggle(SESSION_COLUMN, name="the session panels")
+        self._splitter.column_toggle_requested.connect(self._toggle_column)
         self._splitter.setStretchFactor(CHAT_COLUMN, 1)  # it gets the extra space
         # Bug report: "The right one width is flexible ... Left one is fixed
         # width or hidden. Can you tweak the settings for the left one so I
@@ -2712,7 +2723,9 @@ class MainWindow(QMainWindow):
         the width can change by drag as easily as by menu."""
         sizes = self._splitter.sizes()
         for index, action in self._column_actions.items():
-            action.setChecked(sizes[index] > COLLAPSED_COLUMN_WIDTH)
+            is_open = sizes[index] > COLLAPSED_COLUMN_WIDTH
+            action.setChecked(is_open)
+            self._splitter.set_column_open(index, is_open)
 
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:
         """Debounced save: ``splitterMoved`` fires continuously while the
@@ -3151,6 +3164,7 @@ class MainWindow(QMainWindow):
         # Same cleanup as _restart_session — quitting on a conversation
         # nothing was ever typed into shouldn't leave it behind either.
         self._delete_conversation_if_empty(conversation_id)
+        dialog_sizes.detach()
         super().closeEvent(event)
 
 

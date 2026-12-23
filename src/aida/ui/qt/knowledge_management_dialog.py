@@ -42,7 +42,6 @@ from aida.ui.qt._qt import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     Qt,
@@ -51,6 +50,8 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.window_state import remember_dialog_size
 
 
 def _chunk_count_for(name: str) -> int:
@@ -85,9 +86,11 @@ class KnowledgeBaseFormDialog(QDialog):
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
         form.addRow("Name:", self._name_edit)
 
-        self._folders_edit = QPlainTextEdit("\n".join(kb.source_folders) if kb else "", self)
-        self._folders_edit.setPlaceholderText(
-            "One folder or individual file per line — an Obsidian vault is just a folder of .md files"
+        self._folders_edit = PathListEdit(
+            list(kb.source_folders) if kb else [], allow_files=True, parent=self
+        )
+        self._folders_edit.setToolTip(
+            "Folders or individual files to index — an Obsidian vault is just a folder of .md files."
         )
         form.addRow("Source folders:", self._folders_edit)
 
@@ -127,6 +130,7 @@ class KnowledgeBaseFormDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 680)
 
     def _on_chunk_size_changed(self, value: int) -> None:
         """Keep the overlap cap in step with the chunk size — see where the
@@ -154,11 +158,7 @@ class KnowledgeBaseFormDialog(QDialog):
         # error anywhere. Normalizing here means a saved config always
         # holds a plain path — the "Details" panel and knowledge.yaml both
         # show something a user recognizes, not a raw URI.
-        source_folders = [
-            normalize_source_folder(line)
-            for line in self._folders_edit.toPlainText().splitlines()
-            if line.strip()
-        ]
+        source_folders = [normalize_source_folder(path) for path in self._folders_edit.paths()]
         return KnowledgeBaseConfig(
             name=self._name_edit.text().strip(),
             source_folders=source_folders,
@@ -175,7 +175,7 @@ class KnowledgeManagementDialog(QDialog):
     def __init__(self, settings: Settings, bridge, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Knowledge Bases")
-        self.resize(680, 460)
+        remember_dialog_size(self, 820, 540)
         self._settings = settings
         self._knowledge_mtime = config_mtime(knowledge_config_path())
         self._bridge = bridge

@@ -180,6 +180,7 @@ _APP_MACHINE_FIELDS = (
     "font_size",
     "collapsed_panels",
     "splitter_sizes",
+    "dialog_sizes",
     "last_workspace_name",
     "last_profile_name",
 )

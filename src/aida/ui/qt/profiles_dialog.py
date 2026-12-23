@@ -60,6 +60,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.window_state import remember_dialog_size
 
 PROVIDER_KINDS = ["openai_compat", "anthropic"]
 EMBEDDING_KINDS = ["openai_compat"]
@@ -284,6 +285,7 @@ class ProviderProfileFormDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 680)
 
     def _on_accept(self) -> None:
         if not self._name_edit.text().strip():
@@ -377,6 +379,7 @@ class EmbeddingProfileFormDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 680)
 
     def _on_accept(self) -> None:
         if not self._name_edit.text().strip():
@@ -441,7 +444,7 @@ class ProfilesDialog(QDialog):
     def __init__(self, settings: Settings, bridge, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Providers")
-        self.resize(640, 480)
+        remember_dialog_size(self, 780, 540)
         self._settings = settings
         self._providers_mtime = config_mtime(providers_config_path())
         self._bridge = bridge

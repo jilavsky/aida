@@ -9,8 +9,10 @@ current geometry back into one before saving.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from aida.config.settings import AppConfig
-from aida.ui.qt._qt import QApplication, QMainWindow, QPoint, QSize
+from aida.ui.qt._qt import QApplication, QDialog, QMainWindow, QPoint, QSize
 
 DEFAULT_WINDOW_SIZE = QSize(1100, 800)
 
@@ -86,8 +88,91 @@ def apply_font_size(app: QApplication, app_config: AppConfig) -> None:
     app.setFont(font)
 
 
+#: Largest fraction of the screen's usable area a remembered dialog size is
+#: allowed to fill, so a size saved on a big monitor still fits a laptop.
+DIALOG_MAX_SCREEN_FRACTION = 0.95
+
+
+class DialogSizeMemory:
+    """Opens each configuration dialog at the size it last closed at.
+
+    Dialogs call :func:`remember_dialog_size` at the end of ``__init__``;
+    ``MainWindow`` connects the store with :meth:`attach`, so no dialog
+    touches config itself. Keys are dialog class names. Until attached (in
+    tests, or a dialog opened before the window exists) dialogs simply open
+    at their default size and nothing is recorded.
+    """
+
+    def __init__(self) -> None:
+        self._get_sizes: Callable[[], dict[str, list[int]]] | None = None
+        self._on_change: Callable[[], None] | None = None
+
+    def attach(
+        self, get_sizes: Callable[[], dict[str, list[int]]], on_change: Callable[[], None]
+    ) -> None:
+        """Connect the store: ``get_sizes`` returns the live mapping (read on
+        every use, so a reloaded config is honoured) and ``on_change`` saves
+        it after a dialog closes at a new size."""
+        self._get_sizes = get_sizes
+        self._on_change = on_change
+
+    def detach(self) -> None:
+        self._get_sizes = None
+        self._on_change = None
+
+    def apply(self, dialog: QDialog, default: QSize) -> None:
+        key = type(dialog).__name__
+        saved = self._get_sizes().get(key) if self._get_sizes is not None else None
+        if saved and len(saved) == 2 and all(value > 0 for value in saved):
+            size = QSize(saved[0], saved[1])
+        else:
+            size = default
+        dialog.resize(_fit_to_screen(dialog, size))
+        dialog.finished.connect(lambda _result, d=dialog, k=key: self._record(k, d))
+
+    def _record(self, key: str, dialog: QDialog) -> None:
+        if self._get_sizes is None:
+            return
+        sizes = self._get_sizes()
+        size = [dialog.width(), dialog.height()]
+        if sizes.get(key) == size:
+            return
+        sizes[key] = size
+        if self._on_change is not None:
+            self._on_change()
+
+
+def _fit_to_screen(dialog: QDialog, size: QSize) -> QSize:
+    screen = dialog.screen() or QApplication.primaryScreen()
+    if screen is None:
+        return size
+    available = screen.availableGeometry()
+    return QSize(
+        min(size.width(), int(available.width() * DIALOG_MAX_SCREEN_FRACTION)),
+        min(size.height(), int(available.height() * DIALOG_MAX_SCREEN_FRACTION)),
+    )
+
+
+#: The one store every dialog uses; ``MainWindow`` attaches it to config.
+dialog_sizes = DialogSizeMemory()
+
+
+def remember_dialog_size(dialog: QDialog, width: int, height: int | None = None) -> None:
+    """Size ``dialog`` as it was last closed, or ``width`` x ``height`` the
+    first time, and record its size when it closes.
+
+    Call at the end of ``__init__``. ``height=None`` keeps the height the
+    dialog's contents ask for, for forms that only need to be wider.
+    """
+    if height is None:
+        height = dialog.sizeHint().height()
+    dialog_sizes.apply(dialog, QSize(width, height))
+
+
 __all__ = [
     "DEFAULT_WINDOW_SIZE",
+    "DIALOG_MAX_SCREEN_FRACTION",
+    "DialogSizeMemory",
     "NEW_WINDOW_FRACTION",
     "NEW_WINDOW_MIN_SIZE",
     "NEW_WINDOW_OFFSET_PX",
@@ -95,4 +180,6 @@ __all__ = [
     "apply_new_window_geometry",
     "apply_window_state",
     "capture_window_state",
+    "dialog_sizes",
+    "remember_dialog_size",
 ]
