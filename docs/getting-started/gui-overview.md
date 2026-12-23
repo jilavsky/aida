@@ -121,7 +121,9 @@ At the right-hand end, separated from the rest:
   already sent into a stored workflow. See [workflows.md](../guides/workflows.md).
 - **View → Conversations Column / Session Column / Reset Column Widths** —
   show or hide either side column, or put all three back to their default
-  widths. The way back from a column you dragged shut.
+  widths. The small ◀ / ▶ buttons on the edges between the columns do the
+  same for the side columns, and stay at the window edge when a column is
+  hidden, so a click brings it back. Dragging an edge still works.
 - **View → Tool Calls → Hidden / Grouped / Expanded** — how much of the
   agent's tool use the transcript shows. See "Tool calls in the transcript"
   below.
@@ -152,19 +154,34 @@ The window splits into three columns:
 - **Conversations sidebar** (left) — see below.
 - **Chat column** (center) — a title strip, the message transcript, and
   the input box (attachments, drag-and-drop, cancel/send).
-% CHECK(Jan): the session column has five collapsible sections, titled "Folders", "MCP Servers",
-% "Skills", "Quick Tasks" and "Workspace Notes". Skills and Workspace Notes are not described
-% below, and the order below (Folders, Quick Tasks, MCP) differs from the window.
-- **Session column** (right) — the active workspace's live state:
-  % CHECK(Jan): the section header in the window says "Folders"; the "Workspace permissions"
-  % group-box title is cleared by CollapsibleSection, so that label is not visible.
-  - **FolderDisplay** — labeled "Workspace permissions" in the UI, since it
-    covers everything a session may touch, not just folders — shows the
-    workspace's source folders, target folder, sidecar folder name, allowed
-    commands, and Python interpreter, each editable in place with a "Save to
-    Workspace" button — see [workspaces.md](../guides/workspaces.md) and
-    [coding-and-scripting.md](../guides/coding-and-scripting.md) (for the command
-    allowlist and interpreter).
+- **Session column** (right) — the active workspace's live state, in
+  collapsible sections: Folders, Security, MCP Servers, Knowledge Bases,
+  Skills, Quick Tasks and Workspace Notes. Click a section's title to
+  collapse it; a collapsed section shows a one-line summary after its title
+  ("Folders — 2 source · target results", "MCP Servers — 1 of 8 running").
+  A new install starts with Security, Skills and Workspace Notes collapsed;
+  AIDA then remembers which sections you keep open.
+  - **Folders** — the workspace's source folders (the agent reads them) and
+    target folder (it writes there): **Add…**, a **✕** per folder,
+    **Change…**, and folders dropped from Finder or Explorer. Right-click a
+    folder to open it or copy its path; one that cannot be reached is
+    marked ⚠. See
+    [workspaces.md](../guides/workspaces.md).
+  - **Security** — safety mode (**Ask before changes** or **Work without
+    asking**; the status bar shows a badge while relaxed mode is on),
+    whether the agent may run scripts and commands, the Python interpreter
+    (**Choose ▼** lists the environments found on this computer; **Test**
+    checks one),
+    and the allowed commands. Every edit
+    in Folders and Security applies to the running chat at once; **Save to
+    Workspace** keeps it for future chats. See
+    [workspaces.md](../guides/workspaces.md) and
+    [safety-and-permissions.md](../reference/safety-and-permissions.md).
+  - **Knowledge Bases** — the workspace's knowledge bases with their chunk
+    counts; **Update** indexes new and changed files, **Rebuild** re-indexes
+    everything (it asks first). A running build counts files done and can
+    be cancelled. See
+    [knowledge-bases.md](../guides/knowledge-bases.md).
   - **Quick Tasks** — a per-workspace list of short, reusable prompt
     templates for routine jobs ("summarize today's scans in the source
     folder", "fit every dataset with a Unified level and tabulate Rg").
@@ -182,7 +199,18 @@ The window splits into three columns:
     is a live control: ticking/unticking it actually starts or stops that
     server right now (not merely a preference for next session), and the
     checked state always reflects which servers are actually running,
-    refreshed after every start/stop. A "MCP Servers…" button below the
+    refreshed after every start/stop. A server that is still starting is
+    shown ticked and greyed out, and a line below the checkboxes reads
+    "Starting: arxiv 12 s" until it answers or times out (30 s by
+    default); the window stays usable meanwhile. A server ticked while the
+    chat itself is still starting waits for the chat, then starts and adds
+    its tools to it. A server whose last start failed is shown in red, with
+    the error as its tooltip; tick it again to retry. Right-click a server
+    for **Restart**, **Show Error…** (a failed one), **Show Log…** (its tool
+    calls, in the MCP Servers dialog) and **Copy Error**. A name too long for
+    the column is shortened in the middle, with the full name as its
+    tooltip. Names sort alphabetically regardless of capital letters. A
+    "MCP Servers…" button below the
     checkboxes opens the full management dialog. See
     [mcp-servers.md](../reference/mcp-servers.md).
 
@@ -291,6 +319,13 @@ menu's, see above.
 (gui-overview-dialogs)=
 ## Dialogs reachable from the Configure menu
 
+Each configuration dialog opens at the size you last left it, so one you
+widened to fit long paths stays wide. Lists of folders (a workspace's source
+folders, a knowledge base's sources, the global allowed folders) have
+**Add Folder…**, **Type a Path** and **Remove** buttons; you can also drop
+folders on the list from Finder or Explorer, paste paths into it (one row
+per line), or double-click a row to edit it.
+
 % CHECK(Jan): the Code Editor dialog at the end of this list opens from the toolbar, not the
 % Configure menu; the Workflows… and Schedules… dialogs (Configure menu) are not listed.
 
@@ -345,6 +380,12 @@ profile you last used.
 
 % CHECK(Jan): the status bar also shows a permanent "Context: Nk / Mk (P%)" label next to the
 % cost (described in reference/context-and-limits.md), not mentioned here.
+
+While a session starts, an MCP server that has not answered yet is named
+with a seconds counter ("Starting session — waiting for MCP server
+Paperpeel-arXiv… 12 s"), and the MCP Servers section shows it as starting; a
+server that never answers holds startup until its timeout (30 s by default),
+then the session starts without it.
 
 Shows session status messages (e.g. "Starting session…", "Ready — \<profile\>",
 "Startup failed", or a transient "Context trimmed: dropped N old turns (~M

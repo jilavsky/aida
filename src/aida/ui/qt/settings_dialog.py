@@ -23,6 +23,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
 
+from aida.config.paths import normalize_pasted_path
 from aida.config.settings import AppConfig, ProviderProfile
 from aida.documents.ocr.standalone import PageTestResult, route_description, run_page_test
 from aida.ui.qt._qt import (
@@ -31,7 +32,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -46,10 +46,12 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.forms import fill_safety_mode_combo, form_layout, safety_mode_of
 from aida.ui.qt.page_test_dialog import PageTestDialog
+from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.window_state import remember_dialog_size
 
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
-SAFETY_MODES = ["confirm", "relaxed"]
 TRANSCRIPT_TOOL_RESULT_MODES = ["off", "summary", "full"]
 
 #: ``(app_config, profiles, chat_profile_name, pdf, page_index)`` -> a future
@@ -115,7 +117,7 @@ class SettingsDialog(QDialog):
         self._page_test_dialog: PageTestDialog | None = None
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._font_size_spin = QSpinBox(self)
         self._font_size_spin.setRange(6, 48)
@@ -205,18 +207,16 @@ class SettingsDialog(QDialog):
         # U3: the remaining AppConfig fields that previously required
         # hand-editing config.yaml.
         self._default_safety_combo = QComboBox(self)
-        self._default_safety_combo.addItems(SAFETY_MODES)
-        index = self._default_safety_combo.findText(app_config.default_safety_mode)
-        if index >= 0:
-            self._default_safety_combo.setCurrentIndex(index)
+        fill_safety_mode_combo(self._default_safety_combo, app_config.default_safety_mode)
         form.addRow("Default safety mode:", self._default_safety_combo)
 
-        self._allowed_folders_edit = QPlainTextEdit("\n".join(app_config.allowed_folders), self)
-        self._allowed_folders_edit.setPlaceholderText(
-            "One folder per line — implicitly allowed for every workspace/session,\n"
-            "on top of that workspace's own source/target folders"
+        self._allowed_folders_edit = PathListEdit(
+            list(app_config.allowed_folders), visible_rows=3, parent=self
         )
-        self._allowed_folders_edit.setMaximumHeight(80)
+        self._allowed_folders_edit.setToolTip(
+            "Allowed for every workspace and chat, on top of each workspace's own "
+            "source and target folders."
+        )
         form.addRow("Global allowed folders:", self._allowed_folders_edit)
 
         self._command_allowlist_edit = QPlainTextEdit("\n".join(app_config.command_allowlist), self)
@@ -328,7 +328,7 @@ class SettingsDialog(QDialog):
         documents_layout.addWidget(self._ocr_backend_check)
         self._ocr_profile_combo = QComboBox(documents_group)
         self._ocr_profile_combo.addItem("(use the chat model)", None)
-        for name in sorted(profiles or {}):
+        for name in sorted(profiles or {}, key=str.casefold):
             self._ocr_profile_combo.addItem(name, name)
         if app_config.ocr_profile:
             index = self._ocr_profile_combo.findData(app_config.ocr_profile)
@@ -376,6 +376,7 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 760)
 
     def _on_browse_records_dir(self) -> None:
         folder = QFileDialog.getExistingDirectory(
@@ -521,17 +522,16 @@ class SettingsDialog(QDialog):
         return self._max_iterations_spin.value()
 
     def default_safety_mode(self) -> str:
-        return self._default_safety_combo.currentText()
+        return safety_mode_of(self._default_safety_combo)
 
     def transcript_tool_results(self) -> str:
         return self._transcript_tool_results_combo.currentText()
 
     def allowed_folders(self) -> list[str]:
-        return [
-            line.strip()
-            for line in self._allowed_folders_edit.toPlainText().splitlines()
-            if line.strip()
-        ]
+        """The folders as paths: pasted quotes, shell escapes and
+        ``file://`` removed, as the workspace editor does."""
+        cleaned = (normalize_pasted_path(path) for path in self._allowed_folders_edit.paths())
+        return list(dict.fromkeys(path for path in cleaned if path))
 
     def command_allowlist(self) -> list[str]:
         return [

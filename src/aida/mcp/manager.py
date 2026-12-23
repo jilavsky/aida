@@ -13,9 +13,11 @@ is the piece that actually plugs the MCP layer into ``aida.core.agent``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -125,6 +127,13 @@ def namespaced_tool_name(server_name: str, tool_name: str) -> str:
     )
 
 
+def tool_name_prefix(server_name: str) -> str:
+    """The start every provider-facing tool name of ``server_name`` shares
+    (``namespaced_tool_name``), for finding or dropping that server's tools.
+    A server named ``paper.search`` has tools named ``paper_search__...``."""
+    return f"{_sanitize_part(server_name, limit=_MAX_SERVER_PART)}{NAMESPACE_SEPARATOR}"
+
+
 @dataclass
 class ConnectionTestResult:
     """Phase 7's "Test connection" button: initialize + list tools, report
@@ -173,6 +182,12 @@ class McpManager:
         # itself happened to be launched from.
         self._scratch_dir = scratch_dir
         self.start_errors: dict[str, str] = {}
+        #: One launch in flight per server name. A second ``start_server``
+        #: for the same name waits for it instead of spawning a second
+        #: process, and ``stop_server`` waits for it before stopping.
+        self._pending_starts: dict[str, asyncio.Future[dict[str, NativeTool]]] = {}
+        #: Set by ``aclose``: a closed manager starts nothing more.
+        self._closed = False
 
     @property
     def enabled_server_names(self) -> list[str]:
@@ -219,9 +234,16 @@ class McpManager:
             if handle.instructions
         }
 
-    async def start_all(self) -> dict[str, NativeTool]:
+    async def start_all(
+        self, on_progress: Callable[[list[str]], None] | None = None
+    ) -> dict[str, NativeTool]:
         """Launch every enabled server and return namespaced ``NativeTool``s
         ready to merge into an ``AgentLoop``'s tool set.
+
+        ``on_progress`` is called with the names still starting (sorted,
+        case-insensitively): once before the launches and again each time a
+        server finishes or fails, ending with an empty list. A frontend uses
+        it to say which server a slow startup is waiting for.
 
         Launched concurrently (B4: sequential startup meant N servers paid
         N times the slowest one's handshake latency — a real cost with
@@ -241,8 +263,26 @@ class McpManager:
         # Handles that finished starting, so a cancelled or crashed gather
         # never leaves a subprocess that aclose() does not know about.
         started: dict[str, McpServerHandle] = {}
+        pending = set(self._configs)
+
+        def _report() -> None:
+            if on_progress is None:
+                return
+            try:
+                on_progress(sorted(pending, key=str.casefold))
+            except Exception:  # a display hook must never break startup
+                logger.exception("MCP start progress callback failed")
 
         async def _start_one(
+            name: str, config: McpServerConfig
+        ) -> tuple[McpServerHandle, dict[str, NativeTool]] | None:
+            try:
+                return await _launch_one(name, config)
+            finally:
+                pending.discard(name)
+                _report()
+
+        async def _launch_one(
             name: str, config: McpServerConfig
         ) -> tuple[McpServerHandle, dict[str, NativeTool]] | None:
             handle = McpServerHandle(config, **self._handle_kwargs(config))
@@ -265,6 +305,7 @@ class McpManager:
                 await _stop_quietly(name, handle)
                 return None
 
+        _report()
         try:
             results = await asyncio.gather(
                 *(_start_one(name, config) for name, config in self._configs.items())
@@ -348,9 +389,21 @@ class McpManager:
         config = self._configs.get(name)
         if config is None:
             raise McpServerError(f"mcp server {name!r} is not configured")
+        if self._closed:
+            raise McpServerError(f"mcp server {name!r} not started: the chat is closing")
         if name in self._handles:
             return self._tools_for(name, config, self._handles[name].list_tools())
 
+        pending = self._pending_starts.get(name)
+        if pending is None:
+            pending = asyncio.ensure_future(self._launch(name, config))
+            self._pending_starts[name] = pending
+            pending.add_done_callback(lambda _done, name=name: self._pending_starts.pop(name, None))
+        # Shielded: a cancelled caller must not abandon a launch that another
+        # caller (or a later stop_server) is still waiting on.
+        return await asyncio.shield(pending)
+
+    async def _launch(self, name: str, config: McpServerConfig) -> dict[str, NativeTool]:
         handle = McpServerHandle(config, **self._handle_kwargs(config))
         try:
             mcp_tools = await handle.start()
@@ -362,7 +415,13 @@ class McpManager:
         return self._tools_for(name, config, mcp_tools)
 
     async def stop_server(self, name: str) -> None:
-        """Stop one running server. A no-op if it isn't running."""
+        """Stop one running server. A no-op if it isn't running. A server
+        still starting is waited for first, so it is stopped rather than
+        left running once its launch finishes."""
+        pending = self._pending_starts.get(name)
+        if pending is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(pending)
         handle = self._handles.pop(name, None)
         if handle is not None:
             await handle.stop()
@@ -558,7 +617,18 @@ class McpManager:
         return artifact
 
     async def aclose(self) -> None:
-        """Stop every server. One failing to stop does not keep the others running."""
+        """Stop every server, including any still starting, and start no
+        more. One failing to stop does not keep the others running.
+
+        A start in flight (``start_server``) is cancelled, which also tears
+        down its half-started process (``McpServerHandle.start``); waiting
+        for it instead could take its whole startup timeout."""
+        self._closed = True
+        pending = list(self._pending_starts.values())
+        for future in pending:
+            future.cancel()
+        if pending:
+            await asyncio.wait(pending)
         handles, self._handles = self._handles, {}
         for name, handle in handles.items():
             await _stop_quietly(name, handle)
@@ -577,4 +647,5 @@ __all__ = [
     "ConnectionTestResult",
     "McpManager",
     "namespaced_tool_name",
+    "tool_name_prefix",
 ]

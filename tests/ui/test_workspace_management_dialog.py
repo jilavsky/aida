@@ -56,7 +56,7 @@ def test_workspace_form_seeds_fields_when_editing(qapp, aida_home: Path):
     assert dialog._name_edit.isReadOnly()
     assert dialog._name_edit.text() == "pyirena"
     assert dialog._profile_combo.currentText() == "mock-profile"
-    assert dialog._source_folders_edit.toPlainText() == "/data/in"
+    assert dialog._source_folders_edit.paths() == ["/data/in"]
     assert dialog._target_folder_edit.text() == "/data/out"
     assert dialog._mcp_group_combo.currentText() == "analysis"
     assert dialog._system_prompt_edit.toPlainText() == "You are a SAXS expert."
@@ -109,7 +109,7 @@ def test_workspace_form_defaults_when_adding(qapp, aida_home: Path):
     dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
     assert dialog._profile_combo.currentText() == "(none)"
     assert dialog._mcp_group_combo.currentText() == "none"
-    assert dialog._safety_combo.currentText() == "confirm"
+    assert dialog._safety_combo.currentData() == "confirm"
     assert dialog._scripting_checkbox.isChecked()
     assert dialog._script_timeout_spin.value() == 30
 
@@ -135,7 +135,7 @@ def test_workspace_form_result_config_reflects_edited_fields(qapp, aida_home: Pa
     dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
     dialog._name_edit.setText("pyirena")
     dialog._profile_combo.setCurrentText("mock-profile")
-    dialog._source_folders_edit.setPlainText("/data/one\n/data/two")
+    dialog._source_folders_edit.set_paths(["/data/one", "/data/two"])
     dialog._target_folder_edit.setText("/data/out")
     dialog._command_allowlist_edit.setPlainText("git status\ngit log *")
 
@@ -151,7 +151,7 @@ def test_workspace_form_cleans_up_pasted_folder_paths(qapp, aida_home: Path):
     settings = _settings_with_a_profile(aida_home)
     dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
     dialog._name_edit.setText("notes")
-    dialog._source_folders_edit.setPlainText('"/data/My Notes"\nfile:///data/USAXS%20runs')
+    dialog._source_folders_edit.set_paths(['"/data/My Notes"', "file:///data/USAXS%20runs"])
     dialog._target_folder_edit.setText("  '/data/My Output'  ")
 
     config = dialog.result_config()
@@ -228,7 +228,7 @@ def test_workspace_form_warns_when_relaxed_mode_is_newly_enabled(
     settings = _settings_with_a_profile(aida_home)
     dialog = WorkspaceFormDialog(settings=settings, skills_dir=aida_home / "skills")
     dialog._name_edit.setText("ws")
-    dialog._safety_combo.setCurrentText("relaxed")
+    dialog._safety_combo.setCurrentIndex(dialog._safety_combo.findData("relaxed"))
 
     warned = []
     monkeypatch.setattr(

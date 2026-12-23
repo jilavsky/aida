@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from aida.artifacts.base import JsonArtifact, TableArtifact, TextArtifact
 from aida.config.logging_setup import get_logger
@@ -83,6 +86,14 @@ class IngestResult:
     #: reported here so the CLI/GUI can say "N cached files could not be
     #: re-checked" instead of either lying about them or deleting them.
     unverified_files: list[str] = field(default_factory=list)
+    #: Folders beneath a source folder that could not be listed (no
+    #: permission, a placeholder mount). Files indexed from them are kept
+    #: as unverified, and new files in them cannot be found.
+    unreadable_folders: list[str] = field(default_factory=list)
+    #: The index was emptied before this pass because it had been built
+    #: with another embedding profile, model or chunk settings; files from
+    #: sources that were unavailable this pass are no longer in it.
+    index_cleared: bool = False
     chunk_count: int = 0
 
 
@@ -147,48 +158,64 @@ def _missing_source_folders(source_folders: list[str]) -> list[str]:
     return [folder for folder in source_folders if not _folder_is_usable(_resolved_folder(folder))]
 
 
-def _discover_files(source_folders: list[str]) -> tuple[list[Path], list[Path]]:
-    """``(discovered files, roots that were fully enumerated)``.
+@dataclass
+class _Discovery:
+    """What one walk of the source entries found."""
 
-    The second element is what makes safe pruning possible. Reconciliation
-    used to delete every indexed path that discovery did not rediscover,
-    with no way to distinguish "this file was deleted" from "the volume it
-    lives on isn't mounted right now" — so unplugging an external drive, a
-    dropped network share, a cloud-sync placeholder folder, or a transient
-    permissions error would erase that source's chunks from the index. The
-    warning was already there; the useful offline cache was already gone.
-    Only roots that appear here were actually walked end to end, and only
-    entries beneath them may be pruned.
+    files: list[Path] = field(default_factory=list)
+    #: Source entries walked end to end, apart from ``blocked``.
+    enumerated_roots: list[Path] = field(default_factory=list)
+    #: Folders beneath an enumerated root that could not be listed.
+    blocked: list[Path] = field(default_factory=list)
 
-    A root is reported as enumerated only if its *whole* walk finished:
-    an ``OSError`` partway through (a subfolder that lost access mid-walk)
-    yields whatever was found so far but withholds the root, because a
-    partial listing is exactly the input that makes pruning destructive.
-    """
+
+def _walk_folder(root: Path) -> tuple[list[Path], list[Path]]:
+    """``(every file under root, folders beneath it that could not be
+    listed)``. ``os.walk`` with an error callback, because
+    ``Path.rglob`` skips a folder it may not list without saying so."""
     files: list[Path] = []
-    enumerated_roots: list[Path] = []
+    blocked: list[Path] = []
+
+    def on_error(exc: OSError) -> None:
+        blocked.append(Path(exc.filename) if exc.filename else root)
+
+    for dirpath, _dirnames, filenames in os.walk(root, onerror=on_error):
+        base = Path(dirpath)
+        files.extend(base / name for name in filenames)
+    return files, blocked
+
+
+def _discover_files(source_folders: list[str]) -> _Discovery:
+    """Find the ingestible files under the source entries, and record which
+    parts of them were actually listed.
+
+    That record is what makes pruning safe: an indexed file not found
+    again is only confirmed gone when the folder it was in was listed.
+    "Not found" on an unplugged drive, a dropped network share, a
+    cloud-sync placeholder or a folder that lost permission means "could
+    not look", and such files are kept as unverified instead of deleted.
+    """
+    discovery = _Discovery()
     for folder in source_folders:
         root = _resolved_folder(folder)
         if root.is_file():
             if root.suffix.lower() in INGESTIBLE_SUFFIXES:
-                files.append(root)
+                discovery.files.append(root)
             # A single configured *file* is its own root: reaching here
             # means it was resolvable, so its index entry is verifiable.
-            enumerated_roots.append(root)
+            discovery.enumerated_roots.append(root)
             continue
         if not _folder_is_usable(root):
             continue
-        try:
-            candidates = sorted(root.rglob("*"))
-        except OSError:
-            continue  # a subfolder lost access mid-walk — reported via missing_folders, not raised here
-        files.extend(
+        candidates, blocked = _walk_folder(root)
+        discovery.files.extend(
             path
-            for path in candidates
-            if path.is_file() and path.suffix.lower() in INGESTIBLE_SUFFIXES
+            for path in sorted(candidates)
+            if path.suffix.lower() in INGESTIBLE_SUFFIXES and path.is_file()
         )
-        enumerated_roots.append(root)
-    return files, enumerated_roots
+        discovery.enumerated_roots.append(root)
+        discovery.blocked.extend(blocked)
+    return discovery
 
 
 def _is_under(path: Path, root: Path) -> bool:
@@ -222,13 +249,18 @@ async def _ingest_file(
     conn: sqlite3.Connection,
     path: Path,
     *,
+    mtime: float,
     kb: KnowledgeBaseConfig,
     embeddings_provider: EmbeddingsProvider,
 ) -> int:
     """Chunk, embed, and store one file. Returns the chunk count written.
     Raises on an unreadable file (an ``OSError``, a document-reader-
     specific parse error, ...) — callers record it as skipped rather than
-    aborting the pass."""
+    aborting the pass.
+
+    ``mtime`` is the file's modification time read *before* its text is:
+    a file edited while it is being embedded is then stored with the older
+    time, and the next Update indexes it again."""
     # _extract_text -> read_document() is synchronous (PDF/DOCX/PPTX
     # parsing, disk I/O) and this runs on the one shared background loop
     # that also drives chat turns and MCP calls — a large PDF parse would
@@ -244,11 +276,58 @@ async def _ingest_file(
     kb_index.replace_file_chunks(
         conn,
         source_path=str(path),
-        mtime=path.stat().st_mtime,
+        mtime=mtime,
         chunks_with_embeddings=list(zip(chunks, embeddings, strict=True)),
         embedding_profile=kb.embedding_profile or "",
     )
     return len(chunks)
+
+
+#: ``on_progress(done, total)``: files (re-)indexed so far, of those this
+#: pass has to (re-)index. Unchanged files an update skips are not counted.
+IngestProgress = Callable[[int, int], None]
+
+
+def _report_progress(on_progress: IngestProgress | None, done: int, total: int) -> None:
+    if on_progress is None:
+        return
+    try:
+        on_progress(done, total)
+    except Exception:  # a display hook must never break a build
+        logger.exception("knowledge base progress callback failed")
+
+
+def _model_identity(embeddings_provider: EmbeddingsProvider) -> str:
+    """``model_identity``, or empty for an embedder that does not subclass
+    ``EmbeddingsProvider`` and so cannot say."""
+    return getattr(embeddings_provider, "model_identity", "") or ""
+
+
+def _build_fingerprint(
+    kb: KnowledgeBaseConfig, embeddings_provider: EmbeddingsProvider
+) -> dict[str, Any]:
+    """What a chunk built now is built with; chunks built any other way do
+    not belong in the same index."""
+    return {
+        "embedding_profile": kb.embedding_profile or "",
+        "embedding_model": _model_identity(embeddings_provider),
+        "chunk_size": kb.chunk_size,
+        "chunk_overlap": kb.chunk_overlap,
+    }
+
+
+def _index_matches(conn: sqlite3.Connection, fingerprint: dict[str, Any]) -> bool:
+    """Whether every chunk in the index was built the way ``fingerprint``
+    says. An index from before fingerprints were recorded matches when its
+    embedding profile does and its vectors all have one length."""
+    if kb_index.chunk_count(conn) == 0:
+        return True
+    if len(kb_index.embedding_sizes(conn)) > 1:
+        return False
+    stored = kb_index.build_fingerprint(conn)
+    if stored is None:
+        return kb_index.embedding_profile_used(conn) == fingerprint["embedding_profile"]
+    return stored == fingerprint
 
 
 async def _run_ingest(
@@ -257,14 +336,38 @@ async def _run_ingest(
     embeddings_provider: EmbeddingsProvider,
     *,
     force: bool,
+    on_progress: IngestProgress | None = None,
 ) -> IngestResult:
+    """One pass. Each file is committed on its own, so a cancelled pass
+    (``asyncio`` cancellation, the GUI's Cancel) leaves every file it
+    finished indexed and the rest as they were; the next Update carries on
+    from there. Pruning happens only at the end of a full pass.
+
+    An index built with another embedding profile, model or chunk settings
+    is emptied first, so a cancelled or partly failed pass never leaves
+    vectors from two models side by side, and Update re-indexes every file
+    the cleared index no longer holds."""
     result = IngestResult()
     result.missing_folders = _missing_source_folders(kb.source_folders)
+    fingerprint = _build_fingerprint(kb, embeddings_provider)
+    if _index_matches(conn, fingerprint):
+        kb_index.set_build_fingerprint(conn, fingerprint)
+    else:
+        logger.warning(
+            "knowledge base %r was built with other embedding or chunk settings — clearing it",
+            kb.name,
+        )
+        kb_index.clear_index(
+            conn, fingerprint=fingerprint, embedding_profile=kb.embedding_profile or ""
+        )
+        result.index_cleared = True
     indexed_mtimes = kb_index.indexed_source_mtimes(conn)
     seen_paths: set[str] = set()
+    to_index: list[tuple[Path, float, bool]] = []
 
-    discovered, enumerated_roots = _discover_files(kb.source_folders)
-    for path in discovered:
+    discovery = _discover_files(kb.source_folders)
+    configured_roots = [_resolved_folder(folder) for folder in kb.source_folders]
+    for path in discovery.files:
         key = str(path)
         already_indexed = key in indexed_mtimes
         # This stat() sat outside the try below, so a file deleted (or a
@@ -284,9 +387,16 @@ async def _run_ingest(
         seen_paths.add(key)
         if not force and already_indexed and indexed_mtimes[key] == mtime:
             continue  # unchanged since the last build/update — skip re-embedding it
+        to_index.append((path, mtime, already_indexed))
 
+    total = len(to_index)
+    _report_progress(on_progress, 0, total)
+    for done, (path, mtime, already_indexed) in enumerate(to_index, start=1):
+        key = str(path)
         try:
-            count = await _ingest_file(conn, path, kb=kb, embeddings_provider=embeddings_provider)
+            count = await _ingest_file(
+                conn, path, mtime=mtime, kb=kb, embeddings_provider=embeddings_provider
+            )
         except Exception as exc:  # noqa: BLE001 - one bad file must not abort a pass over many
             # Deliberately broad, not just (OSError, UnsupportedDocumentFormatError):
             # verified a real corrupt-but-.pdf-named file raises
@@ -296,34 +406,39 @@ async def _run_ingest(
             # aida.core.agent.AgentLoop._run_turns already documents for
             # tool calls applies here across potentially hundreds of files.
             result.skipped_files.append(f"{key}: {exc}")
+            _report_progress(on_progress, done, total)
             continue
 
         (result.updated_files if already_indexed else result.added_files).append(key)
         result.chunk_count += count
+        _report_progress(on_progress, done, total)
 
-    # Prune only what this pass could actually *confirm* is gone.
-    #
-    # This used to be `set(indexed_mtimes) - seen_paths`, deleting every
-    # indexed path discovery had not rediscovered. That treats "not found"
-    # and "could not look" as the same answer, and they are not: an
-    # unplugged external drive, a dropped network share, a cloud-sync
-    # placeholder folder, or a momentary permissions error all produce an
-    # empty listing for a root whose files are perfectly intact. The result
-    # was that a temporary outage silently destroyed the cached chunks for
-    # that whole source — the one thing an offline index is *for*. A
-    # warning was returned, but only after the deletion.
-    #
-    # A path is therefore only prunable if it lies under a root that was
-    # walked end to end this pass. Anything else is kept and reported as
-    # unverified, so the answer to "is this file still there?" stays
-    # "unknown" rather than being resolved as "no".
+    # Prune what this pass confirmed is gone, and what is no longer in the
+    # knowledge base's sources at all. A file under a configured source
+    # that could not be listed this pass (an unplugged drive, a dropped
+    # share, a folder without permission) is kept and reported as
+    # unverified: "could not look" is not "deleted", and keeping the
+    # offline copy is what the index is for.
     for indexed_path in set(indexed_mtimes) - seen_paths:
         candidate = Path(indexed_path)
-        if any(_is_under(candidate, root) for root in enumerated_roots):
+        in_sources = any(_is_under(candidate, root) for root in configured_roots)
+        listed = any(_is_under(candidate, root) for root in discovery.enumerated_roots) and not any(
+            _is_under(candidate, folder) for folder in discovery.blocked
+        )
+        if not in_sources or listed:
             kb_index.delete_source(conn, indexed_path)
             result.removed_files.append(indexed_path)
         else:
             result.unverified_files.append(indexed_path)
+
+    result.unreadable_folders = sorted({str(folder) for folder in discovery.blocked})
+    if result.unreadable_folders:
+        logger.warning(
+            "%d folder(s) in knowledge base %r could not be listed: %s",
+            len(result.unreadable_folders),
+            kb.name,
+            ", ".join(result.unreadable_folders[:5]),
+        )
 
     if result.unverified_files:
         result.unverified_files.sort()
@@ -337,26 +452,38 @@ async def _run_ingest(
 
 
 async def rebuild(
-    conn: sqlite3.Connection, kb: KnowledgeBaseConfig, embeddings_provider: EmbeddingsProvider
+    conn: sqlite3.Connection,
+    kb: KnowledgeBaseConfig,
+    embeddings_provider: EmbeddingsProvider,
+    *,
+    on_progress: IngestProgress | None = None,
 ) -> IngestResult:
     """Full re-ingest: every discovered file is (re-)chunked and
     (re-)embedded regardless of whether its mtime already matches the
-    index, and anything indexed but no longer discovered is pruned."""
-    return await _run_ingest(conn, kb, embeddings_provider, force=True)
+    index, and anything indexed but no longer discovered is pruned.
+    ``on_progress(done, total)`` is called before the first file and after
+    each one."""
+    return await _run_ingest(conn, kb, embeddings_provider, force=True, on_progress=on_progress)
 
 
 async def update(
-    conn: sqlite3.Connection, kb: KnowledgeBaseConfig, embeddings_provider: EmbeddingsProvider
+    conn: sqlite3.Connection,
+    kb: KnowledgeBaseConfig,
+    embeddings_provider: EmbeddingsProvider,
+    *,
+    on_progress: IngestProgress | None = None,
 ) -> IngestResult:
     """Incremental re-ingest: a file whose mtime matches what's already
     indexed is skipped entirely (no re-embedding cost); new/changed files
-    are (re-)ingested; files no longer discovered are pruned."""
-    return await _run_ingest(conn, kb, embeddings_provider, force=False)
+    are (re-)ingested; files no longer discovered are pruned.
+    ``on_progress(done, total)`` counts only the files that need indexing."""
+    return await _run_ingest(conn, kb, embeddings_provider, force=False, on_progress=on_progress)
 
 
 __all__ = [
     "EMBED_BATCH_SIZE",
     "INGESTIBLE_SUFFIXES",
+    "IngestProgress",
     "IngestResult",
     "normalize_source_folder",
     "rebuild",

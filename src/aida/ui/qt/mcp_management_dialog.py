@@ -67,7 +67,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -88,11 +87,12 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
+from aida.ui.qt.window_state import remember_dialog_size
 
 #: The two transports ``McpServerHandle`` knows how to speak — see
-#: ``McpServerConfig.type``. Matches ``SAFETY_MODES``'s pattern in
-#: ``settings_dialog.py``: a plain list of the raw values themselves, fed
+#: ``McpServerConfig.type``: a plain list of the raw values themselves, fed
 #: straight into a ``QComboBox``.
 MCP_SERVER_TYPES = ["stdio", "http"]
 
@@ -198,7 +198,7 @@ class ServerFormDialog(QDialog):
         self.setWindowTitle("Edit MCP Server" if self._is_edit else "Add MCP Server")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(server.name if server else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
@@ -326,6 +326,7 @@ class ServerFormDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 680)
 
     def _on_type_changed(self, type_value: str) -> None:
         is_http = type_value == "http"
@@ -591,7 +592,7 @@ class _AddGroupDialog(QDialog):
 
         layout.addWidget(QLabel("Servers in this group:", self))
         self._servers_list = QListWidget(self)
-        for name in sorted(mcp_config.servers):
+        for name in sorted(mcp_config.servers, key=str.casefold):
             item = QListWidgetItem(name, self._servers_list)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked)
@@ -696,7 +697,9 @@ class GroupsDialog(QDialog):
     def _refresh(self) -> None:
         self._list.clear()
         for name in known_group_names(self._mcp_config):
-            members = sorted(s.name for s in resolve_group(self._mcp_config, name))
+            members = sorted(
+                (s.name for s in resolve_group(self._mcp_config, name)), key=str.casefold
+            )
             self._list.addItem(f"{name}  —  {', '.join(members)}{self._tool_count_suffix(members)}")
 
     def _tool_count_suffix(self, member_names: list[str]) -> str:
@@ -921,7 +924,7 @@ class SkillsBrowserDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Skills Installed",
-                "Installed: " + ", ".join(sorted(installed)),
+                "Installed: " + ", ".join(sorted(installed, key=str.casefold)),
             )
         else:
             QMessageBox.information(
@@ -1048,7 +1051,7 @@ class McpManagementDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("MCP Servers")
-        self.resize(760, 520)
+        remember_dialog_size(self, 900, 600)
         self._settings = settings
         self._mcp_mtime = config_mtime(mcp_config_path())
         self._bridge = bridge
@@ -1195,10 +1198,24 @@ class McpManagementDialog(QDialog):
         item = self._server_list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
 
+    def select_server(self, name: str, *, tab: str = "Details") -> None:
+        """Select server ``name`` and show one of its tabs ("Details",
+        "Tools", "Log"); the MCP Servers section's right-click menu opens
+        the dialog this way."""
+        for row in range(self._server_list.count()):
+            item = self._server_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == name:
+                self._server_list.setCurrentItem(item)
+                break
+        for index in range(self._tabs.count()):
+            if self._tabs.tabText(index) == tab:
+                self._tabs.setCurrentIndex(index)
+                break
+
     def _refresh_server_list(self) -> None:
         previous = self._selected_name()
         self._server_list.clear()
-        for name in sorted(self._configs()):
+        for name in sorted(self._configs(), key=str.casefold):
             status = _status_for(name, self._bridge)
             item = QListWidgetItem(f"{name}  [{status}]", self._server_list)
             item.setData(Qt.ItemDataRole.UserRole, name)

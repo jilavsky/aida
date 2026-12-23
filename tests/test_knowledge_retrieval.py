@@ -115,6 +115,48 @@ async def test_retrieve_with_matching_profile_does_not_raise(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_retrieve_raises_when_the_profile_now_uses_another_model(tmp_path: Path):
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await _seed_async(conn, ["Some content."], embedding_profile="profile-a")
+    kb_index.set_build_fingerprint(conn, {"embedding_model": "model-1"})
+
+    class Model2(MockEmbeddings):
+        @property
+        def model_identity(self) -> str:
+            return "model-2"
+
+    with pytest.raises(EmbeddingProfileMismatchError, match="model-2"):
+        await retrieve(
+            conn, "query", embeddings_provider=Model2(), embedding_profile_name="profile-a"
+        )
+
+
+@pytest.mark.asyncio
+async def test_retrieve_raises_on_vectors_of_two_sizes_or_a_query_of_another_size(tmp_path: Path):
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await _seed_async(conn, ["Some content."], embedding_profile="profile-a")
+    with pytest.raises(EmbeddingProfileMismatchError, match="values"):
+        await retrieve(
+            conn,
+            "query",
+            embeddings_provider=MockEmbeddings(dim=32),
+            embedding_profile_name="profile-a",
+        )
+
+    kb_index.replace_file_chunks(
+        conn,
+        source_path="/docs/other.md",
+        mtime=0.0,
+        chunks_with_embeddings=[(Chunk(text="x", heading=None, chunk_index=0), [1.0] * 32)],
+        embedding_profile="profile-a",
+    )
+    with pytest.raises(EmbeddingProfileMismatchError, match="more than one"):
+        await retrieve(
+            conn, "query", embeddings_provider=MockEmbeddings(), embedding_profile_name="profile-a"
+        )
+
+
+@pytest.mark.asyncio
 async def test_retrieved_passage_carries_source_and_heading(tmp_path: Path):
     conn = kb_index.connect(tmp_path / "kb.db")
     await _seed_async(conn, ["Content about Unified Fit."])

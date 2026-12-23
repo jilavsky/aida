@@ -440,6 +440,55 @@ async def test_cap_of_zero_defers_indefinitely(monkeypatch, aida_home: Path, rec
     assert ran == []
 
 
+@pytest.mark.parametrize(
+    ("deferral", "cap", "runs_at_three_hours"),
+    [
+        ("soft", 3600, True),  # waits past the cap, then runs
+        ("hard", 3600, False),  # a running turn blocks it at any age
+        ("soft", 0, False),  # a zero cap never forces it
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_never_run_interval_schedule_counts_its_wait_from_when_first_due(
+    monkeypatch, aida_home: Path, records_home: Path, deferral, cap, runs_at_three_hours
+):
+    """``due_since`` reports ``now`` for an interval schedule that has never
+    run, so without the remembered first due time it was never overdue and
+    a draft left in the input box held it back indefinitely."""
+    from aida.core.scheduler_runtime import DeferralRequest
+
+    monkeypatch.setattr(
+        "aida.core.session.build_provider", lambda profile: MockProvider([MockTurn(text="done")])
+    )
+    _workflow()
+    settings = _settings(
+        SchedulesConfig(schedules={"s": ScheduleEntry(name="s", workflow="daily", every="1h")})
+    )
+    settings.app.scheduler_max_defer_seconds = cap
+    request = DeferralRequest("held back", hard=deferral == "hard")
+    first_due: dict[str, datetime] = {}
+    start = datetime(2026, 9, 2, 10, 0)
+
+    for minutes in (0, 31):
+        ran = await run_due_schedules(
+            settings,
+            now=start + timedelta(minutes=minutes),
+            should_defer=lambda: request,
+            first_due=first_due,
+        )
+        assert ran == []
+    assert first_due == {"s": start}
+
+    ran = await run_due_schedules(
+        settings,
+        now=start + timedelta(minutes=180),
+        should_defer=lambda: request,
+        first_due=first_due,
+    )
+    assert ran == (["s"] if runs_at_three_hours else [])
+    assert first_due == ({} if runs_at_three_hours else {"s": start})
+
+
 @pytest.mark.asyncio
 async def test_fire_schedule_now_is_refused_while_the_lock_is_held(
     aida_home: Path, records_home: Path

@@ -90,6 +90,15 @@ alternative web frontend.
 
 ### Changelog
 
+- **2026-12-23** — **An allowed command runs without asking in confirm mode
+  too** (§5). A command inside the allowed folders that matches the
+  command allowlist used to ask in `confirm` mode like any write, so
+  adding it to the allowlist, or clicking **Always Allow…** on its
+  confirmation, changed nothing there. Listing a command is explicit
+  consent for that command, independent of how cautious the workspace is
+  about file changes; `confirm` mode keeps asking for writes, deletes and
+  script runs. The always-confirm cases are unchanged: a command outside
+  the allowed folders, or one matching no pattern, asks in every mode.
 - **2026-11-11** — Three decisions from the November 2026 code review.
   (1) **Remote MCP servers are trusted like local ones once configured**
   (§5). Adding a `type: http` server to `mcp.json` is the user's consent
@@ -349,7 +358,8 @@ Premise (user decision): working folders are backed up; disaster recovery is
 - **Relaxed mode** (per workspace, default for analysis workspaces): no per-action
   confirmation inside allowed folders. A clear one-time warning explains the deal.
 - **Confirm mode**: per-action confirmation for writes/deletes, for cautious users
-  or sensitive folders.
+  or sensitive folders. Allowlisted shell commands run without asking here too
+  (2026-12-23; see the command allowlist below).
 - **Always confirmed regardless of mode**: any path outside allowed folders; shell
   commands not on the command allowlist; anything that sends local content to a
   network destination other than the configured LLM provider.
@@ -365,9 +375,12 @@ Premise (user decision): working folders are backed up; disaster recovery is
   runnable inside allowed folders (Phase 9). `AppConfig.command_allowlist` (global)
   and `WorkspaceConfig.command_allowlist` (per-workspace) union the same way
   `allowed_folders`/`source_folders` already do. `SafetyGuard.authorize_execute`
-  requires *both* the working directory to be allowed *and* the command to match
-  the allowlist for relaxed/confirm mode to apply at all — either failing is an
-  always-confirm case, matching the rule above. Running a script that already
+  runs a command without asking, in either mode, when *both* the working
+  directory is allowed *and* the command matches the allowlist — either failing
+  is an always-confirm case, matching the rule above. *2026-12-23:* this used to
+  apply the safety mode to an allowed command, so `confirm` mode asked anyway and
+  the allowlist (and **Always Allow…**) did nothing there; listing a command is
+  the user's consent for it in both modes. Running a script that already
   lives in an allowed folder (`run_python_script`) is mode-governed like any other
   write/delete instead (`SafetyGuard.authorize_run_script`) — the allowlist is
   specifically for raw shell command strings (`run_command`), not for content the

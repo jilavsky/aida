@@ -42,7 +42,6 @@ from aida.ui.qt._qt import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -58,6 +57,8 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.forms import form_layout
+from aida.ui.qt.window_state import remember_dialog_size
 
 NO_PROFILE_LABEL = "(workspace default)"
 NO_MCP_GROUP_LABEL = "(workspace default)"
@@ -80,10 +81,10 @@ class StepFormDialog(QDialog):
     def __init__(self, *, step: WorkflowStep | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Edit Step" if step else "Add Step")
-        self.resize(440, 380)
+        remember_dialog_size(self, 560, 420)
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._prompt_edit = QPlainTextEdit(step.prompt if step else "", self)
         self._prompt_edit.setPlaceholderText(
@@ -175,11 +176,11 @@ class WorkflowFormDialog(QDialog):
         super().__init__(parent)
         self._is_edit = is_edit if is_edit is not None else workflow is not None
         self.setWindowTitle("Edit Workflow" if self._is_edit else "Add Workflow")
-        self.resize(560, 600)
+        remember_dialog_size(self, 680, 640)
         self._steps: list[WorkflowStep] = list(workflow.steps) if workflow else []
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(workflow.name if workflow else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
@@ -189,7 +190,7 @@ class WorkflowFormDialog(QDialog):
         form.addRow("Description:", self._description_edit)
 
         self._workspace_combo = QComboBox(self)
-        self._workspace_combo.addItems(sorted(settings.workspaces.workspaces))
+        self._workspace_combo.addItems(sorted(settings.workspaces.workspaces, key=str.casefold))
         if workflow and workflow.workspace:
             index = self._workspace_combo.findText(workflow.workspace)
             if index >= 0:
@@ -201,7 +202,7 @@ class WorkflowFormDialog(QDialog):
 
         self._profile_combo = QComboBox(self)
         self._profile_combo.addItem(NO_PROFILE_LABEL)
-        self._profile_combo.addItems(sorted(settings.providers.profiles))
+        self._profile_combo.addItems(sorted(settings.providers.profiles, key=str.casefold))
         if workflow and workflow.profile:
             index = self._profile_combo.findText(workflow.profile)
             if index >= 0:
@@ -387,7 +388,7 @@ class WorkflowManagementDialog(QDialog):
     def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Workflows")
-        self.resize(680, 460)
+        remember_dialog_size(self, 820, 540)
         self._settings = settings
 
         outer = QHBoxLayout(self)
@@ -434,7 +435,7 @@ class WorkflowManagementDialog(QDialog):
     def _refresh_workflow_list(self) -> None:
         previous = self._selected_name()
         self._workflow_list.clear()
-        for name in sorted(self._names()):
+        for name in sorted(self._names(), key=str.casefold):
             item = QListWidgetItem(name, self._workflow_list)
             item.setData(Qt.ItemDataRole.UserRole, name)
             if name == previous:

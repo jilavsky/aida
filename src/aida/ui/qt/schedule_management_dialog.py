@@ -36,7 +36,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -51,6 +50,8 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.forms import form_layout
+from aida.ui.qt.window_state import remember_dialog_size
 
 #: Deliberately a QComboBox choice, not a pair of QRadioButtons — every
 #: other Qt widget type this dialog needs is already re-exported from
@@ -112,17 +113,17 @@ class ScheduleFormDialog(QDialog):
         super().__init__(parent)
         self._is_edit = entry is not None
         self.setWindowTitle("Edit Schedule" if self._is_edit else "Add Schedule")
-        self.resize(480, 440)
+        remember_dialog_size(self, 600, 480)
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(entry.name if entry else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
         form.addRow("Name:", self._name_edit)
 
         self._workflow_combo = QComboBox(self)
-        self._workflow_combo.addItems(sorted(workflow_names))
+        self._workflow_combo.addItems(sorted(workflow_names, key=str.casefold))
         if entry and entry.workflow:
             index = self._workflow_combo.findText(entry.workflow)
             if index >= 0:
@@ -283,7 +284,7 @@ class ScheduleManagementDialog(QDialog):
     def __init__(self, settings: Settings, scheduler_bridge, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Schedules")
-        self.resize(680, 460)
+        remember_dialog_size(self, 820, 540)
         self._settings = settings
         self._schedules_mtime = config_mtime(schedules_path())
         self._scheduler_bridge = scheduler_bridge
@@ -392,7 +393,7 @@ class ScheduleManagementDialog(QDialog):
     def _refresh_schedule_list(self) -> None:
         previous = self._selected_name()
         self._schedule_list.clear()
-        for name in sorted(self._configs()):
+        for name in sorted(self._configs(), key=str.casefold):
             entry = self._configs()[name]
             timing = f"at {entry.at}" if entry.at else f"every {entry.every}"
             if name in self._running_names:

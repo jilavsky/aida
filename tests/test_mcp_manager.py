@@ -6,6 +6,7 @@ test_mcp_server.py.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import sys
 from pathlib import Path
@@ -16,7 +17,13 @@ from mcp.types import Tool as McpTool
 from aida.artifacts.base import ImageArtifact
 from aida.artifacts.store import ArtifactStore
 from aida.config.settings import McpServerConfig
-from aida.mcp.manager import MCP_RESULT_MAX_CHARS, McpManager, namespaced_tool_name
+from aida.mcp.manager import (
+    MCP_RESULT_MAX_CHARS,
+    McpManager,
+    namespaced_tool_name,
+    tool_name_prefix,
+)
+from aida.mcp.server import McpServerError
 
 MOCK_SERVER_PATH = Path(__file__).parent / "mock_mcp_server.py"
 
@@ -896,3 +903,185 @@ async def test_dead_server_leaves_running_list_and_restart_brings_it_back(tmp_pa
         assert manager.running_server_names == ["mock-mcp"]
     finally:
         await manager.aclose()
+
+
+class _CountingSlowHandle:
+    """Stand-in for McpServerHandle: start() waits on a shared gate, and
+    every construction and stop is counted."""
+
+    created: list[_CountingSlowHandle] = []
+    gate: asyncio.Event | None = None
+    fail_with: str | None = None
+
+    def __init__(self, config: McpServerConfig, **kwargs: object) -> None:
+        self.instructions: str | None = None
+        self.is_running = False
+        self.stopped = False
+        _CountingSlowHandle.created.append(self)
+
+    async def start(self) -> list:
+        assert _CountingSlowHandle.gate is not None
+        await _CountingSlowHandle.gate.wait()
+        if _CountingSlowHandle.fail_with:
+            raise McpServerError(_CountingSlowHandle.fail_with)
+        self.is_running = True
+        return []
+
+    def list_tools(self) -> list:
+        return []
+
+    async def stop(self) -> None:
+        self.stopped = True
+        self.is_running = False
+
+
+@pytest.fixture
+def counting_handle(monkeypatch):
+    from aida.mcp import manager as manager_module
+
+    _CountingSlowHandle.created = []
+    _CountingSlowHandle.gate = asyncio.Event()
+    _CountingSlowHandle.fail_with = None
+    monkeypatch.setattr(manager_module, "McpServerHandle", _CountingSlowHandle)
+    return _CountingSlowHandle
+
+
+@pytest.mark.asyncio
+async def test_concurrent_start_server_launches_one_process(tmp_path, counting_handle):
+    """Ticking a server twice while it starts must not spawn a second copy."""
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    first = asyncio.ensure_future(manager.start_server("slow"))
+    second = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    counting_handle.gate.set()
+    await asyncio.gather(first, second)
+
+    assert len(counting_handle.created) == 1
+    assert manager.running_server_names == ["slow"]
+    await manager.aclose()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_start_server_shares_the_failure(tmp_path, counting_handle):
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    counting_handle.fail_with = "no reply"
+    first = asyncio.ensure_future(manager.start_server("slow"))
+    second = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    counting_handle.gate.set()
+    results = await asyncio.gather(first, second, return_exceptions=True)
+
+    assert len(counting_handle.created) == 1
+    assert all(isinstance(r, McpServerError) for r in results)
+    assert manager.start_errors["slow"] == "no reply"
+    assert manager.running_server_names == []
+
+
+@pytest.mark.asyncio
+async def test_stop_server_while_starting_stops_it_once_started(tmp_path, counting_handle):
+    """Unticking during a start used to be a no-op, and the server then came
+    up and kept running."""
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    start = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    stop = asyncio.ensure_future(manager.stop_server("slow"))
+    await asyncio.sleep(0)
+    counting_handle.gate.set()
+    await asyncio.gather(start, stop)
+
+    assert counting_handle.created[0].stopped is True
+    assert manager.running_server_names == []
+
+
+@pytest.mark.asyncio
+async def test_start_all_reports_which_servers_are_still_starting(tmp_path, counting_handle):
+    """A frontend says which server a slow startup is waiting for."""
+    manager = McpManager(
+        [McpServerConfig(name=n, command="unused") for n in ("beta", "Alpha")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    reports: list[list[str]] = []
+    start = asyncio.ensure_future(manager.start_all(on_progress=reports.append))
+    await asyncio.sleep(0)
+    assert reports == [["Alpha", "beta"]]
+    counting_handle.gate.set()
+    await start
+    assert reports[-1] == []
+    assert len(reports) == 3  # before, after the first, after the second
+    await manager.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_progress_callback_does_not_break_startup(tmp_path, counting_handle):
+    manager = McpManager(
+        [McpServerConfig(name="one", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    counting_handle.gate.set()
+
+    def _broken(_names):
+        raise RuntimeError("display hook bug")
+
+    await manager.start_all(on_progress=_broken)
+    assert manager.running_server_names == ["one"]
+    await manager.aclose()
+
+
+def test_tool_name_prefix_matches_the_namespaced_names_of_a_dotted_server():
+    """Dropping a stopped server's tools finds them by this prefix; a raw
+    ``paper.search__`` matched none of them."""
+    for server in ("paper.search", "my server", "pyirena-mcp", "x" * 80):
+        assert namespaced_tool_name(server, "find").startswith(tool_name_prefix(server))
+
+
+@pytest.mark.asyncio
+async def test_aclose_cancels_a_start_in_flight(tmp_path, counting_handle):
+    """Closing the chat while a server is still starting must not leave it
+    running once its start would have finished."""
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    start = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    await manager.aclose()
+    counting_handle.gate.set()
+    await asyncio.wait([start])
+
+    assert start.cancelled()
+    assert manager.running_server_names == []
+    with pytest.raises(McpServerError):
+        await manager.start_server("slow")
+
+
+@pytest.mark.asyncio
+async def test_aclose_stops_a_real_server_still_starting(tmp_path):
+    """The same with a real subprocess: the half-started process is torn
+    down rather than left to answer later."""
+    slow = tmp_path / "slow_start.py"
+    slow.write_text(
+        "import runpy, sys, time\n"
+        "time.sleep(1.5)\n"
+        "sys.argv = ['mock']\n"
+        f"runpy.run_path({str(MOCK_SERVER_PATH)!r}, run_name='__main__')\n"
+    )
+    manager = McpManager(
+        [McpServerConfig(name="slow", command=sys.executable, args=[str(slow)])],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    start = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0.3)
+    await manager.aclose()
+    await asyncio.wait([start])
+    await asyncio.sleep(2.0)  # past the moment the server would have answered
+
+    assert manager.running_server_names == []

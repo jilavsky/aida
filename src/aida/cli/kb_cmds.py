@@ -218,6 +218,12 @@ def _resolve_embeddings_provider(settings: Settings, kb: KnowledgeBaseConfig):
 
 
 def _print_ingest_result(result) -> None:
+    if result.index_cleared:
+        print(
+            "  NOTE — the index had been built with a different embedding profile, model or "
+            "chunk settings, so it was cleared first; run `aida kb update` to finish an "
+            "interrupted pass"
+        )
     if result.missing_folders:
         print(
             f"  WARNING — source folder(s) not found, nothing indexed from them ({len(result.missing_folders)}):"
@@ -243,6 +249,13 @@ def _print_ingest_result(result) -> None:
         )
         for entry in result.unverified_files:
             print(f"    {entry}")
+    if result.unreadable_folders:
+        print(
+            f"  WARNING — folder(s) that could not be listed ({len(result.unreadable_folders)}); "
+            "files indexed from them were kept, new files in them were not found:"
+        )
+        for folder in result.unreadable_folders:
+            print(f"    {folder}")
     print(f"  total chunks written this pass: {result.chunk_count}")
 
 

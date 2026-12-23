@@ -231,7 +231,7 @@ def get_workspace(settings: Settings, name: str) -> WorkspaceConfig | None:
 
 
 def list_workspace_names(settings: Settings) -> list[str]:
-    return sorted(settings.workspaces.workspaces)
+    return sorted(settings.workspaces.workspaces, key=str.casefold)
 
 
 def save_workspace(

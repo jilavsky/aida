@@ -200,7 +200,13 @@ def test_personal_and_machine_fields_excluded_by_default(populated_home: Path, t
     assert "known_users" not in app
     assert workspaces["workspaces"]["analysis"]["notes"] == ""
     # Per-screen. A window position and font size belong to one monitor.
-    for machine_field in ("window_x", "font_size", "last_workspace_name", "splitter_sizes"):
+    for machine_field in (
+        "window_x",
+        "font_size",
+        "last_workspace_name",
+        "splitter_sizes",
+        "dialog_sizes",
+    ):
         assert machine_field not in app
     # Genuinely portable settings still travel.
     assert app["default_safety_mode"] == "relaxed"

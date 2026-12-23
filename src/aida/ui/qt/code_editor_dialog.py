@@ -21,6 +21,7 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.python_highlighter import PythonHighlighter
+from aida.ui.qt.window_state import remember_dialog_size
 
 
 class CodeEditorDialog(QDialog):
@@ -37,7 +38,7 @@ class CodeEditorDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Code Editor")
-        self.resize(760, 560)
+        remember_dialog_size(self, 900, 640)
         self._saved_scripts_dir = saved_scripts_dir
         self._python_interpreter = python_interpreter
         # B5: previously hardcoded to DEFAULT_RUN_TIMEOUT_SECONDS regardless

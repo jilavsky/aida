@@ -95,7 +95,10 @@ run`, and every schedule fire go through the same policy
   workspace's allowed folders): declined by default. `--yes-in-allowed`
   approves anything *inside* the workspace's own allowed folders — it
   never widens the workspace's own safety mode, and never approves
-  anything outside those folders.
+  anything outside those folders. A shell command on the workspace's
+  allowed commands, run inside its folders, needs no flag: it runs
+  without asking in every mode. One that matches no allowed pattern is
+  always declined.
 - **MCP "confirm before run" tools**: declined by default regardless of
   `--yes-in-allowed`. Each one needs explicit, per-invocation opt-in via
   `--preapprove-tool SERVER__TOOL` (the namespaced name shown in
@@ -349,7 +352,9 @@ By default, a due job waits until:
 None of that is a new "pending" state — a held-back job simply isn't
 marked as having fired, so it stays due and is retried on the very next
 tick. If you're still busy an hour later (configurable — see **Settings**),
-the softer two conditions are waived and it runs anyway; a turn that is
+the softer two conditions are waived and it runs anyway (for an `every`
+schedule that has never run, the hour counts from when this AIDA first
+found it due); a turn that is
 *actually streaming* is never interrupted, at any wait time. An explicit
 **Run Now** from the Schedules dialog always fires immediately, deferral
 skipped entirely — it's you asking for it now.

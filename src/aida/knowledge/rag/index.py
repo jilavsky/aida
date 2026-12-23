@@ -15,10 +15,12 @@ no vector DB" decision (see planning/completed/phase08_rag.md).
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import struct
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from aida.persistence.migrate import apply_migrations
 
@@ -51,6 +53,12 @@ _MIGRATIONS: dict[int, str] = {
 #: (different models' vector spaces aren't comparable), so retrieval checks
 #: this before running similarity search.
 _EMBEDDING_PROFILE_META_KEY = "embedding_profile"
+
+#: The ``meta`` key holding, as JSON, what every chunk in the index was
+#: built with: embedding profile, embedding model, chunk size and overlap
+#: (``aida.knowledge.rag.ingest``). Ingest clears the index before adding
+#: a chunk built any other way, so the chunks never mix two of them.
+_BUILD_FINGERPRINT_META_KEY = "build_fingerprint"
 
 
 @dataclass
@@ -108,6 +116,43 @@ def embedding_profile_used(conn: sqlite3.Connection) -> str | None:
     """Which embedding profile built this index, or ``None`` for an empty/
     never-built one."""
     return get_meta(conn, _EMBEDDING_PROFILE_META_KEY)
+
+
+def build_fingerprint(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """What the index's chunks were built with (see
+    ``_BUILD_FINGERPRINT_META_KEY``), or None for an index built before
+    this was recorded."""
+    raw = get_meta(conn, _BUILD_FINGERPRINT_META_KEY)
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def set_build_fingerprint(conn: sqlite3.Connection, fingerprint: dict[str, Any]) -> None:
+    set_meta(conn, _BUILD_FINGERPRINT_META_KEY, json.dumps(fingerprint, sort_keys=True))
+    conn.commit()
+
+
+def clear_index(
+    conn: sqlite3.Connection, *, fingerprint: dict[str, Any], embedding_profile: str
+) -> None:
+    """Delete every chunk and record what the chunks added next are built
+    with, in one transaction."""
+    conn.execute("DELETE FROM chunks")
+    set_meta(conn, _EMBEDDING_PROFILE_META_KEY, embedding_profile)
+    set_meta(conn, _BUILD_FINGERPRINT_META_KEY, json.dumps(fingerprint, sort_keys=True))
+    conn.commit()
+
+
+def embedding_sizes(conn: sqlite3.Connection) -> set[int]:
+    """The distinct vector lengths stored; more than one means the index
+    mixes embedding models."""
+    rows = conn.execute("SELECT DISTINCT length(embedding) FROM chunks").fetchall()
+    return {row[0] // 4 for row in rows}
 
 
 def replace_file_chunks(
@@ -192,14 +237,18 @@ __all__ = [
     "CURRENT_SCHEMA_VERSION",
     "StoredChunk",
     "all_chunks",
+    "build_fingerprint",
     "chunk_count",
+    "clear_index",
     "connect",
     "delete_source",
     "embedding_profile_used",
+    "embedding_sizes",
     "get_meta",
     "indexed_source_mtimes",
     "pack_embedding",
     "replace_file_chunks",
+    "set_build_fingerprint",
     "set_meta",
     "unpack_embedding",
 ]

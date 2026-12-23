@@ -41,7 +41,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -57,6 +56,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.forms import form_layout
 
 #: Column indexes of the Paths tab.
 _COL_WHAT, _COL_BUNDLE_VALUE, _COL_REPLACEMENT = range(3)
@@ -102,7 +102,7 @@ class ExportSetupDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        form = QFormLayout()
+        form = form_layout()
         base = default_dir or Path.home()
         self._path_edit = QLineEdit(str(base / "aida-setup.zip"), self)
         browse = QPushButton("Browse…", self)
@@ -172,7 +172,7 @@ class ImportSetupDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        form = QFormLayout()
+        form = form_layout()
         self._path_edit = QLineEdit(str(source) if source else "", self)
         self._path_edit.editingFinished.connect(self._on_bundle_changed)
         browse = QPushButton("Browse…", self)
@@ -234,7 +234,7 @@ class ImportSetupDialog(QDialog):
         paths_layout.addLayout(browse_row)
         self._paths_tab = paths_tab
 
-        options = QFormLayout()
+        options = form_layout()
         self._conflict_combo = QComboBox(self)
         for policy in CONFLICT_POLICIES:
             self._conflict_combo.addItem(_CONFLICT_LABELS[policy], policy)

@@ -22,7 +22,6 @@ from aida.ui.qt._qt import (
     QDialogButtonBox,
     QFont,
     QFontMetrics,
-    QFormLayout,
     QGridLayout,
     QInputDialog,
     QLineEdit,
@@ -45,6 +44,7 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
+from aida.ui.qt.forms import form_layout
 
 ALL_USERS_LABEL = "All users"
 
@@ -343,7 +343,7 @@ class CleanupDialog(QDialog):
         self.setWindowTitle("Clean Up Old Conversations")
         layout = QVBoxLayout(self)
 
-        form = QFormLayout()
+        form = form_layout()
         self._days_spin = QSpinBox(self)
         self._days_spin.setRange(1, 3650)
         self._days_spin.setValue(default_days)
@@ -536,12 +536,12 @@ class ConversationsSidebar(QWidget):
         summaries = list(summaries)
         self._all_summaries = [s for s in summaries if s.message_count > 0]
         selected = self._user_filter.currentText()
-        names = sorted({summary.user for summary in summaries if summary.user})
+        names = sorted({summary.user for summary in summaries if summary.user}, key=str.casefold)
         if active_user and active_user not in names:
             # A freshly created name has no conversations yet, but the
             # filter still has to be able to show it — as an empty list,
             # which is the honest answer.
-            names = sorted([*names, active_user])
+            names = sorted([*names, active_user], key=str.casefold)
         has_unlabelled = any(summary.user is None for summary in self._all_summaries)
 
         if active_user is not None and active_user != self._last_active_user:

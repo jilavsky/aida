@@ -48,11 +48,11 @@ def resolve_explicit(mcp_config: McpConfig, names: list[str]) -> list[McpServerC
 
 def known_group_names(mcp_config: McpConfig) -> list[str]:
     """Every group name referenced by at least one configured server, in a
-    stable (sorted) order — useful for CLI help text / error messages."""
+    stable, case-insensitive order — useful for CLI help text / error messages."""
     names: set[str] = set()
     for server in mcp_config.servers.values():
         names.update(server.groups)
-    return sorted(names)
+    return sorted(names, key=str.casefold)
 
 
 def rename_group(mcp_config: McpConfig, old: str, new: str) -> int:

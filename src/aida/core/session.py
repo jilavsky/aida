@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import re
 from collections.abc import Callable
@@ -50,6 +51,7 @@ from aida.config.users import (
 from aida.core.agent import AgentLoop
 from aida.core.confirmation import REMEMBERABLE_ACTIONS, ConfirmAnswer, RememberingConfirm
 from aida.core.context import (
+    CODING_CONTEXT_HEADING,
     DEFAULT_RESERVED_OUTPUT_TOKENS,
     DENSE_CHARS_PER_TOKEN,
     SHRINK_TARGET_FRACTION,
@@ -99,7 +101,7 @@ from aida.knowledge.rag.retrieval import (
     retrieve_from_active_kb,
 )
 from aida.mcp.groups import resolve_explicit, resolve_group
-from aida.mcp.manager import NAMESPACE_SEPARATOR, McpManager
+from aida.mcp.manager import McpManager, tool_name_prefix
 from aida.persistence.recorder import ConversationNotFoundError, ConversationRecorder
 from aida.persistence.store import TITLE_GENERATED, ConversationStore
 from aida.providers.base import CompletionSettings, ImageRef, Message
@@ -109,6 +111,7 @@ from aida.providers.profiles import (
     build_provider,
 )
 from aida.providers.retry import SHORT_RETRY_POLICY, complete_with_retries
+from aida.workspace.command_allowlist import CommandAllowlist
 from aida.workspace.files import default_file_tools
 from aida.workspace.safety import ConfirmationRequest, ConfirmCallback, SafetyGuard
 from aida.workspace.web import default_web_tools
@@ -168,6 +171,15 @@ class NoWorkspaceFoldersError(Exception):
     """Raised by ``ChatSession.update_workspace_folders`` for a session that
     has no workspace behind it (``aida chat --profile ...`` with no
     workspace), so there are no source/target folders to change."""
+
+
+class NoScriptingToolsError(Exception):
+    """Raised by ``ChatSession.update_coding_settings`` for a session with no
+    workspace, and so no scripting settings."""
+
+
+#: The tools ``default_coding_tools`` builds; removed while scripting is off.
+CODING_TOOL_NAMES = ("run_python_script", "run_command")
 
 
 class SessionBusyError(Exception):
@@ -296,6 +308,7 @@ class ChatSession:
         identity_text: str | None = None,
         guard: SafetyGuard | None = None,
         folder_state: WorkspaceFolderState | None = None,
+        coding_workspace: WorkspaceConfig | None = None,
     ) -> None:
         self.settings = settings
         self.tools = tools if tools is not None else default_native_tools()
@@ -381,6 +394,10 @@ class ChatSession:
         # is None for a session built outside ``start_session``.
         self.guard = guard
         self.folder_state = folder_state
+        #: The session's own copy of its (user-resolved) workspace, which the
+        #: scripting tools are built from; None without a workspace.
+        #: ``update_coding_settings`` rebuilds the tools from an edited copy.
+        self.coding_workspace = coding_workspace
         self._system_prompt = system_prompt
         self._identity_text = identity_text
         self._extra_context_texts = list(extra_context_texts or [])
@@ -475,7 +492,8 @@ class ChatSession:
         self._rebuild_system_message()
 
     def _announce_folder_change(self, notice: str) -> None:
-        """Tell the model on its next round trip that its folders changed."""
+        """Tell the model on its next round trip that its folders or its
+        scripting settings changed."""
         if self.is_mutating:
             # Mid-turn: deliver at the next round trip (like an interjection),
             # since the agent may be about to use the changed folder.
@@ -560,6 +578,15 @@ class ChatSession:
                 logger.warning("could not create target folder %s: %s", state.target_folder, exc)
 
         self._apply_folder_state()
+        if self.coding_workspace is not None and self.guard is not None:
+            # run_command's default working folder is the target folder.
+            self._rebuild_coding_tools(
+                dataclasses.replace(
+                    self.coding_workspace,
+                    source_folders=list(state.source_folders),
+                    target_folder=state.target_folder,
+                )
+            )
 
         notice_lines = ["The user just changed this workspace's folders, mid-conversation."]
         if state.source_folders:
@@ -589,6 +616,186 @@ class ChatSession:
         if missing:
             summary += " — not found on disk: " + ", ".join(missing)
         return summary
+
+    def update_coding_settings(
+        self,
+        *,
+        command_allowlist: list[str],
+        python_interpreter: str | None,
+        scripting_enabled: bool | None = None,
+    ) -> str | None:
+        """Apply a workspace's edited scripting settings to this *running*
+        session, no restart.
+
+        Changes together: the guard's allowlist (the global
+        ``AppConfig.command_allowlist`` plus ``command_allowlist``), the
+        ``run_python_script``/``run_command`` tools (rebuilt, since they read
+        the interpreter from the workspace they were built with, or removed
+        when scripting is turned off), and the ``# Python execution`` block
+        of the system prompt. The model is told on its next round trip.
+
+        Args:
+            command_allowlist: The workspace's own patterns, ``{user}``
+                already expanded.
+            python_interpreter: Interpreter path, or None for AIDA's own.
+            scripting_enabled: Whether the agent may run scripts and
+                commands; None keeps the current setting.
+
+        Returns:
+            A one-line summary for the user, or None when nothing changed.
+
+        Raises:
+            NoScriptingToolsError: The session has no workspace.
+        """
+        workspace = self.coding_workspace
+        if workspace is None or self.guard is None:
+            raise NoScriptingToolsError(
+                "This chat isn't running in a workspace, so it has no scripting settings to change."
+            )
+        patterns = [pattern.strip() for pattern in command_allowlist if pattern.strip()]
+        interpreter = (python_interpreter or "").strip() or None
+        enabled = workspace.scripting_enabled if scripting_enabled is None else scripting_enabled
+        if (
+            patterns == workspace.command_allowlist
+            and interpreter == workspace.python_interpreter
+            and enabled == workspace.scripting_enabled
+        ):
+            return None
+
+        full_allowlist = [*self.settings.app.command_allowlist, *patterns]
+        # Mutated in place: every built tool holds this guard.
+        self.guard.command_allowlist = CommandAllowlist(patterns=full_allowlist)
+        self._rebuild_coding_tools(
+            dataclasses.replace(
+                workspace,
+                command_allowlist=patterns,
+                python_interpreter=interpreter,
+                scripting_enabled=enabled,
+            )
+        )
+        self._replace_context_block(
+            CODING_CONTEXT_HEADING,
+            build_coding_context_block(
+                python_interpreter=interpreter,
+                command_allowlist=full_allowlist,
+                scripting_enabled=enabled,
+            ),
+        )
+        self._rebuild_system_message()
+
+        if not enabled:
+            self._announce_folder_change(
+                "The user just turned off running scripts and commands in this workspace, "
+                "mid-conversation. run_python_script and run_command are no longer available."
+            )
+            return "Scripts and commands turned off for this chat"
+        listing = ", ".join(full_allowlist) if full_allowlist else "none"
+        self._announce_folder_change(
+            "The user just changed this workspace's scripting settings, mid-conversation. "
+            f"run_python_script now uses: {interpreter or 'the interpreter AIDA runs under'}. "
+            f"run_command runs these without asking: {listing}. "
+            "Your instructions have been updated to match."
+        )
+        return (
+            f"Scripting settings applied to this chat — {len(patterns)} allowed command(s), "
+            f"interpreter: {interpreter or '(default)'}"
+        )
+
+    def update_global_command_allowlist(self, patterns: list[str]) -> str | None:
+        """Apply a changed global ``AppConfig.command_allowlist`` (the
+        Settings dialog) to this *running* session: the guard's allowlist
+        becomes these patterns plus the workspace's own, and the
+        ``# Python execution`` block of the system prompt is rebuilt.
+
+        Works for workspace-less chats too, where only the guard changes
+        (they have no scripting tools to describe).
+
+        Returns:
+            A one-line summary for the user, or None when nothing changed
+            or the session has no guard.
+        """
+        if self.guard is None:
+            return None
+        global_patterns = [pattern.strip() for pattern in patterns if pattern.strip()]
+        workspace = self.coding_workspace
+        full_allowlist = [*global_patterns, *(workspace.command_allowlist if workspace else [])]
+        if full_allowlist == list(self.guard.command_allowlist.patterns):
+            return None
+        # Mutated in place: every built tool holds this guard.
+        self.guard.command_allowlist = CommandAllowlist(patterns=full_allowlist)
+        if workspace is not None and workspace.scripting_enabled:
+            self._replace_context_block(
+                CODING_CONTEXT_HEADING,
+                build_coding_context_block(
+                    python_interpreter=workspace.python_interpreter,
+                    command_allowlist=full_allowlist,
+                    scripting_enabled=True,
+                ),
+            )
+            self._rebuild_system_message()
+            listing = ", ".join(full_allowlist) if full_allowlist else "none"
+            self._announce_folder_change(
+                "The user just changed the commands allowed in every workspace, "
+                f"mid-conversation. run_command runs these without asking: {listing}. "
+                "Your instructions have been updated to match."
+            )
+        return f"Allowed commands applied to this chat — {len(global_patterns)} in every workspace"
+
+    def update_safety_mode(self, mode: str) -> str | None:
+        """Switch this *running* session between ``"confirm"`` and
+        ``"relaxed"``, no restart: the guard asks (or stops asking) from the
+        next tool call, and the folder block of the system prompt, which
+        states the mode, is rebuilt. Showing the relaxed-mode warning first
+        is the caller's job.
+
+        Returns:
+            A one-line summary for the user, or None when nothing changed.
+
+        Raises:
+            ValueError: ``mode`` is not a safety mode.
+            NoWorkspaceFoldersError: The session has no workspace.
+        """
+        if mode not in ("confirm", "relaxed"):
+            raise ValueError(f"unknown safety mode {mode!r}")
+        if self.guard is None or self.folder_state is None or not self.folder_state.in_workspace:
+            raise NoWorkspaceFoldersError(
+                "This chat isn't running in a workspace, so its safety mode can't be changed."
+            )
+        if self.guard.mode == mode:
+            return None
+        self.guard.mode = mode
+        self.folder_state.safety_mode = mode
+        self._apply_folder_state()
+        if self.coding_workspace is not None:
+            self.coding_workspace = dataclasses.replace(self.coding_workspace, safety=mode)
+        detail = (
+            "writes and deletes inside the workspace folders no longer ask for confirmation"
+            if mode == "relaxed"
+            else "every write and delete asks for confirmation again"
+        )
+        self._announce_folder_change(
+            f"The user just switched this workspace to {mode} safety mode, mid-conversation: "
+            f"{detail}."
+        )
+        return f"Safety mode for this chat: {mode}"
+
+    def _rebuild_coding_tools(self, workspace: WorkspaceConfig) -> None:
+        """Make ``workspace`` the ``coding_workspace`` and bring the scripting
+        tools in line with it: rebuilt when scripting is on, removed when it
+        is off. ``self.tools`` is the agent loop's own dict, so the next tool
+        call sees the change."""
+        assert self.guard is not None  # callers check; the tools need it
+        self.coding_workspace = workspace
+        if not workspace.scripting_enabled:
+            for name in CODING_TOOL_NAMES:
+                self.tools.pop(name, None)
+            return
+        scratch = self.folder_state.scratch_dir if self.folder_state else None
+        self.tools.update(
+            default_coding_tools(
+                self.guard, workspace=workspace, scratch_dir=Path(scratch) if scratch else None
+            )
+        )
 
     @property
     def skill_names(self) -> list[str]:
@@ -1587,12 +1794,17 @@ async def start_session(
     origin: str | None = None,
     user: str | None = None,
     echo_notices: bool = True,
+    on_mcp_progress: Callable[[list[str]], None] | None = None,
 ) -> tuple[ChatSession, McpManager | None]:
     """Start a session, releasing everything it acquired if any step fails.
 
     ``echo_notices``: print startup notices as they happen (CLI). They are
     collected on ``session.startup_notices`` either way; the GUI passes
     ``False`` and shows them in the chat panel.
+
+    ``on_mcp_progress``: called with the MCP servers still starting, as
+    ``McpManager.start_all`` reports them, so a frontend can say what a
+    slow startup is waiting for.
 
     The work is in ``_start_session``; this wrapper owns the
     ``AsyncExitStack``. The SQLite store, each knowledge base's connection
@@ -1615,6 +1827,7 @@ async def start_session(
             origin=origin,
             user=user,
             echo_notices=echo_notices,
+            on_mcp_progress=on_mcp_progress,
         )
         # The session owns these now; unregister every cleanup.
         stack.pop_all()
@@ -1635,6 +1848,7 @@ async def _start_session(
     origin: str | None = None,
     user: str | None = None,
     echo_notices: bool = True,
+    on_mcp_progress: Callable[[list[str]], None] | None = None,
 ) -> tuple[ChatSession, McpManager | None]:
     """Shared session-startup logic for ``aida chat`` and
     ``aida conversations resume`` — resolves the workspace (if any), starts
@@ -1873,7 +2087,10 @@ async def _start_session(
     pdf_converter = PdfPageConverter(confirm=confirm_callback, cache_dir=ocr_cache_dir())
     tools.update(default_file_tools(guard, pdf_converter=pdf_converter))
     tools.update(default_document_tools(guard, artifact_store, sidecar_dirname=sidecar_dirname))
-    tools.update(default_coding_tools(guard, workspace=workspace, scratch_dir=scratch))
+    # The session's own copy: the GUI edits its workspace object in place,
+    # and those edits reach a running chat only through the update_* methods.
+    coding_workspace = copy.deepcopy(workspace) if workspace is not None else None
+    tools.update(default_coding_tools(guard, workspace=coding_workspace, scratch_dir=scratch))
     tools.update(default_web_tools(guard))
     if mcp_servers:
         # Same confirm_callback as SafetyGuard, so confirm-flagged MCP tools
@@ -1888,7 +2105,7 @@ async def _start_session(
         # Registered *before* start_all: a non-McpServerError failure partway
         # through must not orphan already-launched subprocesses.
         stack.push_async_callback(mcp_manager.aclose)
-        mcp_tools = await mcp_manager.start_all()
+        mcp_tools = await mcp_manager.start_all(on_progress=on_mcp_progress)
         tools.update(mcp_tools)
         for skill in mcp_manager.skills():
             if skill not in all_skill_names:
@@ -1898,7 +2115,7 @@ async def _start_session(
         for name, instructions in mcp_manager.server_instructions().items():
             extra_context_texts.append(f"# {name} — server instructions\n\n{instructions}")
         for name in mcp_manager.running_server_names:
-            count = sum(1 for t in mcp_tools if t.startswith(f"{name}{NAMESPACE_SEPARATOR}"))
+            count = sum(1 for t in mcp_tools if t.startswith(tool_name_prefix(name)))
             notices.info("mcp", f"{name}: {count} tool(s)")
             logger.debug("mcp server %r started with %d tool(s)", name, count)
         for name, error in mcp_manager.start_errors.items():
@@ -1975,6 +2192,7 @@ async def _start_session(
         # Kept for workspace-less chats too, so global allowed folders can
         # still be changed live; in_workspace gates the workspace-only edits.
         folder_state=folder_state,
+        coding_workspace=coding_workspace,
     )
     session.startup_notices = notices.items
     pdf_converter.resolver = session.ocr_routes
@@ -1994,6 +2212,7 @@ async def _close_knowledge_base(conn, embeddings_provider) -> None:
 
 __all__ = [
     "ChatSession",
+    "NoScriptingToolsError",
     "NoWorkspaceFoldersError",
     "StartupNotice",
     "StartupNotices",

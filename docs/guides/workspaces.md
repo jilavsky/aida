@@ -96,18 +96,45 @@ workspace plus a `(no workspace)` option. Picking a different one always
 starts a new conversation, and asks for confirmation first — switching
 workspaces mid-conversation isn't supported.
 
-The **Folders** panel next to it shows the active workspace's editable
-settings:
+Two sections of the session column edit the active workspace:
 
-- **Source folders** — one row per folder, each with its own **Remove**
-  button; **Add Source Folder…** opens a native folder picker to add one.
-- **Target folder** — shown with a **Change Target Folder…** button.
-- **Sidecar folder name** — a plain text field.
-- **Allowed commands** — a list of `run_command` patterns that need no
-  confirmation, each with its own **Remove** button, plus a text field +
-  **Add Command** button to add one.
-- **Python interpreter** — a text field (with a **Browse…** picker) for the
-  `python_interpreter` path used by `run_python_script`.
+**Folders**
+
+- **Source folders** (the agent reads them) — one row per folder; a long
+  path is shortened in the middle, with the full path in its tooltip, and
+  the row's **✕** removes it. **Add…** opens a folder picker; its menu also
+  lists the folders your other workspaces use. Folders dropped on the
+  section from Finder or Explorer are added too.
+- **Target folder** (the agent writes there) — with **Change…**.
+
+Right-click a folder to open it in Finder or Explorer, or to copy its path.
+A folder that cannot be reached now (a drive or share that is not mounted,
+a mistyped path) is marked ⚠.
+
+**Security**
+
+- **Safety mode** — **Ask before changes (confirm)** or **Work without
+  asking (relaxed)** (see
+  [safety-and-permissions.md](../reference/safety-and-permissions.md)).
+  Switching to relaxed shows the same one-time warning as the workspace
+  editor; cancel it and nothing changes. While relaxed mode is on, the
+  status bar shows **Work without asking (relaxed)** in orange; click it to
+  open this section.
+- **Allow running scripts and commands** — off, the agent has no
+  `run_python_script` or `run_command` in this workspace.
+- **Python** — the interpreter `run_python_script` uses. **Choose ▼**
+  lists the Python environments found on this computer, such as every
+  conda environment beside the one AIDA runs under, and ends with
+  **Browse for a File…** for any other Python. **Test** runs the interpreter and shows
+  its version and whether pyIrena imports there ("Python 3.12.4 · pyIrena
+  1.3.1"). The workspace editor's Python field works the same way.
+- **Allowed commands** — the `run_command` patterns that need no
+  confirmation. **Add** starts a new row, a double-click edits a row, and
+  **Remove** (or Delete) drops the selected rows. Commands allowed in every
+  workspace (Settings) are listed below, read-only.
+
+The sidecar folder name is set in the workspace editor
+(**Configure → Workspaces… → Edit…**).
 
 A source or target folder you add here takes effect in the **running chat
 immediately**: the agent is allowed to read and write there, and it is told
@@ -116,11 +143,34 @@ you can say "the data is in the source folder" rather than pasting full
 paths. A one-line notice on the next message tells it the folders changed,
 and the panel shows *Applied to this chat* until you save.
 
+Everything in **Security** works the same way: a command you add stops
+needing confirmation in the running chat straight away, the next script
+runs with the new interpreter, a safety-mode switch applies from the next
+tool call, and the agent is told about each change.
+
 Saving is about *future* chats: nothing is written to `workspaces.yaml`
-until you click **Save to Workspace**, and the other fields here (sidecar
-folder, allowed commands, interpreter) only take effect in chats started
-after that save. Switching away or closing the app without saving discards
-the changes.
+until you click **Save to Workspace**, in either section; the two save
+together, and they write only the Folders and Security settings you
+changed in this window. A setting saved meanwhile from another AIDA window
+or **Configure → Workspaces…** is kept, and the sections and the running
+chat take it in (the status bar says which); edits to the folder list or
+the allowed commands on both sides are combined. Only a setting changed to
+different values in both places is asked about: **Save Mine**, **Keep the
+Saved** or **Cancel**. A new chat starts from the saved workspace. **New Chat** and switching workspace
+say so when there are unsaved changes, which are then discarded; so is
+closing the app. The one exception is **Always Allow…** on a command's
+confirmation dialog, which saves that one pattern at once (see
+[safety-and-permissions.md](../reference/safety-and-permissions.md)).
+
+The other sections save on their own and only their own part of the
+workspace: notes and quick tasks as you change them, skills with their
+**Save to Workspace**. None of them saves an unsaved Folders or Security
+change along the way. A change you make to the active workspace in
+**Configure → Workspaces…** shows in the Folders and Security sections
+when the dialog closes and applies to the running chat, next to any
+unsaved changes the sections hold to other settings. AIDA asks which to
+keep only when the dialog and the sections set the same setting
+differently.
 
 One limit: MCP servers that were started with folder paths of their own
 (`--output-dir`-style arguments) keep the paths they were launched with
@@ -139,7 +189,7 @@ up the new folders right away.
 Separately, **Configure → Workspaces…** opens the Workspace
 Management dialog — Add…/Edit…/Remove… against the full list of saved
 workspaces, persisted immediately (no "Save to Workspace" step). Its
-Add/Edit form covers every field the Folders panel above has no control for
+Add/Edit form covers every field the Folders and Security sections have no control for
 at all: `profile`, `mcp_group`, `skills`, `knowledge_bases`,
 `system_prompt`, `safety`, and a **Scripting** group holding
 `scripting_enabled`, `python_interpreter`, `command_allowlist`, the
@@ -147,7 +197,7 @@ at all: `profile`, `mcp_group`, `skills`, `knowledge_bases`,
 and folder pickers for `templates_dir` and `saved_scripts_dir`.
 
 ```{figure} img/workspaces/workspaces-02-edit-form.png
-:alt: The Edit Workspace form for saxs-analysis, scrolled to the top. Fields for name, profile, source folders, target folder, sidecar folder name, MCP group, skills and knowledge bases as tick lists, safety mode, system prompt with a Use a File Reference button, and the Scripting group with enabled, Python interpreter, command allowlist, script and command timeout and templates folder. OK and Cancel at the bottom.
+:alt: The Edit Workspace form for saxs-analysis, scrolled to the top. Fields for name, profile, source folders as a list with Add Folder…, Type a Path and Remove buttons, target folder, sidecar folder name, MCP group, skills and knowledge bases as tick lists, safety mode, system prompt with a Use a File Reference button, and the Scripting group with enabled, Python interpreter, command allowlist, script and command timeout and templates folder. OK and Cancel at the bottom.
 
 **Edit…** on `saxs-analysis`: the form scrolls; OK and Cancel stay visible.
 ```
@@ -155,6 +205,11 @@ and folder pickers for `templates_dir` and `saved_scripts_dir`.
 The only two fields it does not edit are `quick_tasks` and `notes`, each of
 which has its own panel in the main window; both survive an edit here
 untouched.
+
+**Source folders** in the form is a list: **Add Folder…** opens a folder
+picker, **Type a Path** adds a row to type into (for a `{user}` placeholder,
+say), **Remove** drops the selected rows, and folders dropped from Finder or
+Explorer are added. Double-click a row to edit it.
 
 You can paste folder paths into the form exactly as you copied them. When
 you press OK, AIDA removes the extras that copying adds: surrounding quotes

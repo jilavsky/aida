@@ -59,6 +59,7 @@ class SkillsPanel(QGroupBox):
         self._checkboxes: dict[str, QCheckBox] = {}
 
         buttons = QHBoxLayout()
+        buttons.addStretch(1)
         self._reload_button = QPushButton("Reload", self)
         self._reload_button.setToolTip(
             "Re-scan the skills folder and re-read the active skill files into this chat"
@@ -110,6 +111,10 @@ class SkillsPanel(QGroupBox):
 
     def checked_skills(self) -> list[str]:
         return [name for name, box in self._checkboxes.items() if box.isChecked()]
+
+    def summary(self) -> str:
+        """One line for the collapsed section header."""
+        return f"{len(self.checked_skills())} of {len(self._checkboxes)} on"
 
     def set_save_enabled(self, enabled: bool) -> None:
         self._save_button.setEnabled(enabled)

@@ -45,7 +45,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -60,6 +59,8 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.forms import form_layout
+from aida.ui.qt.window_state import remember_dialog_size
 
 PROVIDER_KINDS = ["openai_compat", "anthropic"]
 EMBEDDING_KINDS = ["openai_compat"]
@@ -163,7 +164,7 @@ class ProviderProfileFormDialog(QDialog):
         self.setWindowTitle("Edit Provider Profile" if self._is_edit else "Add Provider Profile")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(profile.name if profile else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
@@ -284,6 +285,7 @@ class ProviderProfileFormDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 680)
 
     def _on_accept(self) -> None:
         if not self._name_edit.text().strip():
@@ -332,7 +334,7 @@ class EmbeddingProfileFormDialog(QDialog):
         self.setWindowTitle("Edit Embedding Profile" if self._is_edit else "Add Embedding Profile")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(profile.name if profile else "", self)
         self._name_edit.setReadOnly(self._is_edit)
@@ -377,6 +379,7 @@ class EmbeddingProfileFormDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        remember_dialog_size(self, 680)
 
     def _on_accept(self) -> None:
         if not self._name_edit.text().strip():
@@ -441,7 +444,7 @@ class ProfilesDialog(QDialog):
     def __init__(self, settings: Settings, bridge, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Providers")
-        self.resize(640, 480)
+        remember_dialog_size(self, 780, 540)
         self._settings = settings
         self._providers_mtime = config_mtime(providers_config_path())
         self._bridge = bridge
@@ -557,7 +560,7 @@ class ProfilesDialog(QDialog):
     def _refresh_provider_list(self) -> None:
         previous = self._selected_provider_name()
         self._provider_list.clear()
-        for name in sorted(self._provider_configs()):
+        for name in sorted(self._provider_configs(), key=str.casefold):
             profile = self._provider_configs()[name]
             item = QListWidgetItem(
                 f"{name}  ({profile.kind}, model={profile.model or 'unset'})", self._provider_list
@@ -679,7 +682,7 @@ class ProfilesDialog(QDialog):
     def _refresh_embedding_list(self) -> None:
         previous = self._selected_embedding_name()
         self._embedding_list.clear()
-        for name in sorted(self._embedding_configs()):
+        for name in sorted(self._embedding_configs(), key=str.casefold):
             profile = self._embedding_configs()[name]
             item = QListWidgetItem(
                 f"{name}  ({profile.kind}, model={profile.model or 'unset'})", self._embedding_list

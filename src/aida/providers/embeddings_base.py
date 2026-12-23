@@ -23,6 +23,13 @@ class EmbeddingsProvider(ABC):
     #: ``LLMProvider.layer_name`` does.
     layer_name: str = "embeddings"
 
+    @property
+    def model_identity(self) -> str:
+        """Names the model that makes the vectors, so a knowledge base can
+        tell that its index was built by a different one. Empty when the
+        backend cannot say."""
+        return ""
+
     @abstractmethod
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """Embed a batch of texts, returning one vector per text in order.

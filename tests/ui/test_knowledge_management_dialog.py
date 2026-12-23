@@ -91,7 +91,7 @@ def test_add_knowledge_base_persists_to_settings_and_disk(qapp, aida_home: Path)
 
     form = KnowledgeBaseFormDialog(embedding_profile_names=["embed-profile"])
     form._name_edit.setText("usaxs-docs")
-    form._folders_edit.setPlainText("/data/usaxs\n/data/obsidian")
+    form._folders_edit.set_paths(["/data/usaxs", "/data/obsidian"])
     form._chunk_size_spin.setValue(500)
     form.accept()
 
@@ -130,7 +130,7 @@ def test_edit_knowledge_base_via_dialog_action(qapp, aida_home: Path):
         embedding_profile_names=["embed-profile"],
     )
     assert form._name_edit.isReadOnly(), "name must not be changeable on edit"
-    form._folders_edit.setPlainText("/new")
+    form._folders_edit.set_paths(["/new"])
     updated = form.result_config()
 
     settings.knowledge.knowledge_bases["usaxs-docs"] = updated
@@ -254,7 +254,7 @@ def test_form_normalizes_a_file_uri_source_folder(qapp, aida_home: Path):
     with no error anywhere. The form now normalizes it to a plain path at
     save time, same as the CLI's `aida kb add/edit`."""
     form = KnowledgeBaseFormDialog(embedding_profile_names=["embed-profile"])
-    form._folders_edit.setPlainText("file:///data/usaxs")
+    form._folders_edit.set_paths(["file:///data/usaxs"])
     config = form.result_config()
     assert config.source_folders == ["/data/usaxs"]
 
@@ -308,6 +308,48 @@ def test_rebuild_ingests_the_corpus_and_updates_the_list(
             assert kb_index.chunk_count(conn) > 0
         finally:
             conn.close()
+    finally:
+        bridge.shutdown()
+
+
+def test_a_second_click_while_a_build_runs_starts_no_second_build(
+    qapp, loop_thread, aida_home: Path, records_home: Path, tmp_path: Path, monkeypatch
+):
+    import asyncio
+
+    import aida.ui.qt.bridge as bridge_module
+    from aida.knowledge.rag.ingest import IngestResult
+
+    starts: list[str] = []
+
+    async def slow_rebuild(*_args, **_kwargs):
+        starts.append("rebuild")
+        await asyncio.sleep(0.3)
+        return IngestResult()
+
+    monkeypatch.setattr(bridge_module, "ingest_rebuild", slow_rebuild)
+    monkeypatch.setattr(
+        "aida.ui.qt.bridge.build_embeddings_provider", lambda profile: MockEmbeddings()
+    )
+    settings = _settings_with_embedding_profile()
+    settings.knowledge = KnowledgeConfig(
+        knowledge_bases={
+            "usaxs-docs": KnowledgeBaseConfig(
+                name="usaxs-docs",
+                source_folders=[str(_make_corpus(tmp_path))],
+                embedding_profile="embed-profile",
+            )
+        }
+    )
+    bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch)
+    dialog = KnowledgeManagementDialog(settings, bridge)
+    try:
+        dialog._kb_list.setCurrentRow(0)
+        dialog._on_rebuild()
+        dialog._on_rebuild()
+        assert "already being built" in dialog._status_label.text()
+        assert pump_until(qapp, lambda: "added 0" in dialog._status_label.text(), timeout=5.0)
+        assert starts == ["rebuild"]
     finally:
         bridge.shutdown()
 

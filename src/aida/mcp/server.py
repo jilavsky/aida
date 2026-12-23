@@ -445,6 +445,11 @@ class McpServerHandle:
         self._serve_task = asyncio.create_task(self._serve(ready))
         try:
             await asyncio.wait_for(ready.wait(), timeout=self.startup_timeout_seconds)
+        except asyncio.CancelledError:
+            # A cancelled start must not leave the serving task, and the
+            # process it launched, running with no one to stop it.
+            await self._abandon_serve_task()
+            raise
         except TimeoutError as exc:
             # Read the stderr tail *before* tearing the serving task down —
             # its `finally` closes the capture file.

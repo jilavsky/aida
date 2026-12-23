@@ -426,13 +426,15 @@ async def test_execute_relaxed_mode_inside_allowed_and_allowlisted_needs_no_conf
 
 
 @pytest.mark.asyncio
-async def test_execute_confirm_mode_inside_allowed_and_allowlisted_asks_and_honors_approval(
+async def test_execute_confirm_mode_inside_allowed_and_allowlisted_needs_no_confirmation(
     tmp_path: Path,
 ):
+    """Listing a command is consent for it in confirm mode too (DESIGN.md
+    §5, 2026-12-23); before, the allowlist did nothing in confirm mode."""
     guard = SafetyGuard(
         allowed_roots=[tmp_path],
         mode="confirm",
-        confirm_callback=_approve_all(),
+        confirm_callback=deny_all,
         command_allowlist=CommandAllowlist(["git status"]),
     )
     cwd = await guard.authorize_execute("git status", tmp_path)
@@ -440,17 +442,34 @@ async def test_execute_confirm_mode_inside_allowed_and_allowlisted_asks_and_hono
 
 
 @pytest.mark.asyncio
-async def test_execute_confirm_mode_inside_allowed_and_allowlisted_raises_when_declined(
-    tmp_path: Path,
-):
+async def test_execute_confirm_mode_still_asks_for_an_unlisted_command(tmp_path: Path):
+    confirm, seen = _record()
     guard = SafetyGuard(
         allowed_roots=[tmp_path],
         mode="confirm",
-        confirm_callback=deny_all,
+        confirm_callback=confirm,
         command_allowlist=CommandAllowlist(["git status"]),
     )
-    with pytest.raises(ConfirmationDenied):
-        await guard.authorize_execute("git status", tmp_path)
+    await guard.authorize_execute("git push", tmp_path)
+    assert len(seen) == 1
+    assert seen[0].reason == "not_allowed"
+    assert seen[0].cwd == str(tmp_path.resolve())
+    assert seen[0].in_allowed_roots is False  # never approved by --yes-in-allowed
+
+
+@pytest.mark.asyncio
+async def test_execute_outside_the_folders_says_so(tmp_path: Path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    confirm, seen = _record()
+    guard = SafetyGuard(
+        allowed_roots=[allowed],
+        mode="relaxed",
+        confirm_callback=confirm,
+        command_allowlist=CommandAllowlist(["git status"]),
+    )
+    await guard.authorize_execute("git status", tmp_path)
+    assert seen[0].reason == "outside_folders"
 
 
 @pytest.mark.asyncio
@@ -544,7 +563,6 @@ async def test_authorize_execute_remember_scope_is_cwd(tmp_path: Path):
         allowed_roots=[tmp_path],
         mode="confirm",
         confirm_callback=confirm,
-        command_allowlist=CommandAllowlist(["git status"]),
     )
     await guard.authorize_execute("git status", tmp_path)
     assert seen[0].remember_scope == str(tmp_path.resolve())
@@ -564,7 +582,6 @@ async def test_run_script_and_execute_use_distinct_actions_even_with_the_same_fo
         allowed_roots=[tmp_path],
         mode="confirm",
         confirm_callback=confirm,
-        command_allowlist=CommandAllowlist(["git status"]),
     )
     await guard.authorize_run_script(tmp_path / "script.py")
     await guard.authorize_execute("git status", tmp_path)

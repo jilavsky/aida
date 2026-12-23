@@ -13,11 +13,13 @@ No secret value is ever read from or written to these files — see
 from __future__ import annotations
 
 import contextlib
+import copy
+import dataclasses
 import json
 import logging
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
@@ -29,6 +31,9 @@ from aida.config.paths import workflows_dir as _workflows_dir
 from aida.core.proc_lock import config_write_lock
 
 CURRENT_CONFIG_VERSION = 1
+
+#: Session-column sections collapsed on a new install (``AppConfig.collapsed_panels``).
+DEFAULT_COLLAPSED_PANELS = ("Security", "Skills", "Workspace Notes")
 
 T = TypeVar("T")
 
@@ -124,6 +129,17 @@ def _coerce(kind: str, value: Any) -> Any:
         if any(isinstance(v, bool) for v in value.values()):
             raise ValueError("expected numbers, got a boolean")
         return {str(k): int(v) for k, v in value.items()}
+    if base == "dict[str,list[int]]":
+        if not isinstance(value, dict):
+            raise ValueError("expected a mapping")
+        result: dict[str, list[int]] = {}
+        for key, item in value.items():
+            if isinstance(item, str) or not isinstance(item, (list, tuple)):
+                raise ValueError(f"expected a list of numbers for {key!r}")
+            if any(isinstance(number, bool) for number in item):
+                raise ValueError("expected numbers, got a boolean")
+            result[str(key)] = [int(number) for number in item]
+        return result
     if base == "dict[str,str]":
         if not isinstance(value, dict):
             raise ValueError("expected a mapping")
@@ -478,7 +494,10 @@ class AppConfig:
     # there, which ones are worth the vertical space is a per-user habit,
     # not something to re-decide on every launch. Unknown titles are
     # ignored on load, so renaming or removing a panel can't break startup.
-    collapsed_panels: list[str] = field(default_factory=list)
+    # A new install starts with the sections set up once and rarely changed
+    # collapsed (their one-line summaries say enough): all seven open do
+    # not fit even a tall window. An existing config.yaml keeps its list.
+    collapsed_panels: list[str] = field(default_factory=lambda: list(DEFAULT_COLLAPSED_PANELS))
     # How the chat transcript renders tool calls: "hidden" (one dim stub
     # line per run), "grouped" (the default — one collapsible line with
     # the run's tally and timing) or "expanded" (every row visible, the
@@ -505,6 +524,10 @@ class AppConfig:
     # of columns is ignored the same way, so adding or removing a column
     # can't strand a user with a broken layout.
     splitter_sizes: list[int] = field(default_factory=list)
+    # Last size ([width, height]) of each configuration dialog, keyed by
+    # its class name, so a dialog widened to fit long paths opens that wide
+    # next time. Empty: every dialog opens at its default size.
+    dialog_sizes: dict[str, list[int]] = field(default_factory=dict)
     # Phase 10 (planning/completed/phase10_scheduling_design.md §7): how long after
     # the user's last interaction the in-app scheduler waits before it will
     # start a due job. Without this, a scheduled run fired the instant it
@@ -708,6 +731,7 @@ class AppConfig:
             "collapsed_panels": self.collapsed_panels,
             "tool_call_display": self.tool_call_display,
             "splitter_sizes": self.splitter_sizes,
+            "dialog_sizes": self.dialog_sizes,
             "scheduler_quiet_period_seconds": self.scheduler_quiet_period_seconds,
             "scheduler_max_defer_seconds": self.scheduler_max_defer_seconds,
             "transcript_tool_results": self.transcript_tool_results,
@@ -751,6 +775,7 @@ _APP_FIELD_KINDS: dict[str, str] = {
     "collapsed_panels": "list[str]",
     "tool_call_display": "str",
     "splitter_sizes": "list[int]",
+    "dialog_sizes": "dict[str,list[int]]",
     "scheduler_quiet_period_seconds": "int",
     "scheduler_max_defer_seconds": "int",
     "transcript_tool_results": "str",
@@ -1735,19 +1760,24 @@ def _atomic_write_text(path: Path, text: str, *, expected_mtime: float | None = 
     with config_write_lock(path):
         if expected_mtime is not None and config_mtime(path) != expected_mtime:
             raise ConfigConflictError(path)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_name, path)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_name)
-            raise
+        _replace_file_text(path, text)
+
+
+def _replace_file_text(path: Path, text: str) -> None:
+    """The temp-file-and-``os.replace`` write itself; the caller holds
+    ``config_write_lock(path)``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 def _write_yaml(path: Path, data: dict[str, Any], *, expected_mtime: float | None = None) -> None:
@@ -1782,6 +1812,47 @@ def save_app_config(
     return path
 
 
+def update_app_config(
+    changes: dict[str, Any] | None = None,
+    base_dir: Path | None = None,
+    *,
+    dict_entries: dict[str, dict[str, Any]] | None = None,
+) -> AppConfig:
+    """Write only the given fields to config.yaml, on top of what the file
+    holds now, and return the result.
+
+    For bookkeeping a window saves on its own (dialog sizes, column widths,
+    the last workspace): saving a window's whole in-memory ``AppConfig``
+    would overwrite whatever another AIDA window saved since this one
+    loaded. The read and the write happen under one ``config_write_lock``.
+
+    Args:
+        changes: Fields replaced as a whole.
+        base_dir: Config folder; the default ``~/.aida`` when None.
+        dict_entries: For mapping fields (``dialog_sizes``), the entries to
+            set; the file's other entries are kept.
+
+    Raises:
+        KeyError: A key is not an ``AppConfig`` field.
+        ConfigFileError: config.yaml exists but cannot be read; it is left
+            untouched.
+    """
+    changes = changes or {}
+    dict_entries = dict_entries or {}
+    unknown = (set(changes) | set(dict_entries)) - {f.name for f in dataclasses.fields(AppConfig)}
+    if unknown:
+        raise KeyError(f"not AppConfig fields: {sorted(unknown)}")
+    path = (base_dir or config_dir()) / "config.yaml"
+    with config_write_lock(path):
+        cfg = load_app_config(base_dir)
+        for name, value in changes.items():
+            setattr(cfg, name, copy.deepcopy(value))
+        for name, entries in dict_entries.items():
+            setattr(cfg, name, {**getattr(cfg, name), **copy.deepcopy(entries)})
+        _replace_file_text(path, yaml.safe_dump(cfg.to_dict(), sort_keys=False))
+    return cfg
+
+
 def load_providers_config(base_dir: Path | None = None) -> ProvidersConfig:
     path = (base_dir or config_dir()) / "providers.yaml"
     return _load_config_file(path, _read_yaml(path), ProvidersConfig.from_dict)
@@ -1806,6 +1877,110 @@ def save_workspaces_config(
     path = (base_dir or config_dir()) / "workspaces.yaml"
     _write_yaml(path, cfg.to_dict(), expected_mtime=expected_mtime)
     return path
+
+
+def update_workspace_config(
+    name: str,
+    changes: dict[str, Any] | None = None,
+    base_dir: Path | None = None,
+    *,
+    if_missing: WorkspaceConfig | None = None,
+    mutate: Callable[[WorkspaceConfig], None] | None = None,
+) -> WorkspacesConfig:
+    """Write only the fields in ``changes`` of workspace ``name`` to
+    workspaces.yaml, on top of what the file holds now, and return the
+    whole saved config.
+
+    The GUI saves one panel's fields this way (notes, quick tasks, skills,
+    the Folders and Security fields), so a save never writes edits that
+    another panel, the workspace editor or another AIDA window has not
+    saved, nor reverts what they did save.
+
+    Args:
+        name: The workspace to change.
+        changes: ``WorkspaceConfig`` field names and their new values.
+        base_dir: Config folder; the default ``~/.aida`` when None.
+        if_missing: Saved (with ``changes`` applied) when ``name`` is not
+            in the file yet. Without it a missing workspace raises.
+        mutate: Called with the workspace as read from the file, after
+            ``changes``, for an edit that depends on the saved value (adding
+            one entry to a list).
+
+    Raises:
+        KeyError: ``name`` is not saved and ``if_missing`` is None, or a key
+            in ``changes`` is not a ``WorkspaceConfig`` field.
+        ConfigFileError: workspaces.yaml exists but cannot be read.
+    """
+    changes = changes or {}
+    unknown = set(changes) - {f.name for f in dataclasses.fields(WorkspaceConfig)}
+    if unknown:
+        raise KeyError(f"not WorkspaceConfig fields: {sorted(unknown)}")
+    path = (base_dir or config_dir()) / "workspaces.yaml"
+    with config_write_lock(path):
+        cfg = load_workspaces_config(base_dir)
+        workspace = cfg.workspaces.get(name)
+        if workspace is None:
+            if if_missing is None:
+                raise KeyError(f"workspace {name!r} is not saved")
+            workspace = copy.deepcopy(if_missing)
+            workspace.name = name
+            cfg.workspaces[name] = workspace
+        for field_name, value in changes.items():
+            setattr(workspace, field_name, copy.deepcopy(value))
+        if mutate is not None:
+            mutate(workspace)
+        _replace_file_text(path, yaml.safe_dump(cfg.to_dict(), sort_keys=False))
+    return cfg
+
+
+def merge_workspace_fields(
+    base: WorkspaceConfig,
+    mine: WorkspaceConfig,
+    theirs: WorkspaceConfig,
+    fields: Iterable[str],
+) -> tuple[dict[str, Any], list[str]]:
+    """Three-way merge of some fields of one workspace.
+
+    ``base`` is the copy both sides started from, ``mine`` holds this
+    side's edits and ``theirs`` what was saved elsewhere since. A field
+    edited on one side only takes that side's value. A list edited on both
+    sides keeps ``theirs`` with my additions and removals applied, so two
+    windows that each add or remove a different allowed command keep both
+    changes. Any other field edited to different values on both sides is a
+    conflict: the merged values hold ``theirs`` for it and its name is
+    returned, for the caller to ask about.
+
+    Args:
+        base: The workspace as both sides last saw it saved.
+        mine: This side's copy, with its unsaved edits.
+        theirs: The workspace as saved now.
+        fields: The ``WorkspaceConfig`` field names to merge.
+
+    Returns:
+        ``({field: merged value}, [names of conflicting fields])``; the
+        values are fresh copies.
+    """
+    merged: dict[str, Any] = {}
+    conflicts: list[str] = []
+    for field_name in fields:
+        base_value = getattr(base, field_name)
+        my_value = getattr(mine, field_name)
+        their_value = getattr(theirs, field_name)
+        if my_value in (base_value, their_value):
+            value = their_value
+        elif their_value == base_value:
+            value = my_value
+        elif isinstance(my_value, list) and isinstance(their_value, list):
+            base_items = base_value if isinstance(base_value, list) else []
+            removed = [item for item in base_items if item not in my_value]
+            added = [item for item in my_value if item not in base_items]
+            value = [item for item in their_value if item not in removed]
+            value += [item for item in added if item not in value]
+        else:
+            value = their_value
+            conflicts.append(field_name)
+        merged[field_name] = copy.deepcopy(value)
+    return merged, conflicts
 
 
 def load_mcp_config(base_dir: Path | None = None) -> McpConfig:

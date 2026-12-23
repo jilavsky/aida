@@ -313,9 +313,10 @@ async def run_python_script(
 ) -> RunResult:
     """``interpreter`` is a direct path to a python executable (a
     workspace's ``python_interpreter``, e.g. a conda/venv env's own
-    ``bin/python``) — ``None`` falls back to ``sys.executable`` (whatever
-    AIDA's own process is running under)."""
-    argv = [interpreter or sys.executable, str(path), *(args or [])]
+    ``bin/python``; a leading ``~`` is expanded) — ``None`` falls back to
+    ``sys.executable`` (whatever AIDA's own process is running under)."""
+    argv = [os.path.expanduser(interpreter) if interpreter else sys.executable, str(path)]
+    argv.extend(args or [])
     return await run_subprocess(argv, cwd=cwd, timeout=timeout, on_started=on_started)
 
 

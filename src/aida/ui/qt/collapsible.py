@@ -44,6 +44,7 @@ class CollapsibleSection(QWidget):
         super().__init__(parent)
         self._title = title
         self._content = content
+        self._summary = ""
         if isinstance(content, QGroupBox):
             # The header below already says it — see the module docstring.
             content.setTitle("")
@@ -95,6 +96,22 @@ class CollapsibleSection(QWidget):
         if notify:
             self.toggled.emit(self._title, collapsed)
 
+    def set_summary(self, summary: str) -> None:
+        """One line shown after the title while collapsed ("Folders — 2
+        source · target out"), so a collapsed section still says something."""
+        self._summary = summary
+        self._apply()
+
+    def refresh_summary(self) -> None:
+        """Take the summary from the content's ``summary()``, if it has one."""
+        summary = getattr(self._content, "summary", None)
+        if callable(summary):
+            self.set_summary(summary())
+
+    @property
+    def header_text(self) -> str:
+        return self._header.text()
+
     def _on_header_clicked(self) -> None:
         self._apply()
         self.toggled.emit(self._title, self.is_collapsed)
@@ -103,6 +120,10 @@ class CollapsibleSection(QWidget):
         expanded = self._header.isChecked()
         self._content.setVisible(expanded)
         self._header.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+        if expanded or not self._summary:
+            self._header.setText(self._title)
+        else:
+            self._header.setText(f"{self._title} — {self._summary}")
 
 
 __all__ = ["CollapsibleSection"]

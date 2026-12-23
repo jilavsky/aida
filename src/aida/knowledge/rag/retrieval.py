@@ -100,13 +100,25 @@ class VectorCache:
     signature: tuple[int, int] | None = None
     row_ids: list[int] = field(default_factory=list)
     vectors: Any = None  # numpy float32 matrix, or list[list[float]]
+    #: Length of every cached vector; 0 when the cache is empty.
+    dimension: int = 0
 
     def refresh(self, conn: sqlite3.Connection) -> None:
+        """Reload when the index changed. Raises
+        ``EmbeddingProfileMismatchError`` for an index whose vectors do not
+        all have one length (two embedding models)."""
         count, max_id = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM chunks").fetchone()
         signature = (int(count), int(max_id))
         if signature == self.signature:
             return
         rows = conn.execute("SELECT id, embedding FROM chunks ORDER BY id").fetchall()
+        sizes = {len(row[1]) for row in rows}
+        if len(sizes) > 1:
+            raise EmbeddingProfileMismatchError(
+                "index holds vectors from more than one embedding model — rebuild the "
+                "knowledge base"
+            )
+        self.dimension = sizes.pop() // 4 if sizes else 0
         self.row_ids = [row[0] for row in rows]
         if _np is not None and rows:
             matrix = _np.vstack([_np.frombuffer(row[1], dtype="<f4") for row in rows])
@@ -195,6 +207,14 @@ async def retrieve(
             f"index was built with embedding profile {built_with!r}, not {embedding_profile_name!r} "
             "— rebuild the knowledge base with the current profile"
         )
+    fingerprint = kb_index.build_fingerprint(conn) or {}
+    built_model = fingerprint.get("embedding_model") or ""
+    query_model = getattr(embeddings_provider, "model_identity", "") or ""
+    if built_model and query_model and built_model != query_model:
+        raise EmbeddingProfileMismatchError(
+            f"index was built with embedding model {built_model!r}, but profile "
+            f"{embedding_profile_name!r} now uses {query_model!r} — rebuild the knowledge base"
+        )
 
     cache = cache if cache is not None else VectorCache()
     cache.refresh(conn)
@@ -202,6 +222,11 @@ async def retrieve(
         return []
 
     query_vector = (await embeddings_provider.embed([query_text]))[0]
+    if len(query_vector) != cache.dimension:
+        raise EmbeddingProfileMismatchError(
+            f"the query embedding has {len(query_vector)} values but the index holds "
+            f"{cache.dimension} — rebuild the knowledge base with the current profile"
+        )
     scores = await asyncio.to_thread(cache.scores, query_vector)
 
     ranked = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
