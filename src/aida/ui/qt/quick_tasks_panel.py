@@ -28,7 +28,6 @@ from dataclasses import dataclass
 from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QGroupBox,
     QLineEdit,
     QListWidget,
@@ -41,6 +40,7 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
+from aida.ui.qt.forms import form_layout
 
 #: Soft cap on how many quick tasks this panel's own Add dialog will create
 #: per workspace (user request: "at least 5-10 slots... we likely do not
@@ -79,7 +79,7 @@ class QuickTaskEditDialog(QDialog):
         self.setWindowTitle(title)
         layout = QVBoxLayout(self)
 
-        form = QFormLayout()
+        form = form_layout()
         self._name_edit = QLineEdit(name, self)
         form.addRow("Name:", self._name_edit)
         layout.addLayout(form)

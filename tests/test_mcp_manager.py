@@ -6,6 +6,7 @@ test_mcp_server.py.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from aida.artifacts.base import ImageArtifact
 from aida.artifacts.store import ArtifactStore
 from aida.config.settings import McpServerConfig
 from aida.mcp.manager import MCP_RESULT_MAX_CHARS, McpManager, namespaced_tool_name
+from aida.mcp.server import McpServerError
 
 MOCK_SERVER_PATH = Path(__file__).parent / "mock_mcp_server.py"
 
@@ -896,3 +898,100 @@ async def test_dead_server_leaves_running_list_and_restart_brings_it_back(tmp_pa
         assert manager.running_server_names == ["mock-mcp"]
     finally:
         await manager.aclose()
+
+
+class _CountingSlowHandle:
+    """Stand-in for McpServerHandle: start() waits on a shared gate, and
+    every construction and stop is counted."""
+
+    created: list[_CountingSlowHandle] = []
+    gate: asyncio.Event | None = None
+    fail_with: str | None = None
+
+    def __init__(self, config: McpServerConfig, **kwargs: object) -> None:
+        self.instructions: str | None = None
+        self.is_running = False
+        self.stopped = False
+        _CountingSlowHandle.created.append(self)
+
+    async def start(self) -> list:
+        assert _CountingSlowHandle.gate is not None
+        await _CountingSlowHandle.gate.wait()
+        if _CountingSlowHandle.fail_with:
+            raise McpServerError(_CountingSlowHandle.fail_with)
+        self.is_running = True
+        return []
+
+    def list_tools(self) -> list:
+        return []
+
+    async def stop(self) -> None:
+        self.stopped = True
+        self.is_running = False
+
+
+@pytest.fixture
+def counting_handle(monkeypatch):
+    from aida.mcp import manager as manager_module
+
+    _CountingSlowHandle.created = []
+    _CountingSlowHandle.gate = asyncio.Event()
+    _CountingSlowHandle.fail_with = None
+    monkeypatch.setattr(manager_module, "McpServerHandle", _CountingSlowHandle)
+    return _CountingSlowHandle
+
+
+@pytest.mark.asyncio
+async def test_concurrent_start_server_launches_one_process(tmp_path, counting_handle):
+    """Ticking a server twice while it starts must not spawn a second copy."""
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    first = asyncio.ensure_future(manager.start_server("slow"))
+    second = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    counting_handle.gate.set()
+    await asyncio.gather(first, second)
+
+    assert len(counting_handle.created) == 1
+    assert manager.running_server_names == ["slow"]
+    await manager.aclose()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_start_server_shares_the_failure(tmp_path, counting_handle):
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    counting_handle.fail_with = "no reply"
+    first = asyncio.ensure_future(manager.start_server("slow"))
+    second = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    counting_handle.gate.set()
+    results = await asyncio.gather(first, second, return_exceptions=True)
+
+    assert len(counting_handle.created) == 1
+    assert all(isinstance(r, McpServerError) for r in results)
+    assert manager.start_errors["slow"] == "no reply"
+    assert manager.running_server_names == []
+
+
+@pytest.mark.asyncio
+async def test_stop_server_while_starting_stops_it_once_started(tmp_path, counting_handle):
+    """Unticking during a start used to be a no-op, and the server then came
+    up and kept running."""
+    manager = McpManager(
+        [McpServerConfig(name="slow", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    start = asyncio.ensure_future(manager.start_server("slow"))
+    await asyncio.sleep(0)
+    stop = asyncio.ensure_future(manager.stop_server("slow"))
+    await asyncio.sleep(0)
+    counting_handle.gate.set()
+    await asyncio.gather(start, stop)
+
+    assert counting_handle.created[0].stopped is True
+    assert manager.running_server_names == []

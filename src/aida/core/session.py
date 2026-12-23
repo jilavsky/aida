@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import re
 from collections.abc import Callable
@@ -50,6 +51,7 @@ from aida.config.users import (
 from aida.core.agent import AgentLoop
 from aida.core.confirmation import REMEMBERABLE_ACTIONS, ConfirmAnswer, RememberingConfirm
 from aida.core.context import (
+    CODING_CONTEXT_HEADING,
     DEFAULT_RESERVED_OUTPUT_TOKENS,
     DENSE_CHARS_PER_TOKEN,
     SHRINK_TARGET_FRACTION,
@@ -109,6 +111,7 @@ from aida.providers.profiles import (
     build_provider,
 )
 from aida.providers.retry import SHORT_RETRY_POLICY, complete_with_retries
+from aida.workspace.command_allowlist import CommandAllowlist
 from aida.workspace.files import default_file_tools
 from aida.workspace.safety import ConfirmationRequest, ConfirmCallback, SafetyGuard
 from aida.workspace.web import default_web_tools
@@ -168,6 +171,12 @@ class NoWorkspaceFoldersError(Exception):
     """Raised by ``ChatSession.update_workspace_folders`` for a session that
     has no workspace behind it (``aida chat --profile ...`` with no
     workspace), so there are no source/target folders to change."""
+
+
+class NoScriptingToolsError(Exception):
+    """Raised by ``ChatSession.update_coding_settings`` for a session without
+    ``run_python_script``/``run_command``: no workspace, or scripting turned
+    off for it."""
 
 
 class SessionBusyError(Exception):
@@ -296,6 +305,7 @@ class ChatSession:
         identity_text: str | None = None,
         guard: SafetyGuard | None = None,
         folder_state: WorkspaceFolderState | None = None,
+        coding_workspace: WorkspaceConfig | None = None,
     ) -> None:
         self.settings = settings
         self.tools = tools if tools is not None else default_native_tools()
@@ -381,6 +391,10 @@ class ChatSession:
         # is None for a session built outside ``start_session``.
         self.guard = guard
         self.folder_state = folder_state
+        #: The (user-resolved) workspace the coding tools were built from, or
+        #: None when the session has none. ``update_coding_settings`` rebuilds
+        #: the tools from an edited copy of it.
+        self.coding_workspace = coding_workspace
         self._system_prompt = system_prompt
         self._identity_text = identity_text
         self._extra_context_texts = list(extra_context_texts or [])
@@ -475,7 +489,8 @@ class ChatSession:
         self._rebuild_system_message()
 
     def _announce_folder_change(self, notice: str) -> None:
-        """Tell the model on its next round trip that its folders changed."""
+        """Tell the model on its next round trip that its folders or its
+        scripting settings changed."""
         if self.is_mutating:
             # Mid-turn: deliver at the next round trip (like an interjection),
             # since the agent may be about to use the changed folder.
@@ -560,6 +575,15 @@ class ChatSession:
                 logger.warning("could not create target folder %s: %s", state.target_folder, exc)
 
         self._apply_folder_state()
+        if self.coding_workspace is not None and self.guard is not None:
+            # run_command's default working folder is the target folder.
+            self._rebuild_coding_tools(
+                dataclasses.replace(
+                    self.coding_workspace,
+                    source_folders=list(state.source_folders),
+                    target_folder=state.target_folder,
+                )
+            )
 
         notice_lines = ["The user just changed this workspace's folders, mid-conversation."]
         if state.source_folders:
@@ -589,6 +613,84 @@ class ChatSession:
         if missing:
             summary += " — not found on disk: " + ", ".join(missing)
         return summary
+
+    def update_coding_settings(
+        self, *, command_allowlist: list[str], python_interpreter: str | None
+    ) -> str | None:
+        """Apply a workspace's edited command allowlist and Python interpreter
+        to this *running* session, no restart.
+
+        Three things change together: the guard's allowlist (the global
+        ``AppConfig.command_allowlist`` plus ``command_allowlist``), the
+        ``run_python_script``/``run_command`` tools (rebuilt, since they
+        read the interpreter from the workspace they were built with), and
+        the ``# Python execution`` block of the system prompt. The model is
+        told on its next round trip.
+
+        Args:
+            command_allowlist: The workspace's own patterns, ``{user}``
+                already expanded.
+            python_interpreter: Interpreter path, or None for AIDA's own.
+
+        Returns:
+            A one-line summary for the user, or None when nothing changed.
+
+        Raises:
+            NoScriptingToolsError: The session has no coding tools.
+        """
+        workspace = self.coding_workspace
+        if workspace is None or self.guard is None:
+            raise NoScriptingToolsError(
+                "This chat can't run scripts or commands (no workspace, or scripting is off "
+                "for it), so there is nothing to apply."
+            )
+        patterns = [pattern.strip() for pattern in command_allowlist if pattern.strip()]
+        interpreter = (python_interpreter or "").strip() or None
+        if patterns == workspace.command_allowlist and interpreter == workspace.python_interpreter:
+            return None
+
+        full_allowlist = [*self.settings.app.command_allowlist, *patterns]
+        # Mutated in place: every built tool holds this guard.
+        self.guard.command_allowlist = CommandAllowlist(patterns=full_allowlist)
+        self._rebuild_coding_tools(
+            dataclasses.replace(
+                workspace, command_allowlist=patterns, python_interpreter=interpreter
+            )
+        )
+        self._replace_context_block(
+            CODING_CONTEXT_HEADING,
+            build_coding_context_block(
+                python_interpreter=interpreter,
+                command_allowlist=full_allowlist,
+                scripting_enabled=True,
+            ),
+        )
+        self._rebuild_system_message()
+
+        listing = ", ".join(full_allowlist) if full_allowlist else "none"
+        self._announce_folder_change(
+            "The user just changed this workspace's scripting settings, mid-conversation. "
+            f"run_python_script now uses: {interpreter or 'the interpreter AIDA runs under'}. "
+            f"run_command runs these without asking: {listing}. "
+            "Your instructions have been updated to match."
+        )
+        return (
+            f"Scripting settings applied to this chat — {len(patterns)} allowed command(s), "
+            f"interpreter: {interpreter or '(default)'}"
+        )
+
+    def _rebuild_coding_tools(self, workspace: WorkspaceConfig) -> None:
+        """Replace ``run_python_script``/``run_command`` with tools built from
+        ``workspace``, which becomes ``coding_workspace``. ``self.tools`` is
+        the agent loop's own dict, so the next tool call sees them."""
+        assert self.guard is not None  # callers check; the tools need it
+        self.coding_workspace = workspace
+        scratch = self.folder_state.scratch_dir if self.folder_state else None
+        self.tools.update(
+            default_coding_tools(
+                self.guard, workspace=workspace, scratch_dir=Path(scratch) if scratch else None
+            )
+        )
 
     @property
     def skill_names(self) -> list[str]:
@@ -1873,7 +1975,10 @@ async def _start_session(
     pdf_converter = PdfPageConverter(confirm=confirm_callback, cache_dir=ocr_cache_dir())
     tools.update(default_file_tools(guard, pdf_converter=pdf_converter))
     tools.update(default_document_tools(guard, artifact_store, sidecar_dirname=sidecar_dirname))
-    tools.update(default_coding_tools(guard, workspace=workspace, scratch_dir=scratch))
+    # The session's own copy: the GUI edits its workspace object in place,
+    # and those edits reach a running chat only through the update_* methods.
+    coding_workspace = copy.deepcopy(workspace) if workspace is not None else None
+    tools.update(default_coding_tools(guard, workspace=coding_workspace, scratch_dir=scratch))
     tools.update(default_web_tools(guard))
     if mcp_servers:
         # Same confirm_callback as SafetyGuard, so confirm-flagged MCP tools
@@ -1975,6 +2080,9 @@ async def _start_session(
         # Kept for workspace-less chats too, so global allowed folders can
         # still be changed live; in_workspace gates the workspace-only edits.
         folder_state=folder_state,
+        coding_workspace=(
+            coding_workspace if coding_workspace and coding_workspace.scripting_enabled else None
+        ),
     )
     session.startup_notices = notices.items
     pdf_converter.resolver = session.ocr_routes
@@ -1994,6 +2102,7 @@ async def _close_knowledge_base(conn, embeddings_provider) -> None:
 
 __all__ = [
     "ChatSession",
+    "NoScriptingToolsError",
     "NoWorkspaceFoldersError",
     "StartupNotice",
     "StartupNotices",

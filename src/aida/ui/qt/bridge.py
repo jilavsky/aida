@@ -35,6 +35,7 @@ from aida.config.settings import (
 from aida.core.confirmation import ConfirmAnswer, ConfirmationRequest, RememberingConfirm
 from aida.core.session import (
     ChatSession,
+    NoScriptingToolsError,
     NoWorkspaceFoldersError,
     UnknownMcpServerError,
     UnknownProfileError,
@@ -165,6 +166,10 @@ class ChatBridge(QObject):
     # MCP live control: one changed/failed pair for every verb
     # (start/stop/restart/register/unregister).
     mcp_server_status_changed = Signal(str)  # server name
+    # A start or restart in flight: ``mcp_server_start_finished`` always
+    # follows, before the status-changed or action-failed signal it ends in.
+    mcp_server_starting = Signal(str)  # server name
+    mcp_server_start_finished = Signal(str)  # server name
     mcp_server_action_failed = Signal(str, str)  # (server name, error message)
     mcp_connection_tested = Signal(str, object)  # (server name, ConnectionTestResult)
     # Knowledge base build/update (embedding calls are network I/O).
@@ -186,6 +191,8 @@ class ChatBridge(QObject):
     # (ChatSession.update_workspace_folders).
     workspace_folders_applied = Signal(str)  # summary to show the user
     workspace_folders_apply_failed = Signal(str)  # error message
+    coding_settings_applied = Signal(str)  # summary to show the user
+    coding_settings_apply_failed = Signal(str)  # error message
     # Global allowed folders from Settings applied to the live session
     # (ChatSession.update_global_allowed_folders). Separate from the workspace
     # pair because the status text differs: Settings already saved config.yaml.
@@ -512,6 +519,42 @@ class ChatBridge(QObject):
             return
         self.workspace_folders_applied.emit(summary)
 
+    def update_coding_settings(
+        self, command_allowlist: list[str], python_interpreter: str | None
+    ) -> None:
+        """Apply the workspace's edited command allowlist and interpreter to
+        the running session, on the loop for the same reason as
+        ``update_workspace_folders``. With no chat running the edit waits
+        for the next chat, like a folder edit."""
+        if self.session is None:
+            self.coding_settings_apply_failed.emit(
+                "No chat is running yet — the change will apply when one starts."
+            )
+            return
+        asyncio.run_coroutine_threadsafe(
+            self._update_coding_settings(list(command_allowlist), python_interpreter),
+            self._loop_thread.loop,
+        )
+
+    async def _update_coding_settings(
+        self, command_allowlist: list[str], python_interpreter: str | None
+    ) -> None:
+        if self.session is None:  # closed between the check above and here
+            return
+        try:
+            summary = self.session.update_coding_settings(
+                command_allowlist=command_allowlist, python_interpreter=python_interpreter
+            )
+        except NoScriptingToolsError as exc:
+            self.coding_settings_apply_failed.emit(str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - must never crash the loop thread
+            logger.exception("applying scripting settings to the live session failed")
+            self.coding_settings_apply_failed.emit(str(exc))
+            return
+        if summary:
+            self.coding_settings_applied.emit(summary)
+
     def update_global_allowed_folders(self, allowed_folders: list[str]) -> None:
         """Apply Settings' new global allowed-folders list to the running
         session, on the loop for the same reason as
@@ -607,11 +650,14 @@ class ChatBridge(QObject):
         asyncio.run_coroutine_threadsafe(self._start_mcp_server(name), self._loop_thread.loop)
 
     async def _start_mcp_server(self, name: str) -> None:
+        self.mcp_server_starting.emit(name)
         try:
             new_tools = await self._ensure_mcp_manager().start_server(name)
         except McpServerError as exc:
+            self.mcp_server_start_finished.emit(name)
             self.mcp_server_action_failed.emit(name, str(exc))
             return
+        self.mcp_server_start_finished.emit(name)
         if self.session is not None:
             self.session.tools.update(new_tools)
         self.mcp_server_status_changed.emit(name)
@@ -630,11 +676,14 @@ class ChatBridge(QObject):
 
     async def _restart_mcp_server(self, name: str) -> None:
         self._drop_server_tools_from_session(name)  # its tool list may change on restart
+        self.mcp_server_starting.emit(name)
         try:
             new_tools = await self._ensure_mcp_manager().restart_server(name)
         except McpServerError as exc:
+            self.mcp_server_start_finished.emit(name)
             self.mcp_server_action_failed.emit(name, str(exc))
             return
+        self.mcp_server_start_finished.emit(name)
         if self.session is not None:
             self.session.tools.update(new_tools)
         self.mcp_server_status_changed.emit(name)

@@ -116,11 +116,17 @@ you can say "the data is in the source folder" rather than pasting full
 paths. A one-line notice on the next message tells it the folders changed,
 and the panel shows *Applied to this chat* until you save.
 
+Allowed commands and the Python interpreter work the same way: a command
+you add stops needing confirmation in the running chat straight away, the
+next script runs with the new interpreter, and the agent is told about
+both. (A chat whose workspace has scripting turned off has no
+`run_command` or `run_python_script`; the status bar then says the change
+was not applied to it.)
+
 Saving is about *future* chats: nothing is written to `workspaces.yaml`
-until you click **Save to Workspace**, and the other fields here (sidecar
-folder, allowed commands, interpreter) only take effect in chats started
-after that save. Switching away or closing the app without saving discards
-the changes.
+until you click **Save to Workspace**. The sidecar folder name takes effect
+only in chats started after that save. Switching away or closing the app
+without saving discards the changes.
 
 One limit: MCP servers that were started with folder paths of their own
 (`--output-dir`-style arguments) keep the paths they were launched with

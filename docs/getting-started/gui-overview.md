@@ -182,7 +182,12 @@ The window splits into three columns:
     is a live control: ticking/unticking it actually starts or stops that
     server right now (not merely a preference for next session), and the
     checked state always reflects which servers are actually running,
-    refreshed after every start/stop. A "MCP Servers…" button below the
+    refreshed after every start/stop. A server that is still starting is
+    shown ticked and greyed out, labelled "starting… N s", until it answers
+    or times out (30 s by default); the window stays usable meanwhile. A
+    server whose last start failed is shown in red, with the error as its
+    tooltip; tick it again to retry. Names sort alphabetically regardless
+    of capital letters. A "MCP Servers…" button below the
     checkboxes opens the full management dialog. See
     [mcp-servers.md](../reference/mcp-servers.md).
 

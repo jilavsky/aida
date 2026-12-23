@@ -110,7 +110,8 @@ approval for the rest of the current conversation only:
   directory, not by the exact command text — a bigger grant than the
   file-safety gates above, deliberately: approving one command from a
   directory also stops asking about *different* commands run from that
-  same directory for the rest of the chat.
+  same directory for the rest of the chat. The GUI button says so: for a
+  command it reads **Allow Commands in This Folder for This Chat**.
 - **MCP per-tool "confirm before run" flags** are scoped by the exact tool
   name — approving one call silences only that specific tool, not every
   tool on that server.

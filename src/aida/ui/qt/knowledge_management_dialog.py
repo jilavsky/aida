@@ -35,7 +35,6 @@ from aida.ui.qt._qt import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -51,6 +50,7 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.forms import form_layout
 
 
 def _chunk_count_for(name: str) -> int:
@@ -79,7 +79,7 @@ class KnowledgeBaseFormDialog(QDialog):
         self.setWindowTitle("Edit Knowledge Base" if self._is_edit else "Add Knowledge Base")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(kb.name if kb else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
@@ -272,7 +272,7 @@ class KnowledgeManagementDialog(QDialog):
     def _refresh_kb_list(self) -> None:
         previous = self._selected_name()
         self._kb_list.clear()
-        for name in sorted(self._configs()):
+        for name in sorted(self._configs(), key=str.casefold):
             count = _chunk_count_for(name)
             item = QListWidgetItem(f"{name}  ({count} chunk(s))", self._kb_list)
             item.setData(Qt.ItemDataRole.UserRole, name)
@@ -301,7 +301,7 @@ class KnowledgeManagementDialog(QDialog):
     # --- add/edit/remove ---------------------------------------------------
 
     def _embedding_profile_names(self) -> list[str]:
-        return sorted(self._settings.providers.embedding_profiles)
+        return sorted(self._settings.providers.embedding_profiles, key=str.casefold)
 
     def _on_add(self) -> None:
         if not self._embedding_profile_names():

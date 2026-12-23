@@ -40,7 +40,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -56,6 +55,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.forms import form_layout
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
 from aida.workspace.workspaces import (
     WorkspaceConfig,
@@ -108,7 +108,7 @@ class WorkspaceFormDialog(QDialog):
         # simply narrowing to fit.
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget(scroll)
-        form = QFormLayout(content)
+        form = form_layout(content)
 
         self._name_edit = QLineEdit(workspace.name if workspace else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
@@ -116,7 +116,7 @@ class WorkspaceFormDialog(QDialog):
 
         self._profile_combo = QComboBox(self)
         self._profile_combo.addItem("(none)")
-        self._profile_combo.addItems(sorted(settings.providers.profiles))
+        self._profile_combo.addItems(sorted(settings.providers.profiles, key=str.casefold))
         if workspace and workspace.profile:
             index = self._profile_combo.findText(workspace.profile)
             if index >= 0:
@@ -170,7 +170,7 @@ class WorkspaceFormDialog(QDialog):
 
         self._kb_list = QListWidget(self)
         self._kb_list.setMaximumHeight(100)
-        for name in sorted(settings.knowledge.knowledge_bases):
+        for name in sorted(settings.knowledge.knowledge_bases, key=str.casefold):
             item = QListWidgetItem(name, self._kb_list)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
@@ -208,7 +208,7 @@ class WorkspaceFormDialog(QDialog):
         # a workspace that never runs anything can now skip the whole block
         # at a glance.
         scripting_group = QGroupBox("Scripting", content)
-        scripting_form = QFormLayout(scripting_group)
+        scripting_form = form_layout(scripting_group)
 
         self._scripting_checkbox = QCheckBox(
             "Allow running scripts/commands in this workspace", scripting_group
@@ -493,7 +493,7 @@ class WorkspaceManagementDialog(QDialog):
     def _refresh_workspace_list(self) -> None:
         previous = self._selected_name()
         self._workspace_list.clear()
-        for name in sorted(self._configs()):
+        for name in sorted(self._configs(), key=str.casefold):
             item = QListWidgetItem(name, self._workspace_list)
             item.setData(Qt.ItemDataRole.UserRole, name)
             if name == previous:

@@ -18,13 +18,13 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QHBoxLayout,
     QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.forms import form_layout
 
 
 class ExportConversationDialog(QDialog):
@@ -39,7 +39,7 @@ class ExportConversationDialog(QDialog):
         self.setWindowTitle("Export Conversation As…")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         dest_row = QHBoxLayout()
         self._dest_edit = QLineEdit(default_destination, self)

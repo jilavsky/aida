@@ -3964,6 +3964,110 @@ def test_a_file_dropped_on_the_transcript_becomes_an_attachment(
         window.close()
 
 
+def test_allowed_command_added_in_the_panel_applies_to_the_running_session(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """An allowed command added in the panel used to change only the
+    in-memory workspace: the running chat kept asking for it, and the
+    unsaved marker never lit, so the edit was easy to lose. It now behaves
+    like a folder edit."""
+    settings = _settings_with_profile()
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "use-ws": WorkspaceConfig(
+                name="use-ws", profile="mock-profile", mcp_group="none", target_folder="/tmp"
+            )
+        }
+    )
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
+    )
+    try:
+        session = window.bridge.session
+        assert session.guard.command_allowlist.is_allowed("git log -5") is False
+
+        window.folder_display.command_allowlist_changed.emit(["git log *"])
+
+        assert pump_until(qapp, lambda: session.guard.command_allowlist.is_allowed("git log -5"))
+        assert window.folder_display.has_unsaved_changes is True
+
+        window.folder_display.python_interpreter_changed.emit("/opt/env/bin/python")
+        assert pump_until(
+            qapp,
+            lambda: session.coding_workspace.python_interpreter == "/opt/env/bin/python",
+        )
+    finally:
+        window.close()
+
+
+def test_mcp_server_shows_starting_until_its_start_finishes(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Ticking a slow server used to snap the box back to unchecked at once
+    (the registration refresh saw it not running) and show nothing for up
+    to 30 s, so the start looked refused."""
+    settings = _settings_with_profile()
+    window = _make_window(qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")])
+    try:
+        window.settings.mcp.servers["slow"] = McpServerConfig(name="slow", command="unused")
+        window._refresh_mcp_panel()
+        # Nothing reaches the loop: the start stays "in flight" until the
+        # test finishes it by hand.
+        monkeypatch.setattr(window.bridge, "register_mcp_server", lambda config: None)
+        monkeypatch.setattr(window.bridge, "start_mcp_server", lambda name: None)
+
+        window.mcp_panel._checkboxes["slow"].setChecked(True)
+        window._refresh_mcp_panel()  # what the registration's status change does
+
+        box = window.mcp_panel._checkboxes["slow"]
+        assert box.isChecked() is True
+        assert box.isEnabled() is False
+        assert "starting" in box.text()
+
+        window._on_mcp_server_start_finished("slow")
+        window._refresh_mcp_panel()
+        box = window.mcp_panel._checkboxes["slow"]
+        assert box.isEnabled() is True
+        assert box.isChecked() is False
+        assert box.text() == "slow"
+    finally:
+        window.close()
+
+
+def test_command_confirmation_says_the_grant_covers_the_folder(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """ "Allow for This Chat" on a command is remembered for its working
+    folder, not the command text; the button has to say so."""
+    from aida.core.confirmation import ConfirmationRequest
+    from aida.ui.qt._qt import QMessageBox
+
+    labels: list[list[str]] = []
+
+    def _fake_exec(box):
+        labels.append([button.text() for button in box.buttons()])
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    settings = _settings_with_profile()
+    window = _make_window(qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")])
+    try:
+        for action in ("execute", "write"):
+            window._ask_confirmation(
+                ConfirmationRequest(
+                    action=action,
+                    path="/tmp/x",
+                    detail="?",
+                    in_allowed_roots=True,
+                    remember_scope="/tmp",
+                )
+            )
+        assert "Allow Commands in This Folder for This Chat" in labels[0]
+        assert "Allow for This Chat" in labels[1]
+    finally:
+        window.close()
+
+
 def test_adding_a_source_folder_applies_to_the_running_session(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
 ):

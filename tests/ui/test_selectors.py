@@ -648,3 +648,36 @@ def test_folder_display_unsaved_marker_says_the_change_is_already_live(qapp):
 
     display.set_unsaved(False)
     assert display._unsaved_label.text() == ""
+
+
+def test_mcp_quick_panel_shows_a_starting_server_ticked_and_disabled(qapp):
+    panel = McpQuickPanel()
+    panel.set_servers(["pyirena", "slow"], enabled=[], group_name=None, starting=["slow"])
+    box = panel._checkboxes["slow"]
+    assert box.isChecked() is True
+    assert box.isEnabled() is False
+    assert box.text().startswith("slow — starting…")
+    assert panel.starting_servers == ["slow"]
+    assert panel._starting_timer.isActive() is True
+
+
+def test_mcp_quick_panel_starting_state_ends_when_the_server_runs(qapp):
+    panel = McpQuickPanel()
+    panel.set_servers(["slow"], enabled=[], group_name=None, starting=["slow"])
+    panel.set_servers(["slow"], enabled=["slow"], group_name=None, starting=[])
+    box = panel._checkboxes["slow"]
+    assert box.isEnabled() is True
+    assert box.text() == "slow"
+    assert panel._starting_timer.isActive() is False
+
+
+def test_mcp_quick_panel_marks_a_failed_server_with_its_error(qapp):
+    panel = McpQuickPanel()
+    panel.set_servers(
+        ["arxiv"], enabled=[], group_name=None, failed={"arxiv": "did not finish starting"}
+    )
+    box = panel._checkboxes["arxiv"]
+    assert box.isChecked() is False
+    assert box.isEnabled() is True
+    assert "did not finish starting" in box.toolTip()
+    assert "#b00020" in box.styleSheet()

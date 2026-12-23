@@ -260,6 +260,10 @@ MAX_LISTED_SKILL_FILES = 30
 #: is replaced rather than duplicated.
 WORKSPACE_FOLDERS_HEADING = "# Workspace folders"
 
+#: First line of the block ``build_coding_context_block`` returns; a live
+#: session finds and replaces that block by it.
+CODING_CONTEXT_HEADING = "# Python execution"
+
 
 def build_workspace_context_block(
     *,
@@ -387,7 +391,7 @@ def build_coding_context_block(
     if not scripting_enabled:
         return None
 
-    lines = ["# Python execution"]
+    lines = [CODING_CONTEXT_HEADING]
     lines.append("")
     lines.append(
         f"run_python_script runs scripts with: {python_interpreter or 'the interpreter AIDA itself is running under'}. "

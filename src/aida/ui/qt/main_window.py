@@ -236,6 +236,9 @@ class MainWindow(QMainWindow):
         #: the WAL database already guard concurrent use.
         self._is_new_window = is_new_window
         self._current_workspace_config: WorkspaceConfig | None = None
+        #: MCP servers with a start or restart in flight, from the click (or
+        #: ``mcp_server_starting``) until ``mcp_server_start_finished``.
+        self._mcp_starting: set[str] = set()
         #: Name of the tool call currently in flight, or None. Only used to
         #: tell the user what a pending Stop is waiting on (see
         #: _on_cancel_requested) — the transcript tracks tool calls
@@ -1150,10 +1153,15 @@ class MainWindow(QMainWindow):
         self.bridge.profile_switched.connect(self._on_profile_switched)
         self.bridge.profile_switch_failed.connect(self._on_profile_switch_failed)
         self.bridge.compaction_failed.connect(self._on_compaction_failed)
+        self._mcp_starting.clear()
         self.bridge.mcp_server_status_changed.connect(self._on_mcp_server_status_changed)
+        self.bridge.mcp_server_starting.connect(self._on_mcp_server_starting)
+        self.bridge.mcp_server_start_finished.connect(self._on_mcp_server_start_finished)
         self.bridge.mcp_server_action_failed.connect(self._on_mcp_server_action_failed)
         self.bridge.workspace_folders_applied.connect(self._on_workspace_folders_applied)
         self.bridge.workspace_folders_apply_failed.connect(self._on_workspace_folders_apply_failed)
+        self.bridge.coding_settings_applied.connect(self._on_workspace_folders_applied)
+        self.bridge.coding_settings_apply_failed.connect(self._on_coding_settings_apply_failed)
         self.bridge.global_folders_applied.connect(self._on_global_folders_applied)
         self.bridge.global_folders_apply_failed.connect(self._on_global_folders_apply_failed)
         self.bridge.skills_applied.connect(self._on_skills_applied)
@@ -1539,7 +1547,7 @@ class MainWindow(QMainWindow):
             profile_name = (
                 last_profile
                 if last_profile in self.settings.providers.profiles
-                else sorted(self.settings.providers.profiles)[0]
+                else sorted(self.settings.providers.profiles, key=str.casefold)[0]
             )
             last_workspace = self.settings.app.last_workspace_name
             workspace_name = (
@@ -1571,7 +1579,15 @@ class MainWindow(QMainWindow):
         allow_button = box.addButton("Allow", QMessageBox.ButtonRole.YesRole)
         remember_button = None
         if request.remember_scope is not None and request.action in REMEMBERABLE_ACTIONS:
-            remember_button = box.addButton("Allow for This Chat", QMessageBox.ButtonRole.YesRole)
+            # A command approval is remembered for its working folder, not
+            # for the command text (SafetyGuard.authorize_execute), so the
+            # button says what it covers.
+            remember_label = (
+                "Allow Commands in This Folder for This Chat"
+                if request.action == "execute"
+                else "Allow for This Chat"
+            )
+            remember_button = box.addButton(remember_label, QMessageBox.ButtonRole.YesRole)
         box.setDefaultButton(deny_button)
         box.exec()
         clicked = box.clickedButton()
@@ -2306,7 +2322,7 @@ class MainWindow(QMainWindow):
             name: p.capability_notes for name, p in self.settings.providers.profiles.items()
         }
         self.profile_selector.set_profiles(
-            sorted(self.settings.providers.profiles),
+            sorted(self.settings.providers.profiles, key=str.casefold),
             current=current,
             capability_notes=capability_notes,
         )
@@ -2328,10 +2344,17 @@ class MainWindow(QMainWindow):
             workspace = get_workspace(self.settings, workspace_name)
             if workspace is not None:
                 group_name = workspace.mcp_group
-        all_server_names = sorted(self.settings.mcp.servers)
+        all_server_names = sorted(self.settings.mcp.servers, key=str.casefold)
         manager = self.bridge.mcp_manager
         running = list(manager.running_server_names) if manager is not None else []
-        self.mcp_panel.set_servers(all_server_names, enabled=running, group_name=group_name)
+        failed = dict(manager.start_errors) if manager is not None else {}
+        self.mcp_panel.set_servers(
+            all_server_names,
+            enabled=running,
+            group_name=group_name,
+            starting=sorted(self._mcp_starting),
+            failed=failed,
+        )
 
     def _on_mcp_server_start_requested(self, name: str) -> None:
         # The quick panel lists every server in settings.mcp.servers, but
@@ -2344,9 +2367,21 @@ class MainWindow(QMainWindow):
         # known) so "Start" from the quick panel works for any configured
         # server, not just ones the session happened to start with.
         config = self.settings.mcp.servers.get(name)
+        # Marked before registering: registration refreshes the panel, which
+        # must already show the server as starting, not as stopped.
+        self._mcp_starting.add(name)
         if config is not None:
             self.bridge.register_mcp_server(config)
         self.bridge.start_mcp_server(name)
+
+    def _on_mcp_server_starting(self, name: str) -> None:
+        self._mcp_starting.add(name)
+        self._refresh_mcp_panel()
+
+    def _on_mcp_server_start_finished(self, name: str) -> None:
+        # No refresh: the status-changed or action-failed signal that always
+        # follows does it.
+        self._mcp_starting.discard(name)
 
     def _on_mcp_server_stop_requested(self, name: str) -> None:
         self.bridge.stop_mcp_server(name)
@@ -2360,8 +2395,9 @@ class MainWindow(QMainWindow):
         refreshing re-reads the real running state, so a checkbox the user
         just ticked snaps back to unchecked instead of lying about a
         server that never actually started."""
-        QMessageBox.warning(self, "MCP Server", f"{name}: {message}")
         self._refresh_mcp_panel()
+        self.statusBar().showMessage(f"MCP server {name} did not start", 8000)
+        QMessageBox.warning(self, "MCP Server", f"{name}: {message}")
 
     def _refresh_folder_display(self) -> None:
         """Loads the active workspace's actual source/target folders into
@@ -2445,6 +2481,10 @@ class MainWindow(QMainWindow):
         # saveable to the workspace), only this chat didn't take it.
         self.statusBar().showMessage(f"Folders not applied to this chat: {message}", 8000)
 
+    def _on_coding_settings_apply_failed(self, message: str) -> None:
+        # Not a dialog, as for folders: the edit is still saveable.
+        self.statusBar().showMessage(f"Not applied to this chat: {message}", 8000)
+
     def _on_global_folders_applied(self, summary: str) -> None:
         self.statusBar().showMessage(summary, 8000)
 
@@ -2463,10 +2503,28 @@ class MainWindow(QMainWindow):
     def _on_command_allowlist_changed(self, patterns: list[str]) -> None:
         if self._current_workspace_config is not None:
             self._current_workspace_config.command_allowlist = list(patterns)
+            self._apply_coding_settings_to_session()
 
     def _on_python_interpreter_changed(self, interpreter: str) -> None:
         if self._current_workspace_config is not None:
             self._current_workspace_config.python_interpreter = interpreter or None
+            self._apply_coding_settings_to_session()
+
+    def _apply_coding_settings_to_session(self) -> None:
+        """Push the panel's allowed commands and interpreter into the
+        running chat and mark them unsaved: the same contract as
+        ``_apply_folders_to_session``, so every edit in the panel means
+        "this chat now, future chats after Save to Workspace"."""
+        if self._current_workspace_config is None:
+            return
+        self.folder_display.set_unsaved(True)
+        resolved = resolve_workspace_for_user(
+            self._current_workspace_config,
+            resolve_active_user(app_config=self.settings.app),
+        )
+        if resolved is None:  # unreachable with a non-None config; keeps mypy honest
+            return
+        self.bridge.update_coding_settings(resolved.command_allowlist, resolved.python_interpreter)
 
     def _on_save_folders_to_workspace(self) -> None:
         if self._current_workspace_config is None:

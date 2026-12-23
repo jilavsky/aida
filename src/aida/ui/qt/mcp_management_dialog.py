@@ -67,7 +67,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -88,6 +87,7 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
 
 #: The two transports ``McpServerHandle`` knows how to speak — see
@@ -198,7 +198,7 @@ class ServerFormDialog(QDialog):
         self.setWindowTitle("Edit MCP Server" if self._is_edit else "Add MCP Server")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(server.name if server else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
@@ -591,7 +591,7 @@ class _AddGroupDialog(QDialog):
 
         layout.addWidget(QLabel("Servers in this group:", self))
         self._servers_list = QListWidget(self)
-        for name in sorted(mcp_config.servers):
+        for name in sorted(mcp_config.servers, key=str.casefold):
             item = QListWidgetItem(name, self._servers_list)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked)
@@ -696,7 +696,9 @@ class GroupsDialog(QDialog):
     def _refresh(self) -> None:
         self._list.clear()
         for name in known_group_names(self._mcp_config):
-            members = sorted(s.name for s in resolve_group(self._mcp_config, name))
+            members = sorted(
+                (s.name for s in resolve_group(self._mcp_config, name)), key=str.casefold
+            )
             self._list.addItem(f"{name}  —  {', '.join(members)}{self._tool_count_suffix(members)}")
 
     def _tool_count_suffix(self, member_names: list[str]) -> str:
@@ -921,7 +923,7 @@ class SkillsBrowserDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Skills Installed",
-                "Installed: " + ", ".join(sorted(installed)),
+                "Installed: " + ", ".join(sorted(installed, key=str.casefold)),
             )
         else:
             QMessageBox.information(
@@ -1198,7 +1200,7 @@ class McpManagementDialog(QDialog):
     def _refresh_server_list(self) -> None:
         previous = self._selected_name()
         self._server_list.clear()
-        for name in sorted(self._configs()):
+        for name in sorted(self._configs(), key=str.casefold):
             status = _status_for(name, self._bridge)
             item = QListWidgetItem(f"{name}  [{status}]", self._server_list)
             item.setData(Qt.ItemDataRole.UserRole, name)

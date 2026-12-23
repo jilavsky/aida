@@ -12,6 +12,8 @@ know about both the GUI and the session/config layers at once.
 
 from __future__ import annotations
 
+import time
+
 from aida.ui.qt._qt import (
     QCheckBox,
     QComboBox,
@@ -23,6 +25,7 @@ from aida.ui.qt._qt import (
     QLineEdit,
     QPushButton,
     Qt,
+    QTimer,
     QVBoxLayout,
     QWidget,
     Signal,
@@ -36,6 +39,10 @@ NO_WORKSPACE_LABEL = "(no workspace)"
 #: ("aievaluator", "pyirena-mcp", "axis-cam-mcp") needs most of half of
 #: that; a third column would start eliding names.
 MCP_PANEL_COLUMNS = 2
+
+#: Text colour of an MCP server whose last start failed (the status-bar
+#: scheduler warning uses the same red).
+FAILED_SERVER_COLOR = "#b00020"
 
 
 class UserSelector(QWidget):
@@ -546,12 +553,25 @@ class McpQuickPanel(QGroupBox):
         self._grid = QGridLayout()
         self._layout.addLayout(self._grid)
         self._checkboxes: dict[str, QCheckBox] = {}
+        # A start can take up to the server's startup timeout (30 s by
+        # default). Without a visible state the box looks refused, so a
+        # starting server shows "starting… N s", ticking once a second.
+        self._starting_since: dict[str, float] = {}
+        self._starting_timer = QTimer(self)
+        self._starting_timer.setInterval(1000)
+        self._starting_timer.timeout.connect(self._update_starting_labels)
         self._manage_button = QPushButton("MCP Servers…", self)
         self._manage_button.clicked.connect(self.manage_requested)
         self._layout.addWidget(self._manage_button)
 
     def set_servers(
-        self, server_names: list[str], *, enabled: list[str], group_name: str | None
+        self,
+        server_names: list[str],
+        *,
+        enabled: list[str],
+        group_name: str | None,
+        starting: list[str] | None = None,
+        failed: dict[str, str] | None = None,
     ) -> None:
         """``enabled`` is which servers are *actually running right now*
         (``aida.mcp.manager.McpManager.running_server_names``), not merely
@@ -562,7 +582,11 @@ class McpQuickPanel(QGroupBox):
         existing ones is deliberately the same "clear and rebuild" pattern
         as before, so a changed server list (workspace switch, a server
         added/removed via the management dialog) is always handled
-        correctly too."""
+        correctly too.
+
+        ``starting`` servers are shown ticked, disabled and labelled with
+        the seconds spent starting; ``failed`` maps a server to its last
+        start error, shown in red with the error as the tooltip."""
         self._group_label.setText(f"Group: {group_name or '(none)'}")
         while self._grid.count():
             item = self._grid.takeAt(0)
@@ -572,6 +596,12 @@ class McpQuickPanel(QGroupBox):
         self._checkboxes.clear()
 
         enabled_set = set(enabled)
+        starting_set = set(starting or []) - enabled_set
+        failed = failed or {}
+        now = time.monotonic()
+        self._starting_since = {
+            name: self._starting_since.get(name, now) for name in sorted(starting_set)
+        }
         # Column-major ("ls" order): names run *down* the left column and
         # continue down the right one, so an alphabetical list still reads
         # alphabetically. Row-major would interleave it (a, b / c, d),
@@ -580,11 +610,35 @@ class McpQuickPanel(QGroupBox):
         for index, name in enumerate(server_names):
             checkbox = QCheckBox(name, self)
             checkbox.blockSignals(True)
-            checkbox.setChecked(name in enabled_set)
+            checkbox.setChecked(name in enabled_set or name in starting_set)
             checkbox.blockSignals(False)
+            if name in starting_set:
+                checkbox.setEnabled(False)
+                checkbox.setToolTip(
+                    f"Starting {name}: waiting for it to answer, until it does or times out."
+                )
+            elif name in failed and name not in enabled_set:
+                checkbox.setStyleSheet(f"color: {FAILED_SERVER_COLOR};")
+                checkbox.setToolTip(f"Last start failed — tick to try again.\n\n{failed[name]}")
             checkbox.toggled.connect(lambda checked, name=name: self._on_toggle(name, checked))
             self._grid.addWidget(checkbox, index % rows, index // rows)
             self._checkboxes[name] = checkbox
+        self._update_starting_labels()
+        if self._starting_since:
+            self._starting_timer.start()
+        else:
+            self._starting_timer.stop()
+
+    @property
+    def starting_servers(self) -> list[str]:
+        return list(self._starting_since)
+
+    def _update_starting_labels(self) -> None:
+        now = time.monotonic()
+        for name, since in self._starting_since.items():
+            checkbox = self._checkboxes.get(name)
+            if checkbox is not None:
+                checkbox.setText(f"{name} — starting… {int(now - since)} s")
 
     def enabled_servers(self) -> list[str]:
         return [name for name, box in self._checkboxes.items() if box.isChecked()]

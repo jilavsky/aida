@@ -45,7 +45,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -60,6 +59,7 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.forms import form_layout
 
 PROVIDER_KINDS = ["openai_compat", "anthropic"]
 EMBEDDING_KINDS = ["openai_compat"]
@@ -163,7 +163,7 @@ class ProviderProfileFormDialog(QDialog):
         self.setWindowTitle("Edit Provider Profile" if self._is_edit else "Add Provider Profile")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(profile.name if profile else "", self)
         self._name_edit.setReadOnly(self._is_edit)  # name is the identity; not renameable in-place
@@ -332,7 +332,7 @@ class EmbeddingProfileFormDialog(QDialog):
         self.setWindowTitle("Edit Embedding Profile" if self._is_edit else "Add Embedding Profile")
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._name_edit = QLineEdit(profile.name if profile else "", self)
         self._name_edit.setReadOnly(self._is_edit)
@@ -557,7 +557,7 @@ class ProfilesDialog(QDialog):
     def _refresh_provider_list(self) -> None:
         previous = self._selected_provider_name()
         self._provider_list.clear()
-        for name in sorted(self._provider_configs()):
+        for name in sorted(self._provider_configs(), key=str.casefold):
             profile = self._provider_configs()[name]
             item = QListWidgetItem(
                 f"{name}  ({profile.kind}, model={profile.model or 'unset'})", self._provider_list
@@ -679,7 +679,7 @@ class ProfilesDialog(QDialog):
     def _refresh_embedding_list(self) -> None:
         previous = self._selected_embedding_name()
         self._embedding_list.clear()
-        for name in sorted(self._embedding_configs()):
+        for name in sorted(self._embedding_configs(), key=str.casefold):
             profile = self._embedding_configs()[name]
             item = QListWidgetItem(
                 f"{name}  ({profile.kind}, model={profile.model or 'unset'})", self._embedding_list

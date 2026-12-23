@@ -13,6 +13,7 @@ is the piece that actually plugs the MCP layer into ``aida.core.agent``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import re
 import time
@@ -173,6 +174,10 @@ class McpManager:
         # itself happened to be launched from.
         self._scratch_dir = scratch_dir
         self.start_errors: dict[str, str] = {}
+        #: One launch in flight per server name. A second ``start_server``
+        #: for the same name waits for it instead of spawning a second
+        #: process, and ``stop_server`` waits for it before stopping.
+        self._pending_starts: dict[str, asyncio.Future[dict[str, NativeTool]]] = {}
 
     @property
     def enabled_server_names(self) -> list[str]:
@@ -351,6 +356,16 @@ class McpManager:
         if name in self._handles:
             return self._tools_for(name, config, self._handles[name].list_tools())
 
+        pending = self._pending_starts.get(name)
+        if pending is None:
+            pending = asyncio.ensure_future(self._launch(name, config))
+            self._pending_starts[name] = pending
+            pending.add_done_callback(lambda _done, name=name: self._pending_starts.pop(name, None))
+        # Shielded: a cancelled caller must not abandon a launch that another
+        # caller (or a later stop_server) is still waiting on.
+        return await asyncio.shield(pending)
+
+    async def _launch(self, name: str, config: McpServerConfig) -> dict[str, NativeTool]:
         handle = McpServerHandle(config, **self._handle_kwargs(config))
         try:
             mcp_tools = await handle.start()
@@ -362,7 +377,13 @@ class McpManager:
         return self._tools_for(name, config, mcp_tools)
 
     async def stop_server(self, name: str) -> None:
-        """Stop one running server. A no-op if it isn't running."""
+        """Stop one running server. A no-op if it isn't running. A server
+        still starting is waited for first, so it is stopped rather than
+        left running once its launch finishes."""
+        pending = self._pending_starts.get(name)
+        if pending is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(pending)
         handle = self._handles.pop(name, None)
         if handle is not None:
             await handle.stop()

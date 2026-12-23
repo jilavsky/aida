@@ -31,7 +31,6 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -46,6 +45,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.forms import form_layout
 from aida.ui.qt.page_test_dialog import PageTestDialog
 
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -115,7 +115,7 @@ class SettingsDialog(QDialog):
         self._page_test_dialog: PageTestDialog | None = None
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        form = form_layout()
 
         self._font_size_spin = QSpinBox(self)
         self._font_size_spin.setRange(6, 48)
@@ -328,7 +328,7 @@ class SettingsDialog(QDialog):
         documents_layout.addWidget(self._ocr_backend_check)
         self._ocr_profile_combo = QComboBox(documents_group)
         self._ocr_profile_combo.addItem("(use the chat model)", None)
-        for name in sorted(profiles or {}):
+        for name in sorted(profiles or {}, key=str.casefold):
             self._ocr_profile_combo.addItem(name, name)
         if app_config.ocr_profile:
             index = self._ocr_profile_combo.findData(app_config.ocr_profile)
