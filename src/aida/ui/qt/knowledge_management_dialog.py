@@ -54,12 +54,76 @@ from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.window_state import remember_dialog_size
 
 
-def _chunk_count_for(name: str) -> int:
+def chunk_count_for(name: str) -> int:
+    """Chunks in knowledge base ``name``'s index (0 before its first build)."""
     conn = kb_index.connect(knowledge_db_path(name))
     try:
         return kb_index.chunk_count(conn)
     finally:
         conn.close()
+
+
+def ingest_embedding_profile(settings: Settings, kb: KnowledgeBaseConfig):
+    """The embedding profile to build ``kb`` with, or why it can't be built.
+
+    Returns:
+        ``(profile, None)``, or ``(None, (title, message))`` for a knowledge
+        base with no or an unknown embedding profile.
+    """
+    if not kb.embedding_profile:
+        return None, (
+            "No Embedding Profile",
+            f"Knowledge base {kb.name!r} has no embedding_profile configured.",
+        )
+    profile = settings.providers.embedding_profiles.get(kb.embedding_profile)
+    if profile is None:
+        return None, (
+            "Unknown Embedding Profile",
+            f"Knowledge base {kb.name!r} references unknown embedding profile "
+            f"{kb.embedding_profile!r}.",
+        )
+    return profile, None
+
+
+def ingest_summary(name: str, result: IngestResult) -> str:
+    """One line saying what a build or update pass did."""
+    return (
+        f"{name}: added {len(result.added_files)}, updated {len(result.updated_files)}, "
+        f"removed {len(result.removed_files)}, skipped {len(result.skipped_files)} "
+        f"({result.chunk_count} chunk(s) written this pass)"
+    )
+
+
+def ingest_warnings(name: str, result: IngestResult) -> list[tuple[str, str]]:
+    """``(title, message)`` for each thing about a pass the user must hear.
+
+    Files kept without a re-check are still indexed and searchable: their
+    source folder could not be enumerated, so nothing confirmed whether they
+    still exist, and ingest keeps them rather than pruning (an unplugged
+    drive used to erase a whole source's cache). A missing source folder
+    used to fail with nothing but "added 0".
+    """
+    warnings: list[tuple[str, str]] = []
+    if result.unverified_files:
+        warnings.append(
+            (
+                "Some Indexed Files Could Not Be Re-checked",
+                f"{name}: {len(result.unverified_files)} indexed file(s) were kept without "
+                "being re-checked because their source folder was unavailable during this "
+                "pass. They are still searchable, but may be out of date:\n\n"
+                + "\n".join(result.unverified_files[:20])
+                + ("\n…" if len(result.unverified_files) > 20 else ""),
+            )
+        )
+    if result.missing_folders:
+        warnings.append(
+            (
+                "Source Folder Not Found",
+                f"{name}: the following source folder(s) don't exist — nothing was indexed "
+                "from them:\n\n" + "\n".join(result.missing_folders),
+            )
+        )
+    return warnings
 
 
 # --- Add/Edit knowledge base sub-dialog --------------------------------------
@@ -273,7 +337,7 @@ class KnowledgeManagementDialog(QDialog):
         previous = self._selected_name()
         self._kb_list.clear()
         for name in sorted(self._configs(), key=str.casefold):
-            count = _chunk_count_for(name)
+            count = chunk_count_for(name)
             item = QListWidgetItem(f"{name}  ({count} chunk(s))", self._kb_list)
             item.setData(Qt.ItemDataRole.UserRole, name)
             if name == previous:
@@ -294,7 +358,7 @@ class KnowledgeManagementDialog(QDialog):
             f"embedding_profile: {kb.embedding_profile or '(none)'}",
             f"chunk_size: {kb.chunk_size}",
             f"chunk_overlap: {kb.chunk_overlap}",
-            f"indexed chunks: {_chunk_count_for(kb.name)}",
+            f"indexed chunks: {chunk_count_for(kb.name)}",
         ]
         self._details_label.setText("\n".join(detail_lines))
 
@@ -393,20 +457,9 @@ class KnowledgeManagementDialog(QDialog):
         kb = self._configs().get(name) if name else None
         if kb is None or self._bridge is None:
             return
-        if not kb.embedding_profile:
-            QMessageBox.warning(
-                self,
-                "No Embedding Profile",
-                f"Knowledge base {kb.name!r} has no embedding_profile configured.",
-            )
-            return
-        profile = self._settings.providers.embedding_profiles.get(kb.embedding_profile)
-        if profile is None:
-            QMessageBox.warning(
-                self,
-                "Unknown Embedding Profile",
-                f"Knowledge base {kb.name!r} references unknown embedding profile {kb.embedding_profile!r}.",
-            )
+        profile, problem = ingest_embedding_profile(self._settings, kb)
+        if problem is not None:
+            QMessageBox.warning(self, *problem)
             return
         self._status_label.setText(f"{'Rebuilding' if rebuild else 'Updating'} {kb.name!r}…")
         if rebuild:
@@ -423,39 +476,9 @@ class KnowledgeManagementDialog(QDialog):
     # --- bridge signal handlers --------------------------------------------
 
     def _on_ingest_finished(self, name: str, result: IngestResult) -> None:
-        self._status_label.setText(
-            f"{name}: added {len(result.added_files)}, updated {len(result.updated_files)}, "
-            f"removed {len(result.removed_files)}, skipped {len(result.skipped_files)} "
-            f"({result.chunk_count} chunk(s) written this pass)"
-        )
-        if result.unverified_files:
-            # These files are still indexed and still queryable — their
-            # source folder just could not be enumerated this pass, so
-            # nothing could confirm whether they still exist. Ingest
-            # deliberately keeps them rather than pruning (an unplugged
-            # drive or a dropped share used to erase a whole source's
-            # cache); saying so here is what stops a later stale answer
-            # from being a mystery.
-            QMessageBox.information(
-                self,
-                "Some Indexed Files Could Not Be Re-checked",
-                f"{name}: {len(result.unverified_files)} indexed file(s) were kept without being "
-                "re-checked because their source folder was unavailable during this pass. They "
-                "are still searchable, but may be out of date:\n\n"
-                + "\n".join(result.unverified_files[:20])
-                + ("\n…" if len(result.unverified_files) > 20 else ""),
-            )
-        if result.missing_folders:
-            # Real-use bug: a source folder that doesn't resolve to a real
-            # directory (typo, deleted folder, or a `file://` URI pasted
-            # from a file manager) used to fail with zero indication why —
-            # "added 0" and nothing else. This is the fix's user-facing half.
-            QMessageBox.warning(
-                self,
-                "Source Folder Not Found",
-                f"{name}: the following source folder(s) don't exist — nothing was indexed from them:\n\n"
-                + "\n".join(result.missing_folders),
-            )
+        self._status_label.setText(ingest_summary(name, result))
+        for title, message in ingest_warnings(name, result):
+            QMessageBox.warning(self, title, message)
         self._refresh_kb_list()
 
     def _on_ingest_failed(self, name: str, error: str) -> None:
@@ -463,4 +486,11 @@ class KnowledgeManagementDialog(QDialog):
         QMessageBox.warning(self, "Knowledge Base Ingest Failed", f"{name}: {error}")
 
 
-__all__ = ["KnowledgeBaseFormDialog", "KnowledgeManagementDialog"]
+__all__ = [
+    "KnowledgeBaseFormDialog",
+    "KnowledgeManagementDialog",
+    "chunk_count_for",
+    "ingest_embedding_profile",
+    "ingest_summary",
+    "ingest_warnings",
+]

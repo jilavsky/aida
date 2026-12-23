@@ -120,4 +120,43 @@ class CommandAllowlist:
         return tokens == pattern_tokens
 
 
-__all__ = ["CommandAllowlist", "split_command"]
+_SUBCOMMAND_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
+
+
+def suggest_pattern(command: str) -> str:
+    """A starting allowlist pattern for ``command``, for the user to edit.
+
+    Keeps the program and, when the second word looks like a subcommand
+    (``git log``, ``conda list``), that word too; any further arguments
+    become ``*``. ``git log --oneline -5`` gives ``git log *``,
+    ``ls -la /data`` gives ``ls *`` and ``git status`` stays ``git status``.
+    A command that cannot be split is returned unchanged.
+
+    Args:
+        command: The command line that asked for confirmation.
+
+    Returns:
+        The suggested pattern.
+    """
+    try:
+        tokens = split_command(command)
+    except ValueError:
+        return command.strip()
+    if not tokens:
+        return ""
+    second = tokens[1] if len(tokens) > 1 else ""
+    is_subcommand = bool(second) and second[0].isalpha() and set(second) <= _SUBCOMMAND_CHARS
+    kept = tokens[:2] if is_subcommand else tokens[:1]
+    if len(tokens) > len(kept):
+        kept = [*kept, _WILDCARD]
+    return " ".join(_quote(token) for token in kept)
+
+
+def _quote(token: str) -> str:
+    """Quote a token that holds whitespace, so the pattern splits back to it."""
+    if token == _WILDCARD or not any(char.isspace() for char in token):
+        return token
+    return f'"{token}"'
+
+
+__all__ = ["CommandAllowlist", "split_command", "suggest_pattern"]

@@ -77,7 +77,10 @@ class _FakeMcpManager:
         self.closed = False
         _FakeMcpManager.instances.append(self)
 
-    async def start_all(self) -> dict:
+    async def start_all(self, on_progress=None) -> dict:
+        if on_progress is not None:
+            on_progress(sorted(s.name for s in self.servers))
+            on_progress([])
         return dict(_FakeMcpManager.tools_to_report)
 
     def skills(self) -> list[str]:
@@ -1630,13 +1633,64 @@ async def test_unchanged_scripting_settings_report_nothing(
 
 
 @pytest.mark.asyncio
-async def test_scripting_settings_need_scripting_tools(
+async def test_scripting_can_be_turned_on_and_off_mid_session(
     monkeypatch, aida_home: Path, records_home: Path, tmp_path: Path
 ):
     session = await _coding_session(monkeypatch, tmp_path, scripting_enabled=False)
     try:
+        assert "run_command" not in session.tools
+        assert CODING_CONTEXT_HEADING not in session.messages[0].content
+
+        session.update_coding_settings(
+            command_allowlist=["git status"], python_interpreter=None, scripting_enabled=True
+        )
+        assert {"run_command", "run_python_script"} <= set(session.tools)
+        assert CODING_CONTEXT_HEADING in session.messages[0].content
+
+        summary = session.update_coding_settings(
+            command_allowlist=["git status"], python_interpreter=None, scripting_enabled=False
+        )
+        assert summary == "Scripts and commands turned off for this chat"
+        assert "run_command" not in session.tools
+        assert "run_python_script" not in session.tools
+        assert CODING_CONTEXT_HEADING not in session.messages[0].content
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_scripting_settings_need_a_workspace(
+    monkeypatch, aida_home: Path, records_home: Path
+):
+    monkeypatch.setattr(
+        "aida.core.session.build_provider", lambda profile: MockProvider([MockTurn(text="hi")])
+    )
+    monkeypatch.setattr("aida.core.session.McpManager", _FakeMcpManager)
+    session, _ = await start_session(_settings(), profile_name="mock-profile")
+    try:
         with pytest.raises(NoScriptingToolsError):
             session.update_coding_settings(command_allowlist=["ls"], python_interpreter=None)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_safety_mode_switches_mid_session(
+    monkeypatch, aida_home: Path, records_home: Path, tmp_path: Path
+):
+    session = await _coding_session(monkeypatch, tmp_path)
+    try:
+        assert session.guard.mode == "confirm"
+        assert session.update_safety_mode("confirm") is None
+
+        summary = session.update_safety_mode("relaxed")
+
+        assert summary == "Safety mode for this chat: relaxed"
+        assert session.guard.mode == "relaxed"
+        assert session.folder_state.safety_mode == "relaxed"
+        assert session.coding_workspace.safety == "relaxed"
+        with pytest.raises(ValueError):
+            session.update_safety_mode("yolo")
     finally:
         await session.aclose()
 

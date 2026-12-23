@@ -81,6 +81,13 @@ class NotesPanel(QGroupBox):
     def notes(self) -> str:
         return self._edit.toPlainText()
 
+    def summary(self) -> str:
+        """One line for the collapsed section header: the first line of the notes."""
+        first = next((line.strip() for line in self.notes().splitlines() if line.strip()), "")
+        if not first:
+            return "empty"
+        return first if len(first) <= 40 else first[:39] + "…"
+
     def set_notes(self, text: str) -> None:
         """Populate from the active workspace. Any pending save for the
         *previous* workspace is flushed first — otherwise switching

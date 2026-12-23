@@ -79,9 +79,9 @@ Set it with:
 aida workspace edit <name> --python-interpreter ~/miniconda3/envs/aievaluator/bin/python
 ```
 
-or, in the GUI, the **Python interpreter** text field (with a **Browse…**
-picker) in the session column's **Folders** section — see
-[workspaces.md](workspaces.md) for the full panel. Both the Code Editor's
+or, in the GUI, the **Python** field (with a **Browse…** picker) in the
+session column's **Security** section — see [workspaces.md](workspaces.md)
+for the full panel. Both the Code Editor's
 Run button and the model's own `run_python_script` calls use this same
 interpreter.
 

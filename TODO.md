@@ -101,13 +101,9 @@ forms, and larger, remembered dialog sizes.
 
 ### Step 3: right column
 
-- [ ] Compact Folders section; sidecar name moves to the workspace editor.
-- [ ] Security section: safety mode, scripting, interpreter, allowed-commands
-      table (global list read-only).
-- [ ] Knowledge Bases section with Update / Rebuild.
-- [ ] One-line summaries on collapsed section headers.
-- [ ] "Always allow…" on command confirmations, adding to the workspace
-      allowlist.
+Done on branch `feature/gui-usability-step1` (CHANGELOG `[Unreleased]`):
+compact Folders, Security, Knowledge Bases, collapsed-header summaries,
+"Always Allow…", and the startup "waiting for MCP server…" status.
 
 ### Step 4
 

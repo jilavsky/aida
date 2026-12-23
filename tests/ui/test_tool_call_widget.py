@@ -109,14 +109,16 @@ def test_summary_line_is_truncated_but_details_stay_full(qapp):
     assert "sample_199_reduced.h5" in row._detail_text.toPlainText()
 
 
-def test_folder_display_target_label_wraps(qapp):
+def test_folder_display_long_paths_never_widen_the_panel(qapp):
+    """A real source folder path runs 80-100+ characters; the panel shortens
+    it in the middle instead of asking the window for its full width."""
     from aida.ui.qt.selectors import FolderDisplay
 
     display = FolderDisplay()
     long_path = "/Users/ilavsky/Experiments/USAXS_data/2026/2026-06/06_24_Anovitz/Alteration/Alteration_usaxs/"
     display.set_folders(source_folders=[long_path], target_folder=long_path)
 
-    assert display._target_label.wordWrap() is True
-    row = display._source_rows_layout.itemAt(0).widget()
-    label = row.findChild(type(display._target_label))
-    assert label.wordWrap() is True
+    full_width = display.fontMetrics().horizontalAdvance(long_path)
+    assert display.minimumSizeHint().width() < full_width
+    assert display._target_label.full_text() == long_path
+    assert display._target_label.toolTip() == long_path

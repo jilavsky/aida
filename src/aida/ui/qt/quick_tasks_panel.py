@@ -149,6 +149,10 @@ class QuickTasksPanel(QGroupBox):
     def count(self) -> int:
         return len(self._tasks)
 
+    def summary(self) -> str:
+        """One line for the collapsed section header."""
+        return f"{len(self._tasks)} task{'' if len(self._tasks) == 1 else 's'}"
+
     def _on_double_click(self, item: QListWidgetItem) -> None:
         row = self._list.row(item)
         if 0 <= row < len(self._tasks):

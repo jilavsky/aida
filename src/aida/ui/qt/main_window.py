@@ -18,6 +18,7 @@ Responsibilities, each mapping directly to a Phase 5 acceptance criterion:
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from aida import __version__ as AIDA_VERSION
@@ -39,8 +40,10 @@ from aida.config.settings import (
     config_mtime,
     list_workflow_names,
     load_settings,
+    load_workspaces_config,
     save_app_config,
     save_workflow,
+    save_workspaces_config,
 )
 from aida.config.users import resolve_active_user, resolve_workspace_for_user
 from aida.core.confirmation import REMEMBERABLE_ACTIONS, ConfirmAnswer
@@ -90,7 +93,14 @@ from aida.ui.qt.conversation_header import ConversationHeader
 from aida.ui.qt.conversations_sidebar import ConversationsSidebar
 from aida.ui.qt.icon import app_icon
 from aida.ui.qt.input_box import InputBox
-from aida.ui.qt.knowledge_management_dialog import KnowledgeManagementDialog
+from aida.ui.qt.knowledge_management_dialog import (
+    KnowledgeManagementDialog,
+    chunk_count_for,
+    ingest_embedding_profile,
+    ingest_summary,
+    ingest_warnings,
+)
+from aida.ui.qt.knowledge_panel import KnowledgePanel
 from aida.ui.qt.mcp_management_dialog import McpManagementDialog
 from aida.ui.qt.new_window import spawn_new_window
 from aida.ui.qt.notes_panel import NotesPanel
@@ -99,6 +109,7 @@ from aida.ui.qt.profiles_dialog import ProfilesDialog
 from aida.ui.qt.quick_tasks_panel import QuickTaskData, QuickTasksPanel
 from aida.ui.qt.schedule_management_dialog import ScheduleManagementDialog
 from aida.ui.qt.scheduler_bridge import SchedulerBridge
+from aida.ui.qt.security_panel import SecurityPanel
 from aida.ui.qt.selectors import (
     FolderDisplay,
     McpQuickPanel,
@@ -120,6 +131,7 @@ from aida.ui.qt.window_state import (
 )
 from aida.ui.qt.workflow_management_dialog import WorkflowFormDialog, WorkflowManagementDialog
 from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
+from aida.workspace.command_allowlist import suggest_pattern
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
 from aida.workspace.workspaces import (
     WorkspaceConfig,
@@ -240,6 +252,13 @@ class MainWindow(QMainWindow):
         #: MCP servers with a start or restart in flight, from the click (or
         #: ``mcp_server_starting``) until ``mcp_server_start_finished``.
         self._mcp_starting: set[str] = set()
+        #: MCP servers a starting session is still waiting for, and since
+        #: when; the status bar counts the seconds (_show_startup_wait).
+        self._mcp_startup_waiting: list[str] = []
+        self._startup_wait_since: float | None = None
+        self._startup_wait_timer = QTimer(self)
+        self._startup_wait_timer.setInterval(1000)
+        self._startup_wait_timer.timeout.connect(self._show_startup_wait)
         #: Name of the tool call currently in flight, or None. Only used to
         #: tell the user what a pending Stop is waiting on (see
         #: _on_cancel_requested) — the transcript tracks tool calls
@@ -432,7 +451,15 @@ class MainWindow(QMainWindow):
         self.chat_panel = ChatPanel(self)
         self.input_box = InputBox(self)
         self.folder_display = FolderDisplay(self)
+        # Workspace-scoped like the folders: disabled until a workspace chat
+        # is ready (see _refresh_folder_display).
+        self.security_panel = SecurityPanel(self)
+        self.security_panel.setEnabled(False)
         self.mcp_panel = McpQuickPanel(self)
+        self.knowledge_panel = KnowledgePanel(self)
+        self.knowledge_panel.setEnabled(False)
+        #: The knowledge base an Update/Rebuild from the panel is building.
+        self._kb_panel_ingest: str | None = None
         self.skills_panel = SkillsPanel(self)
         # Disabled until a session is ready: toggles apply to the live chat.
         self.skills_panel.setEnabled(False)
@@ -470,7 +497,9 @@ class MainWindow(QMainWindow):
         self._sections: dict[str, CollapsibleSection] = {}
         for title, panel in (
             ("Folders", self.folder_display),
+            ("Security", self.security_panel),
             ("MCP Servers", self.mcp_panel),
+            ("Knowledge Bases", self.knowledge_panel),
             ("Skills", self.skills_panel),
             ("Quick Tasks", self.quick_tasks_panel),
             ("Workspace Notes", self.notes_panel),
@@ -1108,12 +1137,19 @@ class MainWindow(QMainWindow):
         self.profile_selector.profile_changed.connect(self._on_profile_changed)
         self.folder_display.source_folders_changed.connect(self._on_source_folders_changed)
         self.folder_display.target_folder_changed.connect(self._on_target_folder_changed)
-        self.folder_display.sidecar_folder_name_changed.connect(
-            self._on_sidecar_folder_name_changed
-        )
-        self.folder_display.command_allowlist_changed.connect(self._on_command_allowlist_changed)
-        self.folder_display.python_interpreter_changed.connect(self._on_python_interpreter_changed)
         self.folder_display.save_to_workspace_requested.connect(self._on_save_folders_to_workspace)
+        self.security_panel.safety_mode_changed.connect(self._on_safety_mode_changed)
+        self.security_panel.scripting_enabled_changed.connect(self._on_scripting_enabled_changed)
+        self.security_panel.command_allowlist_changed.connect(self._on_command_allowlist_changed)
+        self.security_panel.python_interpreter_changed.connect(self._on_python_interpreter_changed)
+        self.security_panel.save_to_workspace_requested.connect(self._on_save_folders_to_workspace)
+        self.knowledge_panel.update_requested.connect(
+            lambda name: self._on_kb_ingest_requested(name, rebuild=False)
+        )
+        self.knowledge_panel.rebuild_requested.connect(
+            lambda name: self._on_kb_ingest_requested(name, rebuild=True)
+        )
+        self.knowledge_panel.manage_requested.connect(self.open_knowledge_management_dialog)
         self.mcp_panel.manage_requested.connect(self.open_mcp_management_dialog)
         self.mcp_panel.server_start_requested.connect(self._on_mcp_server_start_requested)
         self.mcp_panel.server_stop_requested.connect(self._on_mcp_server_stop_requested)
@@ -1153,6 +1189,9 @@ class MainWindow(QMainWindow):
         # the new input box's busy state. Plain bound methods on self keep
         # the receiver correct by construction.
         self.bridge.session_ready.connect(self._on_session_ready)
+        self.bridge.startup_mcp_waiting.connect(self._on_startup_mcp_waiting)
+        self.bridge.kb_ingest_finished.connect(self._on_kb_ingest_finished)
+        self.bridge.kb_ingest_failed.connect(self._on_kb_ingest_failed)
         self.bridge.startup_failed.connect(self._on_startup_failed)
         self.bridge.event_received.connect(self._on_event_received)
         self.bridge.turn_started.connect(self._on_turn_started)
@@ -1165,14 +1204,15 @@ class MainWindow(QMainWindow):
         self.bridge.profile_switch_failed.connect(self._on_profile_switch_failed)
         self.bridge.compaction_failed.connect(self._on_compaction_failed)
         self._mcp_starting.clear()
+        self._end_startup_wait()
         self.bridge.mcp_server_status_changed.connect(self._on_mcp_server_status_changed)
         self.bridge.mcp_server_starting.connect(self._on_mcp_server_starting)
         self.bridge.mcp_server_start_finished.connect(self._on_mcp_server_start_finished)
         self.bridge.mcp_server_action_failed.connect(self._on_mcp_server_action_failed)
         self.bridge.workspace_folders_applied.connect(self._on_workspace_folders_applied)
         self.bridge.workspace_folders_apply_failed.connect(self._on_workspace_folders_apply_failed)
-        self.bridge.coding_settings_applied.connect(self._on_workspace_folders_applied)
-        self.bridge.coding_settings_apply_failed.connect(self._on_coding_settings_apply_failed)
+        self.bridge.security_settings_applied.connect(self._on_workspace_folders_applied)
+        self.bridge.security_settings_apply_failed.connect(self._on_security_settings_apply_failed)
         self.bridge.global_folders_applied.connect(self._on_global_folders_applied)
         self.bridge.global_folders_apply_failed.connect(self._on_global_folders_apply_failed)
         self.bridge.skills_applied.connect(self._on_skills_applied)
@@ -1375,7 +1415,39 @@ class MainWindow(QMainWindow):
 
     # --- session lifecycle -----------------------------------------------
 
+    def _on_startup_mcp_waiting(self, names: list[str]) -> None:
+        if not names:
+            self._end_startup_wait()
+            self.statusBar().showMessage("Starting session…")
+            self._refresh_mcp_panel()
+            return
+        if self._startup_wait_since is None:
+            self._startup_wait_since = time.monotonic()
+        self._mcp_startup_waiting = list(names)
+        self._startup_wait_timer.start()
+        self._show_startup_wait()
+        self._refresh_mcp_panel()
+
+    def _show_startup_wait(self) -> None:
+        """Say which MCP servers a starting session waits for, and how long
+        it has waited: a server that never answers holds startup until its
+        timeout (30 s by default), and a silent window reads as a hang."""
+        if not self._mcp_startup_waiting or self._startup_wait_since is None:
+            return
+        seconds = int(time.monotonic() - self._startup_wait_since)
+        names = ", ".join(self._mcp_startup_waiting)
+        noun = "server" if len(self._mcp_startup_waiting) == 1 else "servers"
+        self.statusBar().showMessage(
+            f"Starting session — waiting for MCP {noun} {names}… {seconds} s"
+        )
+
+    def _end_startup_wait(self) -> None:
+        self._startup_wait_timer.stop()
+        self._startup_wait_since = None
+        self._mcp_startup_waiting = []
+
     def _on_session_ready(self) -> None:
+        self._end_startup_wait()
         session = self.bridge.session
         if session is None:
             # Defensive: every handler here reads through self.bridge, so a
@@ -1399,9 +1471,11 @@ class MainWindow(QMainWindow):
         self._show_startup_warnings(session)
         self._refresh_mcp_panel()
         self._refresh_folder_display()
+        self._refresh_knowledge_panel()
         self._refresh_skills_panel()
         self._refresh_quick_tasks_panel()
         self._refresh_notes_panel()
+        self._refresh_section_summaries()
         self._refresh_conversations_sidebar()
         self._update_conversation_header()
         # Bug report: "I restored prior session and have selected local AI
@@ -1531,6 +1605,7 @@ class MainWindow(QMainWindow):
                 self.chat_panel.add_artifact_widget(widget)
 
     def _on_startup_failed(self, message: str) -> None:
+        self._end_startup_wait()
         self.statusBar().showMessage("Startup failed", 5000)
         # U4: the single most common startup failure — a genuine first run,
         # nothing configured yet — used to land on a bare "No profile
@@ -1575,38 +1650,64 @@ class MainWindow(QMainWindow):
 
     def _ask_confirmation(self, request) -> ConfirmAnswer:
         """Builds and runs the actual confirmation dialog — split out from
-        ``_on_confirmation_requested`` so tests can patch this one method
-        directly instead of reaching into a hand-built multi-button
-        ``QMessageBox``'s internals (``clickedButton()`` etc). A third
-        button, "Allow for This Chat", only appears when the request is
-        actually eligible to be remembered (``request.remember_scope`` set
-        and ``request.action`` in ``REMEMBERABLE_ACTIONS`` — e.g. never for
-        ``fetch_url``, which must always ask)."""
-        box = QMessageBox(self)
-        box.setWindowTitle("Confirm Action")
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setText(request.detail)
-        deny_button = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
-        allow_button = box.addButton("Allow", QMessageBox.ButtonRole.YesRole)
-        remember_button = None
-        if request.remember_scope is not None and request.action in REMEMBERABLE_ACTIONS:
-            # A command approval is remembered for its working folder, not
-            # for the command text (SafetyGuard.authorize_execute), so the
-            # button says what it covers.
-            remember_label = (
-                "Allow Commands in This Folder for This Chat"
-                if request.action == "execute"
-                else "Allow for This Chat"
-            )
-            remember_button = box.addButton(remember_label, QMessageBox.ButtonRole.YesRole)
-        box.setDefaultButton(deny_button)
-        box.exec()
-        clicked = box.clickedButton()
-        if remember_button is not None and clicked is remember_button:
-            return ConfirmAnswer.ALLOW_FOR_CHAT
-        if clicked is allow_button:
-            return ConfirmAnswer.ALLOW_ONCE
-        return ConfirmAnswer.DENY
+        ``_on_confirmation_requested`` so tests can patch this one method.
+
+        "Allow for This Chat" only appears when the request can be
+        remembered (``request.remember_scope`` set and ``request.action`` in
+        ``REMEMBERABLE_ACTIONS`` — never for ``fetch_url``, which must always
+        ask). A shell command in a workspace chat also gets "Always
+        Allow…", which adds an editable pattern for it to the workspace's
+        allowed commands; cancelling that shows the confirmation again."""
+        while True:
+            box = QMessageBox(self)
+            box.setWindowTitle("Confirm Action")
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setText(request.detail)
+            deny_button = box.addButton("Deny", QMessageBox.ButtonRole.RejectRole)
+            allow_button = box.addButton("Allow", QMessageBox.ButtonRole.YesRole)
+            remember_button = None
+            if request.remember_scope is not None and request.action in REMEMBERABLE_ACTIONS:
+                # A command approval is remembered for its working folder, not
+                # for the command text (SafetyGuard.authorize_execute), so the
+                # button says what it covers.
+                remember_label = (
+                    "Allow Commands in This Folder for This Chat"
+                    if request.action == "execute"
+                    else "Allow for This Chat"
+                )
+                remember_button = box.addButton(remember_label, QMessageBox.ButtonRole.YesRole)
+            always_button = None
+            if request.action == "execute" and self._current_workspace_config is not None:
+                always_button = box.addButton("Always Allow…", QMessageBox.ButtonRole.YesRole)
+            box.setDefaultButton(deny_button)
+            box.exec()
+            clicked = box.clickedButton()
+            if always_button is not None and clicked is always_button:
+                pattern = self._ask_always_allow_pattern(request.path)
+                if pattern is None:
+                    continue  # cancelled: ask the original question again
+                self._always_allow_command(pattern)
+                return ConfirmAnswer.ALLOW_ONCE
+            if remember_button is not None and clicked is remember_button:
+                return ConfirmAnswer.ALLOW_FOR_CHAT
+            if clicked is allow_button:
+                return ConfirmAnswer.ALLOW_ONCE
+            return ConfirmAnswer.DENY
+
+    def _ask_always_allow_pattern(self, command: str) -> str | None:
+        """The pattern to add for ``command``, edited by the user, or None
+        when they cancel."""
+        name = self._current_workspace_config.name if self._current_workspace_config else ""
+        pattern, ok = QInputDialog.getText(
+            self,
+            "Always Allow Command",
+            f"Add this pattern to the allowed commands of workspace {name}.\n"
+            "A trailing * accepts any further arguments. Commands run outside the "
+            "workspace folders still ask.",
+            text=suggest_pattern(command),
+        )
+        pattern = pattern.strip()
+        return pattern if ok and pattern else None
 
     def _on_confirmation_requested(self, request, future) -> None:
         """Handles ``ChatBridge.confirmation_requested`` (Phase 6; tri-state
@@ -1869,7 +1970,6 @@ class MainWindow(QMainWindow):
         self.folder_display.set_folders(
             source_folders=self._current_workspace_config.source_folders,
             target_folder=self._current_workspace_config.target_folder,
-            sidecar_folder_name=self._current_workspace_config.sidecar_folder_name,
         )
         self._apply_folders_to_session()
 
@@ -2363,9 +2463,10 @@ class MainWindow(QMainWindow):
             all_server_names,
             enabled=running,
             group_name=group_name,
-            starting=sorted(self._mcp_starting),
+            starting=sorted(self._mcp_starting | set(self._mcp_startup_waiting)),
             failed=failed,
         )
+        self._refresh_section_summaries()
 
     def _on_mcp_server_start_requested(self, name: str) -> None:
         # The quick panel lists every server in settings.mcp.servers, but
@@ -2411,36 +2512,52 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "MCP Server", f"{name}: {message}")
 
     def _refresh_folder_display(self) -> None:
-        """Loads the active workspace's actual source/target folders into
-        ``FolderDisplay`` (previously constructed but never populated — a
-        real gap in the "Source/target folder display" task item, caught by
-        actually reading this file end-to-end rather than trusting the
-        widget's own passing unit tests). No workspace active ->
-        ``_current_workspace_config`` is ``None`` and the panel just shows
-        empty placeholders; ``Change``/``Save to Workspace`` edit an
-        in-memory copy of that ``WorkspaceConfig`` until explicitly saved."""
+        """Load the active workspace into the Folders and Security panels.
+
+        Both edit ``_current_workspace_config`` (the workspace as saved, plus
+        whatever the user has changed since) and apply each edit to the
+        running chat; Save to Workspace writes it out. With no workspace
+        active both show empty placeholders and Security is disabled."""
         session = self.bridge.session
         workspace_name = session.recorder.workspace_name if session and session.recorder else None
         self._current_workspace_config = (
             get_workspace(self.settings, workspace_name) if workspace_name else None
         )
-        if self._current_workspace_config is not None:
-            self.folder_display.set_folders(
-                source_folders=self._current_workspace_config.source_folders,
-                target_folder=self._current_workspace_config.target_folder,
-                sidecar_folder_name=self._current_workspace_config.sidecar_folder_name,
-            )
-            self.folder_display.set_commands(
-                patterns=self._current_workspace_config.command_allowlist,
-                interpreter=self._current_workspace_config.python_interpreter,
-            )
-        else:
-            self.folder_display.set_folders(
-                source_folders=[], target_folder=None, sidecar_folder_name="figures"
-            )
-            self.folder_display.set_commands(patterns=[], interpreter=None)
+        config = self._current_workspace_config
+        self.folder_display.set_folders(
+            source_folders=config.source_folders if config else [],
+            target_folder=config.target_folder if config else None,
+        )
+        self.folder_display.set_suggested_folders(self._folders_used_elsewhere())
+        self.security_panel.set_settings(
+            safety_mode=config.safety if config else self.settings.app.default_safety_mode,
+            scripting_enabled=config.scripting_enabled if config else False,
+            command_allowlist=config.command_allowlist if config else [],
+            python_interpreter=config.python_interpreter if config else None,
+            global_allowlist=list(self.settings.app.command_allowlist),
+        )
+        self.security_panel.setEnabled(config is not None)
         # Freshly loaded from the workspace on disk: nothing unsaved yet.
-        self.folder_display.set_unsaved(False)
+        self._set_workspace_unsaved(False)
+
+    def _folders_used_elsewhere(self) -> list[str]:
+        """Source and target folders of the other workspaces, offered by the
+        Folders panel's Add menu. Paths with a ``{user}`` placeholder are
+        left out: they name a different folder for each user."""
+        current = self._current_workspace_config.name if self._current_workspace_config else None
+        folders: dict[str, None] = {}
+        for name, workspace in self.settings.workspaces.workspaces.items():
+            if name == current:
+                continue
+            for folder in [*workspace.source_folders, workspace.target_folder]:
+                if folder and "{user}" not in folder:
+                    folders[folder] = None
+        return sorted(folders, key=str.casefold)
+
+    def _set_workspace_unsaved(self, unsaved: bool) -> None:
+        """Folders and Security edit the same workspace and save together."""
+        self.folder_display.set_unsaved(unsaved)
+        self.security_panel.set_unsaved(unsaved)
 
     def _on_source_folders_changed(self, folders: list[str]) -> None:
         if self._current_workspace_config is not None:
@@ -2473,7 +2590,7 @@ class MainWindow(QMainWindow):
         """
         if self._current_workspace_config is None:
             return
-        self.folder_display.set_unsaved(True)
+        self._set_workspace_unsaved(True)
         resolved = resolve_workspace_for_user(
             self._current_workspace_config,
             resolve_active_user(app_config=self.settings.app),
@@ -2492,7 +2609,7 @@ class MainWindow(QMainWindow):
         # saveable to the workspace), only this chat didn't take it.
         self.statusBar().showMessage(f"Folders not applied to this chat: {message}", 8000)
 
-    def _on_coding_settings_apply_failed(self, message: str) -> None:
+    def _on_security_settings_apply_failed(self, message: str) -> None:
         # Not a dialog, as for folders: the edit is still saveable.
         self.statusBar().showMessage(f"Not applied to this chat: {message}", 8000)
 
@@ -2507,10 +2624,6 @@ class MainWindow(QMainWindow):
             8000,
         )
 
-    def _on_sidecar_folder_name_changed(self, name: str) -> None:
-        if self._current_workspace_config is not None:
-            self._current_workspace_config.sidecar_folder_name = name
-
     def _on_command_allowlist_changed(self, patterns: list[str]) -> None:
         if self._current_workspace_config is not None:
             self._current_workspace_config.command_allowlist = list(patterns)
@@ -2521,31 +2634,105 @@ class MainWindow(QMainWindow):
             self._current_workspace_config.python_interpreter = interpreter or None
             self._apply_coding_settings_to_session()
 
+    def _on_scripting_enabled_changed(self, enabled: bool) -> None:
+        if self._current_workspace_config is not None:
+            self._current_workspace_config.scripting_enabled = enabled
+            self._apply_coding_settings_to_session()
+
+    def _on_safety_mode_changed(self, mode: str) -> None:
+        """Switch the running chat's safety mode, after the one-time relaxed
+        warning (the same one the workspace editor shows); cancelling it
+        puts the panel back."""
+        config = self._current_workspace_config
+        if config is None:
+            return
+        warning = relaxed_mode_warning_if_newly_enabled(config.safety, mode)
+        if warning:
+            answer = QMessageBox.warning(
+                self,
+                "Relaxed Mode",
+                warning,
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Ok:
+                self.security_panel.set_safety_mode(config.safety)
+                return
+        config.safety = mode
+        self._set_workspace_unsaved(True)
+        self.bridge.update_safety_mode(mode)
+
     def _apply_coding_settings_to_session(self) -> None:
-        """Push the panel's allowed commands and interpreter into the
-        running chat and mark them unsaved: the same contract as
-        ``_apply_folders_to_session``, so every edit in the panel means
-        "this chat now, future chats after Save to Workspace"."""
+        """Push the panel's scripting settings into the running chat and
+        mark them unsaved: the same contract as ``_apply_folders_to_session``,
+        so every edit in the panel means "this chat now, future chats after
+        Save to Workspace"."""
         if self._current_workspace_config is None:
             return
-        self.folder_display.set_unsaved(True)
+        self._set_workspace_unsaved(True)
         resolved = resolve_workspace_for_user(
             self._current_workspace_config,
             resolve_active_user(app_config=self.settings.app),
         )
         if resolved is None:  # unreachable with a non-None config; keeps mypy honest
             return
-        self.bridge.update_coding_settings(resolved.command_allowlist, resolved.python_interpreter)
+        self.bridge.update_coding_settings(
+            resolved.command_allowlist,
+            resolved.python_interpreter,
+            resolved.scripting_enabled,
+        )
+
+    def _always_allow_command(self, pattern: str) -> None:
+        """Add ``pattern`` to the active workspace's allowed commands, apply
+        it to the running chat and save that one field to workspaces.yaml
+        at once ("always" means future chats too). Other unsaved edits in the
+        panels stay unsaved. A workspace not yet on disk is only marked
+        unsaved."""
+        config = self._current_workspace_config
+        if config is None or not pattern:
+            return
+        if pattern not in config.command_allowlist:
+            config.command_allowlist = [*config.command_allowlist, pattern]
+        self.security_panel.set_settings(
+            safety_mode=config.safety,
+            scripting_enabled=config.scripting_enabled,
+            command_allowlist=config.command_allowlist,
+            python_interpreter=config.python_interpreter,
+            global_allowlist=list(self.settings.app.command_allowlist),
+        )
+        on_disk = load_workspaces_config()
+        saved = on_disk.workspaces.get(config.name)
+        if saved is None:
+            self._set_workspace_unsaved(True)
+            note = "Save to Workspace to keep it"
+        else:
+            if pattern not in saved.command_allowlist:
+                saved.command_allowlist = [*saved.command_allowlist, pattern]
+            save_workspaces_config(on_disk)
+            note = "saved"
+        resolved = resolve_workspace_for_user(
+            config, resolve_active_user(app_config=self.settings.app)
+        )
+        if resolved is not None:
+            self.bridge.update_coding_settings(
+                resolved.command_allowlist,
+                resolved.python_interpreter,
+                resolved.scripting_enabled,
+            )
+        self.statusBar().showMessage(
+            f"'{pattern}' added to the allowed commands of workspace {config.name} ({note})",
+            8000,
+        )
+        self._refresh_section_summaries()
 
     def _on_save_folders_to_workspace(self) -> None:
         if self._current_workspace_config is None:
             self.statusBar().showMessage("No active workspace to save folders to", 5000)
             return
         save_workspace(self.settings, self._current_workspace_config)
-        self.folder_display.set_unsaved(False)
+        self._set_workspace_unsaved(False)
         self.statusBar().showMessage(
-            f"Saved folders to workspace {self._current_workspace_config.name} — "
-            "future chats in it start with them too",
+            f"Saved to workspace {self._current_workspace_config.name} — "
+            "future chats in it start this way too",
             5000,
         )
 
@@ -2832,6 +3019,14 @@ class MainWindow(QMainWindow):
             collapsed_panels.append(title)
         self.settings.app.collapsed_panels = collapsed_panels
         save_app_config(self.settings.app)
+        self._refresh_section_summaries()
+
+    def _refresh_section_summaries(self) -> None:
+        """Recompute the one-line summaries collapsed sections show. Called
+        on collapse and wherever a panel changes without the user touching
+        it (session start, MCP status, a knowledge base build)."""
+        for section in self._sections.values():
+            section.refresh_summary()
 
     # --- MCP management (Phase 7) -------------------------------------------
 
@@ -2851,6 +3046,79 @@ class MainWindow(QMainWindow):
     def open_knowledge_management_dialog(self) -> None:
         dialog = KnowledgeManagementDialog(self.settings, self.bridge, self)
         dialog.exec()
+        self._refresh_knowledge_panel()
+
+    def _refresh_knowledge_panel(self) -> None:
+        """The active workspace's knowledge bases with their chunk counts.
+        A name the workspace lists but knowledge.yaml no longer has is left
+        out (startup already warned about it)."""
+        config = self._current_workspace_config
+        names = [
+            name
+            for name in (config.knowledge_bases if config else [])
+            if name in self.settings.knowledge.knowledge_bases
+        ]
+        rows = []
+        for name in names:
+            try:
+                count = chunk_count_for(name)
+            except Exception:  # noqa: BLE001 - an unreadable index must not break the panel
+                self._logger.exception("could not count chunks of knowledge base %r", name)
+                count = 0
+            rows.append((name, count))
+        self.knowledge_panel.set_knowledge_bases(rows)
+        self.knowledge_panel.setEnabled(config is not None)
+        self._refresh_section_summaries()
+
+    def _on_kb_ingest_requested(self, name: str, *, rebuild: bool) -> None:
+        kb = self.settings.knowledge.knowledge_bases.get(name)
+        if kb is None or self.knowledge_panel.is_busy:
+            return
+        profile, problem = ingest_embedding_profile(self.settings, kb)
+        if problem is not None:
+            QMessageBox.warning(self, *problem)
+            return
+        if rebuild:
+            answer = QMessageBox.question(
+                self,
+                "Rebuild Knowledge Base",
+                f"Re-index every file in {name} from scratch? With a remote embedding "
+                "profile this sends every file again and can take a while. Update only "
+                "indexes new and changed files.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        verb = "Rebuilding" if rebuild else "Updating"
+        self._kb_panel_ingest = name
+        self.knowledge_panel.set_busy(True, f"{verb} {name}…")
+        self.statusBar().showMessage(f"{verb} knowledge base {name}…")
+        self._refresh_section_summaries()
+        if rebuild:
+            self.bridge.rebuild_knowledge_base(kb, profile)
+        else:
+            self.bridge.update_knowledge_base(kb, profile)
+
+    def _on_kb_ingest_finished(self, name: str, result: object) -> None:
+        """Every build refreshes the chunk counts; only one started from the
+        panel reports here (the dialog reports its own)."""
+        if name == self._kb_panel_ingest:
+            self._kb_panel_ingest = None
+            summary = ingest_summary(name, result)
+            self.knowledge_panel.set_busy(False, summary)
+            self.statusBar().showMessage(summary, 8000)
+            for title, message in ingest_warnings(name, result):
+                QMessageBox.warning(self, title, message)
+        self._refresh_knowledge_panel()
+
+    def _on_kb_ingest_failed(self, name: str, error: str) -> None:
+        if name != self._kb_panel_ingest:
+            return
+        self._kb_panel_ingest = None
+        self.knowledge_panel.set_busy(False, f"{name}: failed — {error}")
+        self._refresh_section_summaries()
+        QMessageBox.warning(self, "Knowledge Base Build Failed", f"{name}: {error}")
 
     # --- provider/embedding profiles (U2) -------------------------------------
 

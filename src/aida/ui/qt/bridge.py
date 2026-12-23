@@ -148,6 +148,8 @@ class ChatBridge(QObject):
 
     session_ready = Signal()
     startup_failed = Signal(str)
+    # MCP servers a starting session is still waiting for; empty when done.
+    startup_mcp_waiting = Signal(list)
     turn_started = Signal()
     event_received = Signal(object)  # AgentEvent
     turn_finished = Signal()
@@ -191,8 +193,8 @@ class ChatBridge(QObject):
     # (ChatSession.update_workspace_folders).
     workspace_folders_applied = Signal(str)  # summary to show the user
     workspace_folders_apply_failed = Signal(str)  # error message
-    coding_settings_applied = Signal(str)  # summary to show the user
-    coding_settings_apply_failed = Signal(str)  # error message
+    security_settings_applied = Signal(str)  # summary to show the user
+    security_settings_apply_failed = Signal(str)  # error message
     # Global allowed folders from Settings applied to the live session
     # (ChatSession.update_global_allowed_folders). Separate from the workspace
     # pair because the status text differs: Settings already saved config.yaml.
@@ -249,6 +251,10 @@ class ChatBridge(QObject):
         a modal dialog on the Qt thread that remembers "Allow for this chat"
         answers. The CLI default would block invisibly on stdin here."""
         start_session_kwargs.setdefault("confirm_callback", self._remembering_confirm_callback())
+        start_session_kwargs.setdefault(
+            "on_mcp_progress",
+            lambda names: self._emit_unless_closing(self.startup_mcp_waiting, list(names)),
+        )
         self._scratch_dir = ensure_scratch_dir(settings.app.scratch_dir)
         self._start_future = asyncio.run_coroutine_threadsafe(
             self._start(settings, start_session_kwargs), self._loop_thread.loop
@@ -520,40 +526,59 @@ class ChatBridge(QObject):
         self.workspace_folders_applied.emit(summary)
 
     def update_coding_settings(
-        self, command_allowlist: list[str], python_interpreter: str | None
+        self,
+        command_allowlist: list[str],
+        python_interpreter: str | None,
+        scripting_enabled: bool | None = None,
     ) -> None:
-        """Apply the workspace's edited command allowlist and interpreter to
-        the running session, on the loop for the same reason as
+        """Apply the workspace's edited scripting settings to the running
+        session, on the loop for the same reason as
         ``update_workspace_folders``. With no chat running the edit waits
         for the next chat, like a folder edit."""
         if self.session is None:
-            self.coding_settings_apply_failed.emit(
+            self.security_settings_apply_failed.emit(
                 "No chat is running yet — the change will apply when one starts."
             )
             return
         asyncio.run_coroutine_threadsafe(
-            self._update_coding_settings(list(command_allowlist), python_interpreter),
+            self._apply_security_change(
+                lambda session: session.update_coding_settings(
+                    command_allowlist=list(command_allowlist),
+                    python_interpreter=python_interpreter,
+                    scripting_enabled=scripting_enabled,
+                )
+            ),
             self._loop_thread.loop,
         )
 
-    async def _update_coding_settings(
-        self, command_allowlist: list[str], python_interpreter: str | None
-    ) -> None:
+    def update_safety_mode(self, mode: str) -> None:
+        """Switch the running session's safety mode (``ChatSession.
+        update_safety_mode``), on the loop: the guard it changes is read by
+        tool calls there."""
+        if self.session is None:
+            self.security_settings_apply_failed.emit(
+                "No chat is running yet — the change will apply when one starts."
+            )
+            return
+        asyncio.run_coroutine_threadsafe(
+            self._apply_security_change(lambda session: session.update_safety_mode(mode)),
+            self._loop_thread.loop,
+        )
+
+    async def _apply_security_change(self, change) -> None:
         if self.session is None:  # closed between the check above and here
             return
         try:
-            summary = self.session.update_coding_settings(
-                command_allowlist=command_allowlist, python_interpreter=python_interpreter
-            )
-        except NoScriptingToolsError as exc:
-            self.coding_settings_apply_failed.emit(str(exc))
+            summary = change(self.session)
+        except (NoScriptingToolsError, NoWorkspaceFoldersError, ValueError) as exc:
+            self.security_settings_apply_failed.emit(str(exc))
             return
         except Exception as exc:  # noqa: BLE001 - must never crash the loop thread
-            logger.exception("applying scripting settings to the live session failed")
-            self.coding_settings_apply_failed.emit(str(exc))
+            logger.exception("applying security settings to the live session failed")
+            self.security_settings_apply_failed.emit(str(exc))
             return
         if summary:
-            self.coding_settings_applied.emit(summary)
+            self.security_settings_applied.emit(summary)
 
     def update_global_allowed_folders(self, allowed_folders: list[str]) -> None:
         """Apply Settings' new global allowed-folders list to the running

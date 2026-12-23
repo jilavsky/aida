@@ -995,3 +995,37 @@ async def test_stop_server_while_starting_stops_it_once_started(tmp_path, counti
 
     assert counting_handle.created[0].stopped is True
     assert manager.running_server_names == []
+
+
+@pytest.mark.asyncio
+async def test_start_all_reports_which_servers_are_still_starting(tmp_path, counting_handle):
+    """A frontend says which server a slow startup is waiting for."""
+    manager = McpManager(
+        [McpServerConfig(name=n, command="unused") for n in ("beta", "Alpha")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    reports: list[list[str]] = []
+    start = asyncio.ensure_future(manager.start_all(on_progress=reports.append))
+    await asyncio.sleep(0)
+    assert reports == [["Alpha", "beta"]]
+    counting_handle.gate.set()
+    await start
+    assert reports[-1] == []
+    assert len(reports) == 3  # before, after the first, after the second
+    await manager.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_progress_callback_does_not_break_startup(tmp_path, counting_handle):
+    manager = McpManager(
+        [McpServerConfig(name="one", command="unused")],
+        artifact_store=ArtifactStore(base_dir=tmp_path),
+    )
+    counting_handle.gate.set()
+
+    def _broken(_names):
+        raise RuntimeError("display hook bug")
+
+    await manager.start_all(on_progress=_broken)
+    assert manager.running_server_names == ["one"]
+    await manager.aclose()

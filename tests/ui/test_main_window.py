@@ -497,45 +497,7 @@ def test_folder_display_shows_workspace_folders_and_save_persists_changes(
         window.close()
 
 
-def test_folder_display_shows_and_saves_sidecar_folder_name(
-    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
-):
-    """Phase 6: the sidecar folder name (where write_markdown_report copies
-    embedded images, relative to the target folder) is visible/editable in
-    the workspace bar, same as source/target folders."""
-    settings = _settings_with_profile()
-    settings.workspaces = WorkspacesConfig(
-        workspaces={
-            "use-pyirena": WorkspaceConfig(
-                name="use-pyirena",
-                profile="mock-profile",
-                mcp_group="none",
-                sidecar_folder_name="figures",
-            )
-        }
-    )
-    window = _make_window(
-        qapp,
-        loop_thread,
-        settings,
-        monkeypatch,
-        [MockTurn(text="hi")],
-        workspace_name="use-pyirena",
-    )
-    try:
-        assert window.folder_display.sidecar_folder_name == "figures"
-
-        window.folder_display.sidecar_folder_name_changed.emit("plots")
-        window.folder_display.save_to_workspace_requested.emit()
-
-        assert get_workspace(window.settings, "use-pyirena").sidecar_folder_name == "plots"
-        reloaded_settings = load_settings()
-        assert get_workspace(reloaded_settings, "use-pyirena").sidecar_folder_name == "plots"
-    finally:
-        window.close()
-
-
-def test_folder_display_shows_and_saves_command_allowlist_and_interpreter(
+def test_security_panel_shows_and_saves_command_allowlist_and_interpreter(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
 ):
     """Bug report: the command allowlist and Python interpreter
@@ -565,11 +527,11 @@ def test_folder_display_shows_and_saves_command_allowlist_and_interpreter(
         workspace_name="use-pyirena",
     )
     try:
-        assert window.folder_display.command_allowlist == ["git status"]
-        assert window.folder_display.python_interpreter == "/opt/env/bin/python"
+        assert window.security_panel.command_allowlist == ["git status"]
+        assert window.security_panel.python_interpreter == "/opt/env/bin/python"
 
-        window.folder_display.command_allowlist_changed.emit(["git status", "git log *"])
-        window.folder_display.python_interpreter_changed.emit("/usr/bin/python3")
+        window.security_panel.command_allowlist_changed.emit(["git status", "git log *"])
+        window.security_panel.python_interpreter_changed.emit("/usr/bin/python3")
         window.folder_display.save_to_workspace_requested.emit()
 
         saved = get_workspace(window.settings, "use-pyirena")
@@ -4043,12 +4005,12 @@ def test_allowed_command_added_in_the_panel_applies_to_the_running_session(
         session = window.bridge.session
         assert session.guard.command_allowlist.is_allowed("git log -5") is False
 
-        window.folder_display.command_allowlist_changed.emit(["git log *"])
+        window.security_panel.command_allowlist_changed.emit(["git log *"])
 
         assert pump_until(qapp, lambda: session.guard.command_allowlist.is_allowed("git log -5"))
         assert window.folder_display.has_unsaved_changes is True
 
-        window.folder_display.python_interpreter_changed.emit("/opt/env/bin/python")
+        window.security_panel.python_interpreter_changed.emit("/opt/env/bin/python")
         assert pump_until(
             qapp,
             lambda: session.coding_workspace.python_interpreter == "/opt/env/bin/python",
@@ -4121,6 +4083,193 @@ def test_command_confirmation_says_the_grant_covers_the_folder(
             )
         assert "Allow Commands in This Folder for This Chat" in labels[0]
         assert "Allow for This Chat" in labels[1]
+    finally:
+        window.close()
+
+
+def _workspace_window(qapp, loop_thread, monkeypatch, **workspace_fields):
+    settings = _settings_with_profile()
+    fields = dict(name="use-ws", profile="mock-profile", mcp_group="none", target_folder="/tmp")
+    fields.update(workspace_fields)
+    settings.workspaces = WorkspacesConfig(workspaces={"use-ws": WorkspaceConfig(**fields)})
+    return _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
+    )
+
+
+def test_security_panel_switches_the_running_chat_to_relaxed_after_the_warning(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        session = window.bridge.session
+        answers = [QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Ok]
+        monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: answers.pop(0))
+
+        window.security_panel._mode_combo.setCurrentText("relaxed")  # cancelled
+        assert window.security_panel.safety_mode == "confirm"
+        assert window.security_panel.has_unsaved_changes is False
+
+        window.security_panel._mode_combo.setCurrentText("relaxed")  # confirmed
+        assert pump_until(qapp, lambda: session.guard.mode == "relaxed")
+        assert window.security_panel.has_unsaved_changes is True
+        assert window.folder_display.has_unsaved_changes is True  # they save together
+    finally:
+        window.close()
+
+
+def test_security_panel_turns_scripting_off_in_the_running_chat(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        session = window.bridge.session
+        assert "run_command" in session.tools
+        window.security_panel._scripting_check.setChecked(False)
+        assert pump_until(qapp, lambda: "run_command" not in session.tools)
+        assert window._current_workspace_config.scripting_enabled is False
+    finally:
+        window.close()
+
+
+def test_always_allow_adds_the_pattern_saves_it_and_applies_it(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """ "Always" means future chats too: the pattern is written to
+    workspaces.yaml at once, and the running chat stops asking for it."""
+    from aida.core.confirmation import ConfirmationRequest
+    from aida.ui.qt._qt import QInputDialog
+    from aida.workspace.workspaces import save_workspace
+
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        save_workspace(window.settings, window._current_workspace_config)
+        session = window.bridge.session
+
+        def _click_always(box):
+            next(b for b in box.buttons() if b.text() == "Always Allow…").click()
+            return 0
+
+        suggested: list[str] = []
+
+        def _get_text(*args, text="", **kwargs):
+            suggested.append(text)
+            return text, True
+
+        monkeypatch.setattr(QMessageBox, "exec", _click_always)
+        monkeypatch.setattr(QInputDialog, "getText", _get_text)
+        answer = window._ask_confirmation(
+            ConfirmationRequest(
+                action="execute",
+                path="git log --oneline -5",
+                detail="Run 'git log --oneline -5'?",
+                in_allowed_roots=True,
+                remember_scope="/tmp",
+            )
+        )
+
+        assert answer == ConfirmAnswer.ALLOW_ONCE
+        assert suggested == ["git log *"]
+        assert window.security_panel.command_allowlist == ["git log *"]
+        assert get_workspace(load_settings(), "use-ws").command_allowlist == ["git log *"]
+        assert pump_until(qapp, lambda: session.guard.command_allowlist.is_allowed("git log -3"))
+        assert window.security_panel.has_unsaved_changes is False
+    finally:
+        window.close()
+
+
+def test_always_allow_cancelled_asks_the_question_again(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.core.confirmation import ConfirmationRequest
+    from aida.ui.qt._qt import QInputDialog
+
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        clicks = iter(["Always Allow…", "Deny"])
+
+        def _click(box):
+            label = next(clicks)
+            next(b for b in box.buttons() if b.text() == label).click()
+            return 0
+
+        monkeypatch.setattr(QMessageBox, "exec", _click)
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("", False))
+        answer = window._ask_confirmation(
+            ConfirmationRequest(
+                action="execute", path="ls", detail="?", in_allowed_roots=True, remember_scope="/"
+            )
+        )
+        assert answer == ConfirmAnswer.DENY
+        assert window.security_panel.command_allowlist == []
+    finally:
+        window.close()
+
+
+def test_knowledge_panel_updates_a_knowledge_base_and_reports_it(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import EmbeddingProfile, KnowledgeBaseConfig
+    from aida.knowledge.rag.ingest import IngestResult
+
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        window.settings.providers.embedding_profiles["emb"] = EmbeddingProfile(name="emb")
+        window.settings.knowledge.knowledge_bases["notes"] = KnowledgeBaseConfig(
+            name="notes", source_folders=["/tmp"], embedding_profile="emb"
+        )
+        window._current_workspace_config.knowledge_bases = ["notes", "gone"]
+        window._refresh_knowledge_panel()
+        assert window.knowledge_panel.names == ["notes"]  # "gone" isn't configured
+
+        started: list[str] = []
+        monkeypatch.setattr(
+            window.bridge, "update_knowledge_base", lambda kb, profile: started.append(kb.name)
+        )
+        window.knowledge_panel.update_requested.emit("notes")
+        assert started == ["notes"]
+        assert window.knowledge_panel.is_busy is True
+
+        window._on_kb_ingest_finished("notes", IngestResult(added_files=["a.md"]))
+        assert window.knowledge_panel.is_busy is False
+        assert "added 1" in window.knowledge_panel._status_label.text()
+    finally:
+        window.close()
+
+
+def test_startup_says_which_mcp_server_it_is_waiting_for(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _make_window(
+        qapp, loop_thread, _settings_with_profile(), monkeypatch, [MockTurn(text="hi")]
+    )
+    try:
+        window.settings.mcp.servers["Paperpeel-arXiv"] = McpServerConfig(
+            name="Paperpeel-arXiv", command="unused"
+        )
+        window._on_startup_mcp_waiting(["Paperpeel-arXiv"])
+        message = window.statusBar().currentMessage()
+        assert "waiting for MCP server Paperpeel-arXiv" in message
+        assert "starting" in window.mcp_panel._checkboxes["Paperpeel-arXiv"].text()
+
+        window._on_startup_mcp_waiting([])
+        assert window.statusBar().currentMessage() == "Starting session…"
+        assert window._startup_wait_timer.isActive() is False
+    finally:
+        window.close()
+
+
+def test_collapsed_sections_show_a_summary(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    window = _workspace_window(qapp, loop_thread, monkeypatch, source_folders=["/data/a"])
+    try:
+        section = window._sections["Folders"]
+        section.set_collapsed(True, notify=True)
+        assert section.header_text == "Folders — 1 source · target tmp"
+        security = window._sections["Security"]
+        security.set_collapsed(True, notify=True)
+        assert security.header_text == "Security — confirm · 0 allowed commands"
     finally:
         window.close()
 

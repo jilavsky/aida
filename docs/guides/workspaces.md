@@ -96,18 +96,33 @@ workspace plus a `(no workspace)` option. Picking a different one always
 starts a new conversation, and asks for confirmation first — switching
 workspaces mid-conversation isn't supported.
 
-The **Folders** panel next to it shows the active workspace's editable
-settings:
+Two sections of the session column edit the active workspace:
 
-- **Source folders** — one row per folder, each with its own **Remove**
-  button; **Add Source Folder…** opens a native folder picker to add one.
-- **Target folder** — shown with a **Change Target Folder…** button.
-- **Sidecar folder name** — a plain text field.
-- **Allowed commands** — a list of `run_command` patterns that need no
-  confirmation, each with its own **Remove** button, plus a text field +
-  **Add Command** button to add one.
-- **Python interpreter** — a text field (with a **Browse…** picker) for the
-  `python_interpreter` path used by `run_python_script`.
+**Folders**
+
+- **Source folders** (the agent reads them) — one row per folder; a long
+  path is shortened in the middle, with the full path in its tooltip, and
+  the row's **✕** removes it. **Add…** opens a folder picker; its menu also
+  lists the folders your other workspaces use. Folders dropped on the
+  section from Finder or Explorer are added too.
+- **Target folder** (the agent writes there) — with **Change…**.
+
+**Security**
+
+- **Safety mode** — `confirm` or `relaxed` (see
+  [safety-and-permissions.md](../reference/safety-and-permissions.md)).
+  Switching to `relaxed` shows the same one-time warning as the workspace
+  editor; cancel it and nothing changes.
+- **Allow running scripts and commands** — off, the agent has no
+  `run_python_script` or `run_command` in this workspace.
+- **Python** — the interpreter `run_python_script` uses, with **Browse…**.
+- **Allowed commands** — the `run_command` patterns that need no
+  confirmation. **Add** starts a new row, a double-click edits a row, and
+  **Remove** (or Delete) drops the selected rows. Commands allowed in every
+  workspace (Settings) are listed below, read-only.
+
+The sidecar folder name is set in the workspace editor
+(**Configure → Workspaces… → Edit…**).
 
 A source or target folder you add here takes effect in the **running chat
 immediately**: the agent is allowed to read and write there, and it is told
@@ -116,17 +131,17 @@ you can say "the data is in the source folder" rather than pasting full
 paths. A one-line notice on the next message tells it the folders changed,
 and the panel shows *Applied to this chat* until you save.
 
-Allowed commands and the Python interpreter work the same way: a command
-you add stops needing confirmation in the running chat straight away, the
-next script runs with the new interpreter, and the agent is told about
-both. (A chat whose workspace has scripting turned off has no
-`run_command` or `run_python_script`; the status bar then says the change
-was not applied to it.)
+Everything in **Security** works the same way: a command you add stops
+needing confirmation in the running chat straight away, the next script
+runs with the new interpreter, a safety-mode switch applies from the next
+tool call, and the agent is told about each change.
 
 Saving is about *future* chats: nothing is written to `workspaces.yaml`
-until you click **Save to Workspace**. The sidecar folder name takes effect
-only in chats started after that save. Switching away or closing the app
-without saving discards the changes.
+until you click **Save to Workspace**, in either section; the two save
+together. Switching away or closing the app without saving discards the
+changes. The one exception is **Always Allow…** on a command's
+confirmation dialog, which saves the pattern at once (see
+[safety-and-permissions.md](../reference/safety-and-permissions.md)).
 
 One limit: MCP servers that were started with folder paths of their own
 (`--output-dir`-style arguments) keep the paths they were launched with
@@ -145,7 +160,7 @@ up the new folders right away.
 Separately, **Configure → Workspaces…** opens the Workspace
 Management dialog — Add…/Edit…/Remove… against the full list of saved
 workspaces, persisted immediately (no "Save to Workspace" step). Its
-Add/Edit form covers every field the Folders panel above has no control for
+Add/Edit form covers every field the Folders and Security sections have no control for
 at all: `profile`, `mcp_group`, `skills`, `knowledge_bases`,
 `system_prompt`, `safety`, and a **Scripting** group holding
 `scripting_enabled`, `python_interpreter`, `command_allowlist`, the

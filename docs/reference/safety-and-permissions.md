@@ -191,12 +191,18 @@ The allowlist is configured in two places that get unioned together:
   workspace), and
 - per-workspace, in that workspace's own `command_allowlist`.
 
-% CHECK(Jan): "the FolderDisplay panel" is the **Folders** section of the main window's session
-% column (its "Allowed commands" row and Add Command button); the class name is not shown anywhere.
 To edit the per-workspace list, use `aida workspace edit NAME
 --command-allowlist "git status,git log *"` (comma-separated patterns) or
-the FolderDisplay panel in the GUI — see
+the **Security** section of the GUI's session column — see
 [workspaces.md](../guides/workspaces.md) for the full editing workflow.
+
+When a command asks for confirmation in a workspace chat, the dialog also
+offers **Always Allow…**. It suggests a pattern for the command
+(`git log --oneline -5` becomes `git log *`), lets you edit it, then adds it
+to the workspace's allowed commands, applies it to the running chat and
+saves it to `workspaces.yaml` at once. The command runs that time too.
+Cancel the pattern box to get the original question back. A command run
+outside the workspace folders still asks, allowed or not.
 
 See [coding-and-scripting.md](../guides/coding-and-scripting.md) for guidance on
 *when* to reach for the allowlist versus not: it's meant for a short list of

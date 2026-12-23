@@ -167,6 +167,17 @@ AIDA's environment (it is whenever pyIrena is), it is used and retrieval
 takes a few milliseconds; without it AIDA uses a pure-Python fallback that
 gives the same results. NumPy is not required.
 
+(knowledge-bases-panel)=
+## Updating from the main window
+
+The **Knowledge Bases** section of the session column lists the active
+workspace's knowledge bases with their chunk counts. **Update** indexes new
+and changed files and drops deleted ones; **Rebuild** re-indexes every file
+from scratch, and asks first, since with a remote embedding profile it sends
+every file again. One build runs at a time; the section and the status bar
+say what it is doing, and the result (files added, updated, removed) is shown
+when it finishes. **Knowledge Bases…** opens the full dialog.
+
 (knowledge-bases-workspace)=
 ## Attaching a knowledge base to a workspace
 

@@ -17,6 +17,7 @@ import contextlib
 import hashlib
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -224,9 +225,16 @@ class McpManager:
             if handle.instructions
         }
 
-    async def start_all(self) -> dict[str, NativeTool]:
+    async def start_all(
+        self, on_progress: Callable[[list[str]], None] | None = None
+    ) -> dict[str, NativeTool]:
         """Launch every enabled server and return namespaced ``NativeTool``s
         ready to merge into an ``AgentLoop``'s tool set.
+
+        ``on_progress`` is called with the names still starting (sorted,
+        case-insensitively): once before the launches and again each time a
+        server finishes or fails, ending with an empty list. A frontend uses
+        it to say which server a slow startup is waiting for.
 
         Launched concurrently (B4: sequential startup meant N servers paid
         N times the slowest one's handshake latency — a real cost with
@@ -246,8 +254,26 @@ class McpManager:
         # Handles that finished starting, so a cancelled or crashed gather
         # never leaves a subprocess that aclose() does not know about.
         started: dict[str, McpServerHandle] = {}
+        pending = set(self._configs)
+
+        def _report() -> None:
+            if on_progress is None:
+                return
+            try:
+                on_progress(sorted(pending, key=str.casefold))
+            except Exception:  # a display hook must never break startup
+                logger.exception("MCP start progress callback failed")
 
         async def _start_one(
+            name: str, config: McpServerConfig
+        ) -> tuple[McpServerHandle, dict[str, NativeTool]] | None:
+            try:
+                return await _launch_one(name, config)
+            finally:
+                pending.discard(name)
+                _report()
+
+        async def _launch_one(
             name: str, config: McpServerConfig
         ) -> tuple[McpServerHandle, dict[str, NativeTool]] | None:
             handle = McpServerHandle(config, **self._handle_kwargs(config))
@@ -270,6 +296,7 @@ class McpManager:
                 await _stop_quietly(name, handle)
                 return None
 
+        _report()
         try:
             results = await asyncio.gather(
                 *(_start_one(name, config) for name, config in self._configs.items())

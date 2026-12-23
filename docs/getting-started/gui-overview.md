@@ -154,19 +154,25 @@ The window splits into three columns:
 - **Conversations sidebar** (left) — see below.
 - **Chat column** (center) — a title strip, the message transcript, and
   the input box (attachments, drag-and-drop, cancel/send).
-% CHECK(Jan): the session column has five collapsible sections, titled "Folders", "MCP Servers",
-% "Skills", "Quick Tasks" and "Workspace Notes". Skills and Workspace Notes are not described
-% below, and the order below (Folders, Quick Tasks, MCP) differs from the window.
-- **Session column** (right) — the active workspace's live state:
-  % CHECK(Jan): the section header in the window says "Folders"; the "Workspace permissions"
-  % group-box title is cleared by CollapsibleSection, so that label is not visible.
-  - **FolderDisplay** — labeled "Workspace permissions" in the UI, since it
-    covers everything a session may touch, not just folders — shows the
-    workspace's source folders, target folder, sidecar folder name, allowed
-    commands, and Python interpreter, each editable in place with a "Save to
-    Workspace" button — see [workspaces.md](../guides/workspaces.md) and
-    [coding-and-scripting.md](../guides/coding-and-scripting.md) (for the command
-    allowlist and interpreter).
+- **Session column** (right) — the active workspace's live state, in
+  collapsible sections: Folders, Security, MCP Servers, Knowledge Bases,
+  Skills, Quick Tasks and Workspace Notes. Click a section's title to
+  collapse it; a collapsed section shows a one-line summary after its title
+  ("Folders — 2 source · target results", "MCP Servers — 1 of 8 running").
+  - **Folders** — the workspace's source folders (the agent reads them) and
+    target folder (it writes there): **Add…**, a **✕** per folder,
+    **Change…**, and folders dropped from Finder or Explorer. See
+    [workspaces.md](../guides/workspaces.md).
+  - **Security** — safety mode, whether the agent may run scripts and
+    commands, the Python interpreter, and the allowed commands. Every edit
+    in Folders and Security applies to the running chat at once; **Save to
+    Workspace** keeps it for future chats. See
+    [workspaces.md](../guides/workspaces.md) and
+    [safety-and-permissions.md](../reference/safety-and-permissions.md).
+  - **Knowledge Bases** — the workspace's knowledge bases with their chunk
+    counts; **Update** indexes new and changed files, **Rebuild** re-indexes
+    everything (it asks first). See
+    [knowledge-bases.md](../guides/knowledge-bases.md).
   - **Quick Tasks** — a per-workspace list of short, reusable prompt
     templates for routine jobs ("summarize today's scans in the source
     folder", "fit every dataset with a Unified level and tabulate Rg").
@@ -359,6 +365,12 @@ profile you last used.
 
 % CHECK(Jan): the status bar also shows a permanent "Context: Nk / Mk (P%)" label next to the
 % cost (described in reference/context-and-limits.md), not mentioned here.
+
+While a session starts, an MCP server that has not answered yet is named
+with a seconds counter ("Starting session — waiting for MCP server
+Paperpeel-arXiv… 12 s"), and the MCP Servers section shows it as starting; a
+server that never answers holds startup until its timeout (30 s by default),
+then the session starts without it.
 
 Shows session status messages (e.g. "Starting session…", "Ready — \<profile\>",
 "Startup failed", or a transient "Context trimmed: dropped N old turns (~M

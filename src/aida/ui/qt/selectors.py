@@ -13,6 +13,7 @@ know about both the GUI and the session/config layers at once.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from aida.ui.qt._qt import (
     QCheckBox,
@@ -22,14 +23,17 @@ from aida.ui.qt._qt import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
+    QMenu,
     QPushButton,
+    QSizePolicy,
     Qt,
     QTimer,
+    QToolButton,
     QVBoxLayout,
     QWidget,
     Signal,
 )
+from aida.ui.qt.elided_label import ElidedLabel
 
 NO_WORKSPACE_LABEL = "(no workspace)"
 
@@ -217,9 +221,8 @@ class ProfileSelector(QWidget):
 
 
 class _RemovableFolderRow(QWidget):
-    """One "path × Remove" row in the source-folders list — the bug report
-    this addresses: "Do not seem to be able to remove source_folder [any
-    way] other than manually from yaml file"."""
+    """One source-folder row: the path, shortened in the middle to fit the
+    column (full path as tooltip), and a small × that removes it."""
 
     remove_requested = Signal(str)
 
@@ -227,145 +230,127 @@ class _RemovableFolderRow(QWidget):
         super().__init__(parent)
         self.path = path
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        # Same fix as aida.ui.qt.tool_call_widget.ToolCallRow's summary
-        # label: without word wrap, a long real-world source-folder path
-        # (this lab's own paths routinely run 80-100+ characters) has a
-        # minimum size hint equal to its full unwrapped width, which this
-        # QHBoxLayout propagates straight up to the main window.
-        path_label = QLabel(path, self)
-        path_label.setWordWrap(True)
-        layout.addWidget(path_label, stretch=1)
-        remove_button = QPushButton("Remove", self)
+        layout.setContentsMargins(12, 0, 0, 0)
+        layout.addWidget(ElidedLabel(path, self), stretch=1)
+        remove_button = QToolButton(self)
+        remove_button.setText("✕")
+        remove_button.setAutoRaise(True)
+        remove_button.setToolTip(f"Remove {path} from the source folders")
         remove_button.clicked.connect(lambda: self.remove_requested.emit(self.path))
         layout.addWidget(remove_button)
 
 
+def _section_heading(text: str, parent: QWidget) -> QLabel:
+    label = QLabel(text, parent)
+    font = label.font()
+    font.setBold(True)
+    label.setFont(font)
+    return label
+
+
 class FolderDisplay(QGroupBox):
-    """Shows the active workspace's source/target folders for *this*
-    session — each source folder gets its own row with a Remove button (no
-    other way existed to drop one short of hand-editing ``workspaces.yaml``);
-    the target folder gets a Change button (native folder picker). Writes
-    back only to the in-memory session state until "Save to Workspace" is
-    clicked, which persists it (``save_to_workspace_requested``).
+    """The active workspace's source and target folders for *this* session.
 
-    Phase 6 adds the sidecar folder name (where generated report images get
-    copied, relative to the target folder — see
-    ``aida.documents.writers.md_obsidian``) as a plain editable text field,
-    following the same "visible + editable, saved only on request" pattern
-    as the folder pickers above it.
+    Every edit applies to the running chat at once (``MainWindow`` pushes it
+    through ``ChatBridge.update_workspace_folders``); **Save to Workspace**
+    keeps it for future chats (``save_to_workspace_requested``). Source
+    folders are added with **Add** (a folder picker, plus folders other
+    workspaces use, from its menu) or by dropping folders on the panel, and
+    removed with each row's ×. The target folder has **Change…**.
 
-    Phase 9 follow-up: the command allowlist and Python interpreter
-    (``WorkspaceConfig.command_allowlist``/``.python_interpreter``) were
-    CLI-only (``aida workspace edit --command-allowlist ...``) — user
-    feedback was that they wanted to manage what ``run_command`` may run
-    without confirmation from the same place they already manage folders,
-    rather than dropping to a terminal. Reuses ``_RemovableFolderRow``
-    as-is for allow-pattern rows (it only ever knew about a plain string +
-    Remove button, never anything folder-specific)."""
+    The command allowlist, interpreter and safety mode live in
+    ``SecurityPanel``; the sidecar folder name in the workspace editor.
+    """
 
     source_folders_changed = Signal(list)
     target_folder_changed = Signal(str)
-    sidecar_folder_name_changed = Signal(str)
-    command_allowlist_changed = Signal(list)
-    python_interpreter_changed = Signal(str)
     save_to_workspace_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        # Renamed from "Folders" — this group box covers everything a
-        # session is allowed to touch for the active workspace (source/
-        # target folders, the command allowlist, the Python interpreter),
-        # not just folders; "Workspace permissions" says that plainly.
-        super().__init__("Workspace permissions", parent)
+        super().__init__("Folders", parent)
         self._source_folders: list[str] = []
         self._target_folder: str | None = None
-        self._sidecar_folder_name: str = "figures"
-        self._command_patterns: list[str] = []
-        self._python_interpreter: str = ""
+        self._suggested_folders: list[str] = []
         self._unsaved = False
+        self.setAcceptDrops(True)
 
         layout = QVBoxLayout(self)
+        layout.setSpacing(4)
 
-        layout.addWidget(QLabel("Source folders:", self))
-        self._source_label = QLabel("(none)", self)  # shown only when the list is empty
+        source_header = QHBoxLayout()
+        source_header.addWidget(_section_heading("Source folders", self))
+        source_hint = QLabel("agent reads", self)
+        source_hint.setEnabled(False)  # greyed: a hint, not a value
+        source_header.addWidget(source_hint)
+        source_header.addStretch(1)
+        self._add_source_button = QToolButton(self)
+        self._add_source_button.setText("Add…")
+        self._add_source_button.setToolTip(
+            "Add a source folder: pick one, choose one another workspace uses from the menu, "
+            "or drop folders on this panel."
+        )
+        self._add_source_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self._add_source_menu = QMenu(self._add_source_button)
+        self._add_source_menu.aboutToShow.connect(self._fill_add_source_menu)
+        self._add_source_button.setMenu(self._add_source_menu)
+        self._add_source_button.clicked.connect(self._on_add_source_folder)
+        source_header.addWidget(self._add_source_button)
+        layout.addLayout(source_header)
+
+        self._source_label = QLabel("(none) — add one, or drop a folder here", self)
+        self._source_label.setContentsMargins(12, 0, 0, 0)
+        self._source_label.setEnabled(False)
         layout.addWidget(self._source_label)
         self._source_rows_layout = QVBoxLayout()
+        self._source_rows_layout.setSpacing(0)
         layout.addLayout(self._source_rows_layout)
-        add_source_button = QPushButton("Add Source Folder…", self)
-        add_source_button.clicked.connect(self._on_add_source_folder)
-        layout.addWidget(add_source_button)
 
-        target_row = QHBoxLayout()
-        self._target_label = QLabel("Target: (none)", self)
-        self._target_label.setWordWrap(True)
-        target_row.addWidget(self._target_label, stretch=1)
-        change_target_button = QPushButton("Change Target Folder…", self)
+        target_header = QHBoxLayout()
+        target_header.addWidget(_section_heading("Target folder", self))
+        target_hint = QLabel("agent writes", self)
+        target_hint.setEnabled(False)
+        target_header.addWidget(target_hint)
+        target_header.addStretch(1)
+        change_target_button = QToolButton(self)
+        change_target_button.setText("Change…")
+        change_target_button.setToolTip("Pick the folder the agent writes reports and files to.")
         change_target_button.clicked.connect(self._on_change_target_folder)
-        target_row.addWidget(change_target_button)
-        layout.addLayout(target_row)
+        target_header.addWidget(change_target_button)
+        layout.addLayout(target_header)
+        self._target_label = ElidedLabel("(none)", self)
+        self._target_label.setContentsMargins(12, 0, 0, 0)
+        layout.addWidget(self._target_label)
 
-        sidecar_row = QHBoxLayout()
-        sidecar_row.addWidget(QLabel("Sidecar folder:", self))
-        self._sidecar_edit = QLineEdit(self._sidecar_folder_name, self)
-        self._sidecar_edit.editingFinished.connect(self._on_sidecar_edited)
-        sidecar_row.addWidget(self._sidecar_edit)
-        layout.addLayout(sidecar_row)
-
-        layout.addWidget(
-            QLabel("Allowed commands (run_command needs no confirmation for these):", self)
-        )
-        self._command_label = QLabel("(none)", self)  # shown only when the list is empty
-        layout.addWidget(self._command_label)
-        self._command_rows_layout = QVBoxLayout()
-        layout.addLayout(self._command_rows_layout)
-        add_command_row = QHBoxLayout()
-        self._command_edit = QLineEdit(self)
-        self._command_edit.setPlaceholderText("e.g. git status  or  git log *")
-        add_command_row.addWidget(self._command_edit, stretch=1)
-        add_command_button = QPushButton("Add Command", self)
-        add_command_button.clicked.connect(self._on_add_command)
-        add_command_row.addWidget(add_command_button)
-        layout.addLayout(add_command_row)
-
-        interpreter_row = QHBoxLayout()
-        interpreter_row.addWidget(QLabel("Python interpreter:", self))
-        self._interpreter_edit = QLineEdit(self)
-        self._interpreter_edit.setPlaceholderText(
-            "(default: the interpreter AIDA itself runs under)"
-        )
-        self._interpreter_edit.editingFinished.connect(self._on_interpreter_edited)
-        interpreter_row.addWidget(self._interpreter_edit, stretch=1)
-        browse_interpreter_button = QPushButton("Browse…", self)
-        browse_interpreter_button.clicked.connect(self._on_browse_interpreter)
-        interpreter_row.addWidget(browse_interpreter_button)
-        layout.addLayout(interpreter_row)
-
-        self._save_button = QPushButton("Save to Workspace", self)
-        self._save_button.clicked.connect(self.save_to_workspace_requested.emit)
-        layout.addWidget(self._save_button)
-        # Bug report (2026-09): a folder edited here applies to the running
-        # chat immediately, but keeping it for *future* chats still takes
-        # this button — and nothing said so, so "I added the folder" and
-        # "the workspace has the folder" quietly meant different things.
+        save_row = QHBoxLayout()
+        # Bug report (2026-09): an edit here applies to the running chat at
+        # once, but keeping it for future chats still takes Save — and
+        # nothing said so, so "I added the folder" and "the workspace has the
+        # folder" quietly meant different things.
         self._unsaved_label = QLabel("", self)
         self._unsaved_label.setWordWrap(True)
-        layout.addWidget(self._unsaved_label)
+        save_row.addWidget(self._unsaved_label, stretch=1)
+        self._save_button = QPushButton("Save to Workspace", self)
+        self._save_button.clicked.connect(self.save_to_workspace_requested.emit)
+        # Natural width, right-aligned, like every panel button in the column.
+        self._save_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        save_row.addWidget(
+            self._save_button, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
+        )
+        layout.addLayout(save_row)
         self.set_unsaved(False)
 
-    def set_folders(
-        self,
-        *,
-        source_folders: list[str],
-        target_folder: str | None,
-        sidecar_folder_name: str | None = None,
-    ) -> None:
+    # --- state -------------------------------------------------------------
+
+    def set_folders(self, *, source_folders: list[str], target_folder: str | None) -> None:
         self._source_folders = list(source_folders)
         self._target_folder = target_folder
-        self._target_label.setText("Target: " + (target_folder or "(none)"))
-        if sidecar_folder_name is not None:
-            self._sidecar_folder_name = sidecar_folder_name
-            self._sidecar_edit.setText(sidecar_folder_name)
+        self._target_label.set_full_text(target_folder or "(none)")
         self._refresh_source_rows()
+
+    def set_suggested_folders(self, folders: list[str]) -> None:
+        """Folders offered in the Add button's menu (those other workspaces
+        use); any already in this workspace are left out when it opens."""
+        self._suggested_folders = list(folders)
 
     def _refresh_source_rows(self) -> None:
         while self._source_rows_layout.count():
@@ -374,43 +359,20 @@ class FolderDisplay(QGroupBox):
             if widget is not None:
                 widget.deleteLater()
         self._source_label.setVisible(not self._source_folders)
-        self._source_label.setText("(none)")
         for folder in self._source_folders:
             row = _RemovableFolderRow(folder, self)
             row.remove_requested.connect(self._on_remove_source_folder)
             self._source_rows_layout.addWidget(row)
 
-    def set_commands(self, *, patterns: list[str], interpreter: str | None) -> None:
-        self._command_patterns = list(patterns)
-        self._python_interpreter = interpreter or ""
-        self._interpreter_edit.setText(self._python_interpreter)
-        self._refresh_command_rows()
-
-    def _refresh_command_rows(self) -> None:
-        while self._command_rows_layout.count():
-            item = self._command_rows_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        self._command_label.setVisible(not self._command_patterns)
-        for pattern in self._command_patterns:
-            row = _RemovableFolderRow(pattern, self)
-            row.remove_requested.connect(self._on_remove_command)
-            self._command_rows_layout.addWidget(row)
-
     def set_unsaved(self, unsaved: bool) -> None:
         """Show (or clear) the "applied to this chat, not yet saved" state.
 
-        The wording carries the whole distinction, so it says both halves
-        explicitly rather than just marking the button dirty: users read
-        an unsaved marker as "nothing has happened yet", which is exactly
-        the wrong conclusion here."""
+        The wording carries the whole distinction: users read a bare unsaved
+        marker as "nothing has happened yet", the wrong conclusion here."""
         self._unsaved = unsaved
         self._save_button.setText("Save to Workspace *" if unsaved else "Save to Workspace")
         self._unsaved_label.setText(
-            "Applied to this chat. Click Save to Workspace to keep it for future chats."
-            if unsaved
-            else ""
+            "Applied to this chat. Save to keep it for future chats." if unsaved else ""
         )
         self._unsaved_label.setVisible(unsaved)
 
@@ -426,83 +388,79 @@ class FolderDisplay(QGroupBox):
     def target_folder(self) -> str | None:
         return self._target_folder
 
-    @property
-    def sidecar_folder_name(self) -> str:
-        return self._sidecar_folder_name
+    def summary(self) -> str:
+        """One line for the collapsed section header."""
+        target = Path(self._target_folder).name if self._target_folder else "none"
+        count = len(self._source_folders)
+        return f"{count} source · target {target}"
 
-    @property
-    def command_allowlist(self) -> list[str]:
-        return list(self._command_patterns)
+    # --- edits -------------------------------------------------------------
 
-    @property
-    def python_interpreter(self) -> str | None:
-        return self._python_interpreter or None
+    def add_source_folders(self, folders: list[str]) -> None:
+        added = [f for f in dict.fromkeys(folders) if f and f not in self._source_folders]
+        if not added:
+            return
+        self._source_folders.extend(added)
+        self._refresh_source_rows()
+        self.source_folders_changed.emit(list(self._source_folders))
+
+    def _fill_add_source_menu(self) -> None:
+        self._add_source_menu.clear()
+        browse = self._add_source_menu.addAction("Browse…")
+        browse.triggered.connect(self._on_add_source_folder)
+        offered = [f for f in self._suggested_folders if f not in self._source_folders]
+        if offered:
+            self._add_source_menu.addSeparator()
+            heading = self._add_source_menu.addAction("Used in other workspaces:")
+            heading.setEnabled(False)
+            for folder in offered:
+                action = self._add_source_menu.addAction(folder)
+                action.triggered.connect(
+                    lambda _checked=False, f=folder: self.add_source_folders([f])
+                )
 
     def _on_add_source_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Add Source Folder")
-        if not folder:
-            return
-        if folder in self._source_folders:
-            return
-        self._source_folders.append(folder)
-        self.set_folders(source_folders=self._source_folders, target_folder=self._target_folder)
-        self.source_folders_changed.emit(self._source_folders)
+        start = self._source_folders[-1] if self._source_folders else ""
+        folder = QFileDialog.getExistingDirectory(self, "Add Source Folder", start)
+        if folder:
+            self.add_source_folders([folder])
 
     def _on_remove_source_folder(self, folder: str) -> None:
         if folder not in self._source_folders:
             return
         self._source_folders.remove(folder)
-        self.set_folders(source_folders=self._source_folders, target_folder=self._target_folder)
-        self.source_folders_changed.emit(self._source_folders)
+        self._refresh_source_rows()
+        self.source_folders_changed.emit(list(self._source_folders))
 
     def _on_change_target_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Change Target Folder")
+        folder = QFileDialog.getExistingDirectory(
+            self, "Change Target Folder", self._target_folder or ""
+        )
         if not folder:
             return
-        self._target_folder = folder
         self.set_folders(source_folders=self._source_folders, target_folder=folder)
         self.target_folder_changed.emit(folder)
 
-    def _on_sidecar_edited(self) -> None:
-        name = self._sidecar_edit.text().strip()
-        if not name or name == self._sidecar_folder_name:
-            self._sidecar_edit.setText(self._sidecar_folder_name)  # revert an empty/no-op edit
-            return
-        self._sidecar_folder_name = name
-        self.sidecar_folder_name_changed.emit(name)
+    # --- dropping folders on the panel --------------------------------------
 
-    def _on_add_command(self) -> None:
-        pattern = self._command_edit.text().strip()
-        if not pattern or pattern in self._command_patterns:
-            return
-        self._command_patterns.append(pattern)
-        self._command_edit.clear()
-        self._refresh_command_rows()
-        self.command_allowlist_changed.emit(self._command_patterns)
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self.isEnabled() and _dropped_folders(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
-    def _on_remove_command(self, pattern: str) -> None:
-        if pattern not in self._command_patterns:
-            return
-        self._command_patterns.remove(pattern)
-        self._refresh_command_rows()
-        self.command_allowlist_changed.emit(self._command_patterns)
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt override
+        folders = _dropped_folders(event.mimeData())
+        if folders:
+            self.add_source_folders(folders)
+            event.acceptProposedAction()
 
-    def _on_browse_interpreter(self) -> None:
-        path, _filter = QFileDialog.getOpenFileName(
-            self, "Python Interpreter", self._interpreter_edit.text()
-        )
-        if not path:
-            return
-        self._interpreter_edit.setText(path)
-        self._python_interpreter = path
-        self.python_interpreter_changed.emit(path)
 
-    def _on_interpreter_edited(self) -> None:
-        text = self._interpreter_edit.text().strip()
-        if text == self._python_interpreter:
-            return
-        self._python_interpreter = text
-        self.python_interpreter_changed.emit(text)
+def _dropped_folders(mime) -> list[str]:
+    if not mime.hasUrls():
+        return []
+    paths = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+    return [path for path in paths if Path(path).is_dir()]
 
 
 class McpQuickPanel(QGroupBox):
@@ -562,7 +520,10 @@ class McpQuickPanel(QGroupBox):
         self._starting_timer.timeout.connect(self._update_starting_labels)
         self._manage_button = QPushButton("MCP Servers…", self)
         self._manage_button.clicked.connect(self.manage_requested)
-        self._layout.addWidget(self._manage_button)
+        manage_row = QHBoxLayout()
+        manage_row.addStretch(1)
+        manage_row.addWidget(self._manage_button)
+        self._layout.addLayout(manage_row)
 
     def set_servers(
         self,
@@ -642,6 +603,18 @@ class McpQuickPanel(QGroupBox):
 
     def enabled_servers(self) -> list[str]:
         return [name for name, box in self._checkboxes.items() if box.isChecked()]
+
+    def summary(self) -> str:
+        """One line for the collapsed section header."""
+        running = sum(
+            1
+            for name, box in self._checkboxes.items()
+            if box.isChecked() and name not in self._starting_since
+        )
+        text = f"{running} of {len(self._checkboxes)} running"
+        if self._starting_since:
+            text += f", {len(self._starting_since)} starting"
+        return text
 
     def _on_toggle(self, name: str, checked: bool) -> None:
         if checked:

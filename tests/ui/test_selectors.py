@@ -278,198 +278,49 @@ def test_folder_display_save_to_workspace_emits_signal(qapp):
     assert requested == [True]
 
 
-# --- Phase 6: sidecar folder name field ---------------------------------
+# --- compact Folders panel (GUI usability pass, step 3) -------------------
 
 
-def test_folder_display_sidecar_defaults_to_figures(qapp):
+def test_folder_display_add_menu_offers_folders_from_other_workspaces(qapp):
     display = FolderDisplay()
-    assert display.sidecar_folder_name == "figures"
-    assert display._sidecar_edit.text() == "figures"
-
-
-def test_folder_display_set_folders_updates_sidecar_name(qapp):
-    display = FolderDisplay()
-    display.set_folders(source_folders=[], target_folder=None, sidecar_folder_name="images")
-    assert display.sidecar_folder_name == "images"
-    assert display._sidecar_edit.text() == "images"
-
-
-def test_folder_display_set_folders_without_sidecar_arg_leaves_it_unchanged(qapp):
-    display = FolderDisplay()
-    display.set_folders(source_folders=[], target_folder=None, sidecar_folder_name="images")
-    display.set_folders(
-        source_folders=["/a"], target_folder="/out"
-    )  # no sidecar_folder_name this time
-    assert display.sidecar_folder_name == "images"
-
-
-def test_folder_display_editing_sidecar_name_emits_signal(qapp):
-    display = FolderDisplay()
+    display.set_folders(source_folders=["/data/a"], target_folder=None)
+    display.set_suggested_folders(["/data/a", "/data/b"])
     changed = []
-    display.sidecar_folder_name_changed.connect(changed.append)
+    display.source_folders_changed.connect(changed.append)
 
-    display._sidecar_edit.setText("plots")
-    display._sidecar_edit.editingFinished.emit()
+    display._fill_add_source_menu()
+    texts = [action.text() for action in display._add_source_menu.actions()]
+    assert "Browse…" in texts
+    assert "/data/b" in texts
+    assert "/data/a" not in texts  # already a source folder here
 
-    assert display.sidecar_folder_name == "plots"
-    assert changed == ["plots"]
+    next(a for a in display._add_source_menu.actions() if a.text() == "/data/b").trigger()
+    assert display.source_folders == ["/data/a", "/data/b"]
+    assert changed == [["/data/a", "/data/b"]]
 
 
-def test_folder_display_editing_sidecar_name_to_blank_reverts(qapp):
+def test_folder_display_adds_folders_dropped_on_it(qapp, tmp_path):
+    from aida.ui.qt._qt import QMimeData, QUrl
+
+    folder = tmp_path / "scans"
+    folder.mkdir()
+    a_file = tmp_path / "notes.txt"
+    a_file.write_text("x")
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(folder)), QUrl.fromLocalFile(str(a_file))])
+
+    from aida.ui.qt.selectors import _dropped_folders
+
+    assert _dropped_folders(mime) == [str(folder)]
     display = FolderDisplay()
-    changed = []
-    display.sidecar_folder_name_changed.connect(changed.append)
-
-    display._sidecar_edit.setText("   ")
-    display._sidecar_edit.editingFinished.emit()
-
-    assert display.sidecar_folder_name == "figures"  # reverted, not blanked
-    assert display._sidecar_edit.text() == "figures"
-    assert changed == []
+    display.add_source_folders(_dropped_folders(mime))
+    assert display.source_folders == [str(folder)]
 
 
-def test_folder_display_editing_sidecar_name_no_change_does_not_emit(qapp):
+def test_folder_display_summary(qapp):
     display = FolderDisplay()
-    changed = []
-    display.sidecar_folder_name_changed.connect(changed.append)
-
-    display._sidecar_edit.setText("figures")  # same as the default — no real change
-    display._sidecar_edit.editingFinished.emit()
-
-    assert changed == []
-
-
-# --- Phase 9 follow-up: command allowlist + Python interpreter editable
-# from the GUI (previously CLI-only via `aida workspace edit`) -------------
-
-
-def test_folder_display_commands_default_empty(qapp):
-    display = FolderDisplay()
-    assert display.command_allowlist == []
-    assert display.python_interpreter is None
-    assert "(none)" in display._command_label.text()
-
-
-def test_folder_display_set_commands_updates_rows_and_interpreter(qapp):
-    display = FolderDisplay()
-    display.set_commands(patterns=["git status", "git log *"], interpreter="/opt/env/bin/python")
-
-    assert display.command_allowlist == ["git status", "git log *"]
-    assert display.python_interpreter == "/opt/env/bin/python"
-    assert display._interpreter_edit.text() == "/opt/env/bin/python"
-    assert display._command_label.isHidden()
-
-    row_patterns = [
-        display._command_rows_layout.itemAt(i).widget().path
-        for i in range(display._command_rows_layout.count())
-    ]
-    assert row_patterns == ["git status", "git log *"]
-
-
-def test_folder_display_add_command_emits_signal(qapp):
-    display = FolderDisplay()
-    changed = []
-    display.command_allowlist_changed.connect(changed.append)
-
-    display._command_edit.setText("git status")
-    display._on_add_command()
-
-    assert display.command_allowlist == ["git status"]
-    assert changed == [["git status"]]
-    assert display._command_edit.text() == ""  # cleared after adding
-
-
-def test_folder_display_add_command_blank_is_a_noop(qapp):
-    display = FolderDisplay()
-    changed = []
-    display.command_allowlist_changed.connect(changed.append)
-
-    display._command_edit.setText("   ")
-    display._on_add_command()
-
-    assert display.command_allowlist == []
-    assert changed == []
-
-
-def test_folder_display_add_command_duplicate_is_a_noop(qapp):
-    display = FolderDisplay()
-    display.set_commands(patterns=["git status"], interpreter=None)
-    changed = []
-    display.command_allowlist_changed.connect(changed.append)
-
-    display._command_edit.setText("git status")
-    display._on_add_command()
-
-    assert display.command_allowlist == ["git status"]
-    assert changed == []
-
-
-def test_folder_display_remove_command_button_removes_it(qapp):
-    display = FolderDisplay()
-    display.set_commands(patterns=["git status", "git log *"], interpreter=None)
-    changed = []
-    display.command_allowlist_changed.connect(changed.append)
-
-    row = display._command_rows_layout.itemAt(0).widget()
-    assert row.path == "git status"
-    row.remove_requested.emit("git status")
-
-    assert display.command_allowlist == ["git log *"]
-    assert changed == [["git log *"]]
-
-
-def test_folder_display_editing_interpreter_emits_signal(qapp):
-    display = FolderDisplay()
-    changed = []
-    display.python_interpreter_changed.connect(changed.append)
-
-    display._interpreter_edit.setText("/usr/bin/python3")
-    display._on_interpreter_edited()
-
-    assert display.python_interpreter == "/usr/bin/python3"
-    assert changed == ["/usr/bin/python3"]
-
-
-def test_folder_display_clearing_interpreter_is_allowed(qapp):
-    display = FolderDisplay()
-    display.set_commands(patterns=[], interpreter="/usr/bin/python3")
-    changed = []
-    display.python_interpreter_changed.connect(changed.append)
-
-    display._interpreter_edit.setText("")
-    display._on_interpreter_edited()
-
-    assert display.python_interpreter is None  # blank means "use the default"
-    assert changed == [""]
-
-
-def test_folder_display_browse_interpreter_via_dialog(qapp, monkeypatch):
-    display = FolderDisplay()
-    monkeypatch.setattr(
-        "aida.ui.qt.selectors.QFileDialog.getOpenFileName",
-        lambda *a, **kw: ("/opt/env/bin/python", ""),
-    )
-    changed = []
-    display.python_interpreter_changed.connect(changed.append)
-
-    display._on_browse_interpreter()
-
-    assert display.python_interpreter == "/opt/env/bin/python"
-    assert changed == ["/opt/env/bin/python"]
-
-
-def test_folder_display_browse_interpreter_dialog_cancelled_does_nothing(qapp, monkeypatch):
-    display = FolderDisplay()
-    monkeypatch.setattr(
-        "aida.ui.qt.selectors.QFileDialog.getOpenFileName", lambda *a, **kw: ("", "")
-    )
-    changed = []
-    display.python_interpreter_changed.connect(changed.append)
-
-    display._on_browse_interpreter()
-
-    assert display.python_interpreter is None
-    assert changed == []
+    display.set_folders(source_folders=["/data/a", "/data/b"], target_folder="/out/results")
+    assert display.summary() == "2 source · target results"
 
 
 def test_mcp_quick_panel_shows_group_and_checkboxes(qapp):

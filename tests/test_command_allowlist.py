@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from aida.workspace.command_allowlist import CommandAllowlist
+import pytest
+
+from aida.workspace.command_allowlist import CommandAllowlist, suggest_pattern
 
 
 def test_empty_allowlist_allows_nothing():
@@ -57,3 +59,34 @@ def test_blank_pattern_in_the_list_is_ignored():
     allowlist = CommandAllowlist(patterns=["", "git status"])
     assert allowlist.is_allowed("git status")
     assert not allowlist.is_allowed("")
+
+
+# --- suggest_pattern: the "Always allow…" starting point --------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git log --oneline -5", "git log *"),
+        ("git status", "git status"),
+        ("ls -la /data", "ls *"),
+        ("ls", "ls"),
+        ("conda list numpy", "conda list *"),
+        ("python3 script.py --fast", "python3 *"),
+        ("/usr/bin/du -sh .", "/usr/bin/du *"),
+        ("", ""),
+    ],
+)
+def test_suggest_pattern(command: str, expected: str) -> None:
+    assert suggest_pattern(command) == expected
+
+
+def test_suggested_pattern_allows_the_command_it_came_from() -> None:
+    for command in ("git log --oneline -5", "ls -la /data", "git status", "conda list numpy"):
+        assert CommandAllowlist(patterns=[suggest_pattern(command)]).is_allowed(command)
+
+
+def test_suggest_pattern_quotes_a_program_path_with_spaces() -> None:
+    pattern = suggest_pattern('"/Applications/My Tool/run" --x')
+    assert pattern == '"/Applications/My Tool/run" *'
+    assert CommandAllowlist(patterns=[pattern]).is_allowed('"/Applications/My Tool/run" --x')

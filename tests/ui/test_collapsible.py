@@ -65,3 +65,20 @@ def test_a_wrapped_group_box_loses_its_own_title(qapp):
 
     assert box.title() == ""
     assert section.content is box
+
+
+def test_collapsed_header_shows_the_content_summary(qapp):
+    from aida.ui.qt._qt import QWidget
+    from aida.ui.qt.collapsible import CollapsibleSection
+
+    class _Content(QWidget):
+        def summary(self) -> str:
+            return "2 source · target out"
+
+    section = CollapsibleSection("Folders", _Content())
+    section.refresh_summary()
+    assert section.header_text == "Folders"  # expanded: the content says it
+    section.set_collapsed(True)
+    assert section.header_text == "Folders — 2 source · target out"
+    section.set_collapsed(False)
+    assert section.header_text == "Folders"

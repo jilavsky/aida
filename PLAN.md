@@ -252,6 +252,9 @@ most of the friction, each cheap to fix:
    signals; one-line summaries on collapsed section headers; "Always
    allow…" on the command confirmation, prefilled with an editable pattern
    (`git log --oneline -5` → `git log *`).
+   Added on request (2026-12-22): while a session starts, the status bar
+   and the MCP section name the MCP server startup is waiting for, with a
+   seconds counter (`McpManager.start_all(on_progress=...)`).
 4. Rename (with reference rewrite) and reference-aware Remove for provider
    profiles and MCP servers.
 
