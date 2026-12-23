@@ -484,3 +484,264 @@ async def test_a_cancelled_pass_keeps_the_files_it_finished(tmp_path: Path):
     result = await update(conn, _kb(corpus), MockEmbeddings())
     assert len(result.added_files) == 2  # carries on with the rest
     conn.close()
+
+
+# --- index consistency across embedding and chunk settings -----------------
+
+
+def _write_corpus(corpus: Path, names: tuple[str, ...] = ("a.md", "b.md", "c.md")) -> None:
+    corpus.mkdir()
+    for name in names:
+        (corpus / name).write_text(f"# {name}\n\ntext about {name}")
+
+
+async def _cancelled_rebuild(conn, kb, embedder, *, after: int) -> None:
+    import asyncio
+
+    task: asyncio.Task | None = None
+
+    def stop(done: int, _total: int) -> None:
+        if done == after and task is not None:
+            task.cancel()
+
+    task = asyncio.ensure_future(rebuild(conn, kb, embedder, on_progress=stop))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_profile_switch_leaves_one_model_that_update_completes(tmp_path: Path):
+    corpus = tmp_path / "corpus"
+    _write_corpus(corpus)
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus, embedding_profile="A"), MockEmbeddings(dim=64))
+
+    kb_b = _kb(corpus, embedding_profile="B")
+    await _cancelled_rebuild(conn, kb_b, MockEmbeddings(dim=32), after=1)
+    assert kb_index.embedding_sizes(conn) == {32}
+    assert len(kb_index.indexed_source_mtimes(conn)) == 1
+
+    result = await update(conn, kb_b, MockEmbeddings(dim=32))
+    assert len(result.added_files) == 2
+    assert kb_index.embedding_sizes(conn) == {32}
+    assert len(kb_index.indexed_source_mtimes(conn)) == 3
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_model_switch_with_the_same_profile_and_dimension_reindexes(tmp_path: Path):
+    class OtherModel(MockEmbeddings):
+        @property
+        def model_identity(self) -> str:
+            return "other-model"
+
+    corpus = tmp_path / "corpus"
+    _write_corpus(corpus)
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus), MockEmbeddings())
+
+    result = await update(conn, _kb(corpus), OtherModel())
+    assert result.index_cleared is True
+    assert len(result.added_files) == 3
+    assert kb_index.build_fingerprint(conn)["embedding_model"] == "other-model"
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_file_failing_during_a_profile_switch_is_not_left_from_the_old_model(
+    tmp_path: Path,
+):
+    corpus = tmp_path / "corpus"
+    _write_corpus(corpus)
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus, embedding_profile="A"), MockEmbeddings(dim=64))
+
+    class FailsOnB(MockEmbeddings):
+        async def embed(self, texts):
+            if any("b.md" in text for text in texts):
+                raise RuntimeError("embedding service error")
+            return await super().embed(texts)
+
+    kb_b = _kb(corpus, embedding_profile="B")
+    result = await rebuild(conn, kb_b, FailsOnB(dim=32))
+    assert len(result.skipped_files) == 1
+    assert kb_index.embedding_sizes(conn) == {32}
+    assert str(corpus / "b.md") not in kb_index.indexed_source_mtimes(conn)
+
+    retry = await update(conn, kb_b, MockEmbeddings(dim=32))
+    assert retry.added_files == [str(corpus / "b.md")]
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_changed_chunk_settings_reindex_on_update(tmp_path: Path):
+    corpus = tmp_path / "corpus"
+    _write_corpus(corpus)
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus), MockEmbeddings())
+
+    unchanged = await update(conn, _kb(corpus), MockEmbeddings())
+    assert unchanged.index_cleared is False and unchanged.added_files == []
+
+    result = await update(conn, _kb(corpus, chunk_size=500), MockEmbeddings())
+    assert result.index_cleared is True
+    assert len(result.added_files) == 3
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_an_index_from_before_fingerprints_is_kept_when_its_profile_matches(
+    tmp_path: Path,
+):
+    corpus = tmp_path / "corpus"
+    _write_corpus(corpus)
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus), MockEmbeddings())
+    conn.execute("DELETE FROM meta WHERE key = 'build_fingerprint'")
+    conn.commit()
+
+    result = await update(conn, _kb(corpus), MockEmbeddings())
+    assert result.index_cleared is False
+    assert result.added_files == [] and result.updated_files == []
+    assert kb_index.build_fingerprint(conn) is not None
+    conn.close()
+
+
+# --- pruning sources that are no longer configured -------------------------
+
+
+@pytest.mark.asyncio
+async def test_narrowing_the_sources_to_one_file_removes_the_others_text(tmp_path: Path):
+    from aida.knowledge.rag.retrieval import retrieve
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "kept.md").write_text("# Kept\n\nbeamline alignment notes")
+    (corpus / "excluded.md").write_text("# Excluded\n\nconfidential proposal draft")
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus), MockEmbeddings())
+
+    result = await rebuild(conn, _kb(corpus / "kept.md"), MockEmbeddings())
+    assert result.removed_files == [str(corpus / "excluded.md")]
+    assert result.unverified_files == []
+    passages = await retrieve(
+        conn,
+        "confidential proposal draft",
+        embeddings_provider=MockEmbeddings(),
+        embedding_profile_name="mock",
+        top_k=10,
+        score_threshold=-1.0,  # every stored chunk, however unrelated
+    )
+    assert [p.source_path for p in passages] == [str(corpus / "kept.md")]
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_removing_one_of_two_folders_removes_its_files(tmp_path: Path):
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "a.md").write_text("# A\n\nstays")
+    second = tmp_path / "second"
+    second.mkdir()
+    (second / "b.md").write_text("# B\n\ngoes")
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(first, source_folders=[str(first), str(second)]), MockEmbeddings())
+
+    result = await update(conn, _kb(first), MockEmbeddings())
+    assert result.removed_files == [str(second / "b.md")]
+    assert list(kb_index.indexed_source_mtimes(conn)) == [str(first / "a.md")]
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_a_still_configured_offline_folder_keeps_its_files(tmp_path: Path):
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "a.md").write_text("# A\n\nhere")
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    (drive / "b.md").write_text("# B\n\non the drive")
+    kb = _kb(first, source_folders=[str(first), str(drive)])
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, kb, MockEmbeddings())
+
+    drive.rename(tmp_path / "drive-unplugged")
+    result = await rebuild(conn, kb, MockEmbeddings())
+    assert result.removed_files == []
+    assert result.unverified_files == [str(drive / "b.md")]
+    assert len(kb_index.indexed_source_mtimes(conn)) == 2
+    conn.close()
+
+
+# --- a subfolder that cannot be listed -------------------------------------
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="chmod 000 does not block listing on Windows or for root",
+)
+@pytest.mark.asyncio
+async def test_an_unreadable_subfolder_keeps_its_files_and_is_reported(tmp_path: Path):
+    corpus = tmp_path / "corpus"
+    sub = corpus / "sub"
+    sub.mkdir(parents=True)
+    (corpus / "top.md").write_text("# Top\n\ntop")
+    gone = corpus / "gone.md"
+    gone.write_text("# Gone\n\ndeleted later")
+    (sub / "nested.md").write_text("# Nested\n\nnested")
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus), MockEmbeddings())
+
+    gone.unlink()
+    os.chmod(sub, 0o000)
+    try:
+        result = await update(conn, _kb(corpus), MockEmbeddings())
+    finally:
+        os.chmod(sub, 0o755)
+    assert result.removed_files == [str(gone)]
+    assert result.unverified_files == [str(sub / "nested.md")]
+    assert result.unreadable_folders == [str(sub)]
+    assert str(sub / "nested.md") in kb_index.indexed_source_mtimes(conn)
+    conn.close()
+
+
+def test_walking_a_folder_reports_a_subfolder_it_could_not_list(tmp_path: Path, monkeypatch):
+    from aida.knowledge.rag import ingest
+
+    (tmp_path / "a.md").write_text("a")
+    blocked = tmp_path / "blocked"
+
+    def fake_walk(root, onerror=None):
+        onerror(PermissionError(13, "Permission denied", str(blocked)))
+        yield str(root), ["blocked"], ["a.md"]
+
+    monkeypatch.setattr(ingest.os, "walk", fake_walk)
+    files, unreadable = ingest._walk_folder(tmp_path)
+    assert files == [tmp_path / "a.md"]
+    assert unreadable == [blocked]
+
+
+# --- a file edited while it is being embedded ------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_file_edited_during_embedding_is_indexed_again_on_update(tmp_path: Path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    note = corpus / "note.md"
+    note.write_text("# Note\n\nold instructions")
+
+    class EditsWhileEmbedding(MockEmbeddings):
+        async def embed(self, texts):
+            note.write_text("# Note\n\nnew instructions")
+            os.utime(note, (time.time() + 10, time.time() + 10))
+            return await super().embed(texts)
+
+    conn = kb_index.connect(tmp_path / "kb.db")
+    await rebuild(conn, _kb(corpus), EditsWhileEmbedding())
+
+    result = await update(conn, _kb(corpus), MockEmbeddings())
+    assert result.updated_files == [str(note)]
+    texts = [chunk.text for chunk in kb_index.all_chunks(conn)]
+    assert any("new instructions" in text for text in texts)
+    conn.close()

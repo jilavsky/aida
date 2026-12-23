@@ -49,6 +49,10 @@ class MockEmbeddings(EmbeddingsProvider):
         self.dim = dim
         self.calls: list[list[str]] = []
 
+    @property
+    def model_identity(self) -> str:
+        return f"mock-hash-{self.dim}"
+
     async def embed(self, texts: list[str]) -> list[list[float]]:
         self.calls.append(list(texts))
         return [hash_embed(text, self.dim) for text in texts]

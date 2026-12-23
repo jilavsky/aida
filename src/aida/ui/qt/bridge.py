@@ -19,6 +19,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,13 @@ from aida.providers.profiles import (
 from aida.ui.qt._qt import QObject, QThread, Signal
 
 logger = get_logger("ui.bridge")
+
+#: Knowledge bases with a build in this process, and the bridge running it,
+#: from the request until the build has finished unwinding (a cancelled one
+#: too): one build per knowledge base, also across a New Chat, whose retired
+#: bridge keeps running a build it started.
+_KB_BUILDS: dict[str, ChatBridge] = {}
+_KB_BUILDS_LOCK = threading.Lock()
 
 _STARTUP_ERRORS = (
     UnknownProfileError,
@@ -237,8 +245,10 @@ class ChatBridge(QObject):
         # Subprocess of the script run_script is running, for
         # cancel_script_run; None when nothing is running.
         self._running_script_proc: asyncio.subprocess.Process | None = None
-        # Knowledge base builds in flight, by name, for cancel_knowledge_build.
-        self._kb_builds: dict[str, concurrent.futures.Future] = {}
+        # Loop thread only: the task running each of this bridge's knowledge
+        # base builds, and builds cancelled before their task started.
+        self._kb_tasks: dict[str, asyncio.Task] = {}
+        self._kb_cancelled_before_start: set[str] = set()
         self._closing = False
         self._closed = False
 
@@ -796,52 +806,112 @@ class ChatBridge(QObject):
 
     def rebuild_knowledge_base(
         self, kb: KnowledgeBaseConfig, embedding_profile: EmbeddingProfile
-    ) -> None:
+    ) -> bool:
         """Full re-ingest of ``kb``: every file re-chunked and re-embedded.
-        Takes configs rather than names so the bridge holds no ``Settings``."""
-        self._start_kb_build(kb, embedding_profile, rebuild=True)
+        Takes configs rather than names so the bridge holds no ``Settings``.
+        Returns False, starting nothing, while a build of ``kb`` runs."""
+        return self._start_kb_build(kb, embedding_profile, rebuild=True)
 
     def update_knowledge_base(
         self, kb: KnowledgeBaseConfig, embedding_profile: EmbeddingProfile
-    ) -> None:
+    ) -> bool:
         """Incremental re-ingest of ``kb``: only files changed since the
-        last build/update are re-embedded."""
-        self._start_kb_build(kb, embedding_profile, rebuild=False)
+        last build/update are re-embedded. Returns False, starting nothing,
+        while a build of ``kb`` runs."""
+        return self._start_kb_build(kb, embedding_profile, rebuild=False)
+
+    @staticmethod
+    def knowledge_build_running(name: str) -> bool:
+        """Whether a build of ``name`` was started, on any bridge of this
+        process, and has not yet finished unwinding."""
+        with _KB_BUILDS_LOCK:
+            return name in _KB_BUILDS
 
     def _start_kb_build(
         self, kb: KnowledgeBaseConfig, embedding_profile: EmbeddingProfile, *, rebuild: bool
-    ) -> None:
-        future = asyncio.run_coroutine_threadsafe(
-            self._run_kb_ingest(kb, embedding_profile, rebuild=rebuild), self._loop_thread.loop
+    ) -> bool:
+        with _KB_BUILDS_LOCK:
+            if kb.name in _KB_BUILDS:
+                return False
+            _KB_BUILDS[kb.name] = self
+        asyncio.run_coroutine_threadsafe(
+            self._run_tracked_kb_ingest(kb, embedding_profile, rebuild=rebuild),
+            self._loop_thread.loop,
         )
-        self._kb_builds[kb.name] = future
-        future.add_done_callback(
-            lambda done, name=kb.name: (
-                self._kb_builds.pop(name, None) if self._kb_builds.get(name) is done else None
-            )
-        )
-
-    def cancel_knowledge_build(self, name: str) -> bool:
-        """Stop the build of ``name`` after the file it is on; files already
-        indexed stay indexed (``kb_ingest_cancelled`` reports how far it
-        got). Returns False when no build of ``name`` is running."""
-        future = self._kb_builds.get(name)
-        if future is None or future.done():
-            return False
-        future.cancel()
         return True
 
-    async def _run_kb_ingest(
+    def cancel_knowledge_build(self, name: str) -> bool:
+        """Stop the build of ``name``. The file being embedded is abandoned;
+        files already indexed stay indexed (``kb_ingest_cancelled`` reports
+        how far it got). Returns False when no build of ``name`` is
+        running. A new build of ``name`` can start once the cancelled one
+        has reported. Works on whichever bridge started the build (one
+        retired by New Chat keeps running it)."""
+        with _KB_BUILDS_LOCK:
+            owner = _KB_BUILDS.get(name)
+        if owner is None:
+            return False
+        owner._loop_thread.loop.call_soon_threadsafe(owner._cancel_kb_task, name)
+        return True
+
+    def _cancel_kb_task(self, name: str) -> None:
+        """Loop thread: cancel the build's task, or, when its task has not
+        started yet, have it stop as soon as it does."""
+        task = self._kb_tasks.get(name)
+        if task is not None:
+            task.cancel()
+            return
+        with _KB_BUILDS_LOCK:
+            pending = _KB_BUILDS.get(name) is self
+        if pending:
+            self._kb_cancelled_before_start.add(name)
+
+    async def _run_tracked_kb_ingest(
         self, kb: KnowledgeBaseConfig, embedding_profile: EmbeddingProfile, *, rebuild: bool
     ) -> None:
+        """Run one build and report its outcome only after it has left the
+        registry, so a window reacting to the report can start the next."""
+        self._kb_tasks[kb.name] = asyncio.current_task()
+        progress = [0, 0]
+        report: Callable[[], None] | None = None
+        try:
+            if kb.name in self._kb_cancelled_before_start:
+                self._kb_cancelled_before_start.discard(kb.name)
+                report = lambda: self.kb_ingest_cancelled.emit(kb.name, 0, 0)  # noqa: E731
+                return
+            report = await self._run_kb_ingest(
+                kb, embedding_profile, rebuild=rebuild, progress=progress
+            )
+        except asyncio.CancelledError:
+            # Every file finished so far is committed.
+            report = lambda: self.kb_ingest_cancelled.emit(kb.name, *progress)  # noqa: E731
+            raise
+        finally:
+            self._kb_tasks.pop(kb.name, None)
+            self._kb_cancelled_before_start.discard(kb.name)
+            with _KB_BUILDS_LOCK:
+                if _KB_BUILDS.get(kb.name) is self:
+                    del _KB_BUILDS[kb.name]
+            if report is not None:
+                report()
+
+    async def _run_kb_ingest(
+        self,
+        kb: KnowledgeBaseConfig,
+        embedding_profile: EmbeddingProfile,
+        *,
+        rebuild: bool,
+        progress: list[int],
+    ) -> Callable[[], None]:
+        """Build ``kb``; returns what reports the outcome. ``progress`` is
+        kept at ``[done, total]`` for a cancellation report."""
         try:
             embeddings_provider = build_embeddings_provider(embedding_profile)
         except UnknownProviderKindError as exc:
-            self.kb_ingest_failed.emit(kb.name, str(exc))
-            return
+            error = str(exc)
+            return lambda: self.kb_ingest_failed.emit(kb.name, error)
 
         conn = None
-        progress = [0, 0]
 
         def _on_progress(done: int, total: int) -> None:
             progress[:] = [done, total]
@@ -856,20 +926,18 @@ class ChatBridge(QObject):
                 conn, kb, embeddings_provider, on_progress=_on_progress
             )
         except asyncio.CancelledError:
-            # Cancel button: every file finished so far is committed.
-            self.kb_ingest_cancelled.emit(kb.name, progress[0], progress[1])
             raise
         except Exception as exc:  # noqa: BLE001 - a bad individual file is already handled inside ingest;
             # provider-level failures (auth, network, base_url) must reach
             # the dialog as a message, not crash the loop.
-            self.kb_ingest_failed.emit(kb.name, str(exc))
-            return
+            error = str(exc)
+            return lambda: self.kb_ingest_failed.emit(kb.name, error)
         finally:
             if conn is not None:
                 conn.close()
             await embeddings_provider.aclose()
 
-        self.kb_ingest_finished.emit(kb.name, result)
+        return lambda: self.kb_ingest_finished.emit(kb.name, result)
 
     # --- code editor run/kill ---------------------------------------------------
 

@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
@@ -1931,6 +1931,56 @@ def update_workspace_config(
             mutate(workspace)
         _replace_file_text(path, yaml.safe_dump(cfg.to_dict(), sort_keys=False))
     return cfg
+
+
+def merge_workspace_fields(
+    base: WorkspaceConfig,
+    mine: WorkspaceConfig,
+    theirs: WorkspaceConfig,
+    fields: Iterable[str],
+) -> tuple[dict[str, Any], list[str]]:
+    """Three-way merge of some fields of one workspace.
+
+    ``base`` is the copy both sides started from, ``mine`` holds this
+    side's edits and ``theirs`` what was saved elsewhere since. A field
+    edited on one side only takes that side's value. A list edited on both
+    sides keeps ``theirs`` with my additions and removals applied, so two
+    windows that each add or remove a different allowed command keep both
+    changes. Any other field edited to different values on both sides is a
+    conflict: the merged values hold ``theirs`` for it and its name is
+    returned, for the caller to ask about.
+
+    Args:
+        base: The workspace as both sides last saw it saved.
+        mine: This side's copy, with its unsaved edits.
+        theirs: The workspace as saved now.
+        fields: The ``WorkspaceConfig`` field names to merge.
+
+    Returns:
+        ``({field: merged value}, [names of conflicting fields])``; the
+        values are fresh copies.
+    """
+    merged: dict[str, Any] = {}
+    conflicts: list[str] = []
+    for field_name in fields:
+        base_value = getattr(base, field_name)
+        my_value = getattr(mine, field_name)
+        their_value = getattr(theirs, field_name)
+        if my_value in (base_value, their_value):
+            value = their_value
+        elif their_value == base_value:
+            value = my_value
+        elif isinstance(my_value, list) and isinstance(their_value, list):
+            base_items = base_value if isinstance(base_value, list) else []
+            removed = [item for item in base_items if item not in my_value]
+            added = [item for item in my_value if item not in base_items]
+            value = [item for item in their_value if item not in removed]
+            value += [item for item in added if item not in value]
+        else:
+            value = their_value
+            conflicts.append(field_name)
+        merged[field_name] = copy.deepcopy(value)
+    return merged, conflicts
 
 
 def load_mcp_config(base_dir: Path | None = None) -> McpConfig:

@@ -5185,35 +5185,194 @@ def test_workspace_editor_changes_survive_the_next_note(
         window.close()
 
 
+def _editor_saving(**fields):
+    """A WorkspaceManagementDialog.exec that saves ``fields`` into use-ws."""
+    import dataclasses
+
+    from aida.workspace.workspaces import save_workspace
+
+    def fake_exec(dialog):
+        if fields:
+            edited = dataclasses.replace(dialog._settings.workspaces.workspaces["use-ws"], **fields)
+            save_workspace(dialog._settings, edited)
+        return 1
+
+    return fake_exec
+
+
+def _no_question(box):
+    raise AssertionError(f"unexpected question: {box.text()}")
+
+
 def test_workspace_editor_conflict_asks_which_changes_to_keep(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
 ):
-    import dataclasses
-
     from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
-    from aida.workspace.workspaces import save_workspace
 
     window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
 
-    def fake_exec(dialog):
-        edited = dataclasses.replace(
-            dialog._settings.workspaces.workspaces["use-ws"], source_folders=["/tmp/editor"]
-        )
-        save_workspace(dialog._settings, edited)
-        return 1
-
     def keep_mine(box):
+        assert "target folder" in box.text()
         next(b for b in box.buttons() if b.text() == "Keep My Changes").click()
         return 0
 
-    monkeypatch.setattr(WorkspaceManagementDialog, "exec", fake_exec)
+    monkeypatch.setattr(
+        WorkspaceManagementDialog, "exec", _editor_saving(target_folder="/tmp/editor")
+    )
     monkeypatch.setattr(QMessageBox, "exec", keep_mine)
+    try:
+        window._on_target_folder_changed("/tmp/mine")
+        window.open_workspace_management_dialog()
+        assert window.folder_display.target_folder == "/tmp/mine"
+        assert window.folder_display.has_unsaved_changes is True
+        assert get_workspace(load_settings(), "use-ws").target_folder == "/tmp/editor"
+    finally:
+        window.close()
+
+
+def test_closing_the_workspace_editor_unchanged_keeps_panel_edits_without_asking(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    monkeypatch.setattr(WorkspaceManagementDialog, "exec", _editor_saving())
+    monkeypatch.setattr(QMessageBox, "exec", _no_question)
     try:
         window._on_source_folders_changed(["/tmp/mine"])
         window.open_workspace_management_dialog()
         assert window.folder_display.source_folders == ["/tmp/mine"]
         assert window.folder_display.has_unsaved_changes is True
-        assert get_workspace(load_settings(), "use-ws").source_folders == ["/tmp/editor"]
+    finally:
+        window.close()
+
+
+def test_workspace_editor_and_panel_edits_to_different_fields_are_both_kept(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    monkeypatch.setattr(
+        WorkspaceManagementDialog,
+        "exec",
+        _editor_saving(python_interpreter="/opt/editor/bin/python", source_folders=["/tmp/ed"]),
+    )
+    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    try:
+        window._on_source_folders_changed(["/tmp/mine"])
+        window.open_workspace_management_dialog()
+        # Both sides' additions to the folder list are kept.
+        assert window.folder_display.source_folders == ["/tmp/ed", "/tmp/mine"]
+        assert window.security_panel.python_interpreter == "/opt/editor/bin/python"
+        assert window.folder_display.has_unsaved_changes is True
+    finally:
+        window.close()
+
+
+def test_save_to_workspace_keeps_permissions_revoked_in_another_window(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Saving a folder change from a window loaded with relaxed mode and
+    scripts on used to write those back over a later save that turned
+    them off."""
+    import dataclasses
+
+    from aida.config.settings import load_workspaces_config, save_workspaces_config
+
+    window = _saved_workspace_window(
+        qapp, loop_thread, monkeypatch, safety="relaxed", scripting_enabled=True
+    )
+    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    try:
+        session = window.bridge.session
+        on_disk = load_workspaces_config()
+        on_disk.workspaces["use-ws"] = dataclasses.replace(
+            on_disk.workspaces["use-ws"], safety="confirm", scripting_enabled=False
+        )
+        save_workspaces_config(on_disk)
+
+        window._on_target_folder_changed("/tmp/new-target")
+        window._on_save_folders_to_workspace()
+        assert "took in changes saved elsewhere" in window.statusBar().currentMessage()
+
+        saved = get_workspace(load_settings(), "use-ws")
+        assert (saved.safety, saved.scripting_enabled) == ("confirm", False)
+        assert saved.target_folder == "/tmp/new-target"
+        # This window now shows, and its chat runs with, what is saved.
+        assert window.security_panel.safety_mode == "confirm"
+        assert pump_until(qapp, lambda: session.guard.mode == "confirm")
+        assert window.folder_display.has_unsaved_changes is False
+        assert "Save to Workspace" not in window.statusBar().currentMessage()
+    finally:
+        window.close()
+
+
+def test_save_to_workspace_merges_allowed_commands_removed_and_added_elsewhere(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    import dataclasses
+
+    from aida.config.settings import load_workspaces_config, save_workspaces_config
+
+    window = _saved_workspace_window(
+        qapp, loop_thread, monkeypatch, command_allowlist=["ls", "rm *"]
+    )
+    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    try:
+        on_disk = load_workspaces_config()
+        on_disk.workspaces["use-ws"] = dataclasses.replace(
+            on_disk.workspaces["use-ws"],
+            command_allowlist=["ls"],  # "rm *" removed elsewhere
+        )
+        save_workspaces_config(on_disk)
+
+        window.security_panel.add_command("make")
+        window._on_save_folders_to_workspace()
+        assert get_workspace(load_settings(), "use-ws").command_allowlist == ["ls", "make"]
+        assert window.security_panel.command_allowlist == ["ls", "make"]
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize("answer", ["Keep the Saved", "Cancel"])
+def test_save_to_workspace_asks_about_a_setting_changed_in_both_places(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, answer
+):
+    import dataclasses
+
+    from aida.config.settings import load_workspaces_config, save_workspaces_config
+
+    window = _saved_workspace_window(qapp, loop_thread, monkeypatch)
+    asked: list[str] = []
+
+    def choose(box):
+        asked.append(box.text())
+        next(b for b in box.buttons() if b.text() == answer).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", choose)
+    try:
+        on_disk = load_workspaces_config()
+        on_disk.workspaces["use-ws"] = dataclasses.replace(
+            on_disk.workspaces["use-ws"], python_interpreter="/opt/theirs/bin/python"
+        )
+        save_workspaces_config(on_disk)
+
+        window.security_panel._interpreter_edit.setText("/opt/mine/bin/python")
+        window._on_target_folder_changed("/tmp/new-target")
+        window._on_save_folders_to_workspace()
+
+        assert len(asked) == 1 and "Python interpreter" in asked[0]
+        saved = get_workspace(load_settings(), "use-ws")
+        assert saved.python_interpreter == "/opt/theirs/bin/python"
+        if answer == "Cancel":
+            assert saved.target_folder == "/tmp"
+            assert window.folder_display.has_unsaved_changes is True
+        else:
+            assert saved.target_folder == "/tmp/new-target"
+            assert window.security_panel.python_interpreter == "/opt/theirs/bin/python"
+            assert window.folder_display.has_unsaved_changes is False
     finally:
         window.close()
 

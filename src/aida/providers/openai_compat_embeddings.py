@@ -30,6 +30,10 @@ class OpenAICompatEmbeddings(EmbeddingsProvider):
         # ignore it" reasoning as OpenAICompatProvider.
         self._client = AsyncOpenAI(base_url=base_url, api_key=api_key or "not-needed")
 
+    @property
+    def model_identity(self) -> str:
+        return self.model
+
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []

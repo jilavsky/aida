@@ -102,7 +102,8 @@ def due_since(
     last fire (or it has never fired — an interval schedule with no fire
     history yet fires on the very next check, since there is no creation
     timestamp to measure "one interval" from, and so reports ``now`` as its
-    due-since: nothing is overdue on a first run). A backward clock jump
+    due-since; ``aida.core.scheduler_runtime`` remembers the first such
+    ``now`` itself, for the deferral cap). A backward clock jump
     (``now`` ends up before ``last_fired_at``) naturally computes as *not*
     due on both branches — no special-casing needed, since neither
     comparison can be satisfied by a ``last_fired_at`` that looks like it's

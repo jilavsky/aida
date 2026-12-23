@@ -139,6 +139,7 @@ async def run_due_schedules(
     on_run_finished: OnRunFinished | None = None,
     should_defer: DeferCheck | None = None,
     on_run_deferred: OnRunDeferred | None = None,
+    first_due: dict[str, datetime] | None = None,
 ) -> list[str]:
     """One polling tick. Reloads ``settings`` fresh via ``load_settings()``
     when not given explicitly — a GUI edit or hand-edit of ``schedules.yaml``
@@ -153,6 +154,12 @@ async def run_due_schedules(
     the first opportunity. That falls out of the existing design — there is
     no "pending" state to persist anywhere — and it is also why the
     deferral cap can be measured statelessly, as ``now - due_since``.
+
+    The one exception is an ``every`` schedule that has never run:
+    ``due_since`` has no earlier time to report for it than ``now``.
+    ``first_due``, kept by the caller between ticks, records when each such
+    schedule was first found due, so the cap counts from then. It is held
+    in memory only; after a restart the wait counts from the first tick.
     """
     now = now or datetime.now()
     ran: list[str] = []
@@ -175,6 +182,11 @@ async def run_due_schedules(
                 last_run = run_store.last_run(name)
                 last_fired_at = datetime.fromisoformat(last_run.fired_at) if last_run else None
                 due_at = due_since(parsed, last_fired_at=last_fired_at, now=now)
+                if first_due is not None:
+                    if due_at is None or last_fired_at is not None or parsed.every is None:
+                        first_due.pop(name, None)
+                    else:
+                        due_at = first_due.setdefault(name, due_at)
                 if due_at is None:
                     continue
 
@@ -196,6 +208,8 @@ async def run_due_schedules(
                     )
 
                 ran.append(name)
+                if first_due is not None:
+                    first_due.pop(name, None)
                 if on_run_started is not None:
                     on_run_started(name)
                 await _fire(
@@ -400,6 +414,9 @@ async def scheduler_loop(
     so a frontend can show a "scheduler problem" indicator that clears
     itself."""
     health_error = ""
+    # When each never-run interval schedule was first found due, so the
+    # deferral cap counts from then (see run_due_schedules).
+    first_due: dict[str, datetime] = {}
 
     def _set_health(error: str) -> None:
         nonlocal health_error
@@ -416,6 +433,7 @@ async def scheduler_loop(
                 on_run_finished=on_run_finished,
                 should_defer=should_defer,
                 on_run_deferred=deferred.__setitem__,
+                first_due=first_due,
             )
         except Exception as exc:  # noqa: BLE001 - a failed poll must not end the loop
             # E.g. a syntax error saved into a config file while the GUI is

@@ -129,6 +129,22 @@ Two ways to (re-)index a knowledge base, both in the CLI and the GUI:
   what's indexed, so unchanged files aren't re-embedded; new/changed files
   are (re-)ingested and files no longer found are pruned.
 
+A file is removed from the index when it was deleted from a source that
+could be read, or when it is no longer under any of the knowledge base's
+sources (you removed a folder, or narrowed a folder to one file). A file
+under a source that cannot be reached now (an unplugged drive, a dropped
+network share) is kept, so the index still works offline, and reported as
+not re-checked. The same holds for a subfolder AIDA may not list: its
+files are kept, and the folder is named in a warning, since new files in
+it cannot be found until you fix its permissions.
+
+The index never mixes two embedding models. When the embedding profile,
+the profile's model, the chunk size or the chunk overlap has changed since
+the index was built, the next Update or Rebuild clears it first and says
+so, then indexes every file again. If that pass is cancelled or a file
+fails, the index holds only what the new settings built, and **Update**
+finishes the rest.
+
 Both report the same counts — files added, updated, removed, and skipped
 (unreadable files, recorded rather than aborting the whole pass), plus the
 total chunk count written that pass. Both also flag any configured source
@@ -176,9 +192,11 @@ and changed files and drops deleted ones; **Rebuild** re-indexes every file
 from scratch, and asks first, since with a remote embedding profile it sends
 every file again. One build runs at a time. While it runs, the section
 counts the files ("Updating usaxs-notes… 12 of 340 files"; an Update counts
-only new and changed files) and offers **Cancel**, which stops after the
-current file: the files already indexed stay indexed, and the next
-**Update** carries on from there. The result (files added, updated,
+only new and changed files) and offers **Cancel**, which stops at once:
+the file being embedded is not kept, the files already indexed stay
+indexed, and the next **Update** carries on from there. A knowledge base
+already being built, from this section or from **Knowledge Bases…**, is
+not started a second time; the status line says so. The result (files added, updated,
 removed) is shown when it finishes. **Knowledge Bases…** opens the full
 dialog, which shows the same count.
 

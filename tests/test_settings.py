@@ -1314,6 +1314,66 @@ def test_update_workspace_config_missing_workspace(aida_home: Path):
     assert (saved.notes, saved.system_prompt) == ("x", "p")
 
 
+_PANEL = (
+    "source_folders",
+    "target_folder",
+    "safety",
+    "scripting_enabled",
+    "command_allowlist",
+    "python_interpreter",
+)
+
+
+def _ws(**fields):
+    from aida.config.settings import WorkspaceConfig
+
+    return WorkspaceConfig(name="w", **fields)
+
+
+def test_merge_workspace_fields_takes_each_sides_own_edits():
+    from aida.config.settings import merge_workspace_fields
+
+    base = _ws(safety="relaxed", scripting_enabled=True, target_folder="/t")
+    mine = _ws(safety="relaxed", scripting_enabled=True, target_folder="/new-target")
+    theirs = _ws(safety="confirm", scripting_enabled=False, target_folder="/t")
+    merged, conflicts = merge_workspace_fields(base, mine, theirs, _PANEL)
+    assert conflicts == []
+    assert (merged["safety"], merged["scripting_enabled"], merged["target_folder"]) == (
+        "confirm",
+        False,
+        "/new-target",
+    )
+
+
+@pytest.mark.parametrize("first_saved", ["a", "b"])
+def test_merge_workspace_fields_keeps_both_windows_allowed_command_edits(first_saved):
+    """Window a removes ``rm *`` and adds ``make``; window b adds ``git *``.
+    Whichever saves first, both edits end up saved."""
+    from aida.config.settings import merge_workspace_fields
+
+    base = _ws(command_allowlist=["ls", "rm *"])
+    edits = {
+        "a": _ws(command_allowlist=["ls", "make"]),
+        "b": _ws(command_allowlist=["ls", "rm *", "git *"]),
+    }
+    second = "b" if first_saved == "a" else "a"
+    saved = edits[first_saved]  # the first save finds nothing changed since
+    merged, conflicts = merge_workspace_fields(base, edits[second], saved, _PANEL)
+    assert conflicts == []
+    assert sorted(merged["command_allowlist"]) == ["git *", "ls", "make"]
+
+
+def test_merge_workspace_fields_reports_a_value_set_differently_on_both_sides():
+    from aida.config.settings import merge_workspace_fields
+
+    base = _ws(python_interpreter=None)
+    merged, conflicts = merge_workspace_fields(
+        base, _ws(python_interpreter="/mine"), _ws(python_interpreter="/theirs"), _PANEL
+    )
+    assert conflicts == ["python_interpreter"]
+    assert merged["python_interpreter"] == "/theirs"
+
+
 def test_a_new_install_starts_with_some_sections_collapsed(aida_home: Path):
     assert load_settings().app.collapsed_panels == ["Security", "Skills", "Workspace Notes"]
 

@@ -312,6 +312,48 @@ def test_rebuild_ingests_the_corpus_and_updates_the_list(
         bridge.shutdown()
 
 
+def test_a_second_click_while_a_build_runs_starts_no_second_build(
+    qapp, loop_thread, aida_home: Path, records_home: Path, tmp_path: Path, monkeypatch
+):
+    import asyncio
+
+    import aida.ui.qt.bridge as bridge_module
+    from aida.knowledge.rag.ingest import IngestResult
+
+    starts: list[str] = []
+
+    async def slow_rebuild(*_args, **_kwargs):
+        starts.append("rebuild")
+        await asyncio.sleep(0.3)
+        return IngestResult()
+
+    monkeypatch.setattr(bridge_module, "ingest_rebuild", slow_rebuild)
+    monkeypatch.setattr(
+        "aida.ui.qt.bridge.build_embeddings_provider", lambda profile: MockEmbeddings()
+    )
+    settings = _settings_with_embedding_profile()
+    settings.knowledge = KnowledgeConfig(
+        knowledge_bases={
+            "usaxs-docs": KnowledgeBaseConfig(
+                name="usaxs-docs",
+                source_folders=[str(_make_corpus(tmp_path))],
+                embedding_profile="embed-profile",
+            )
+        }
+    )
+    bridge = _make_bridge(qapp, loop_thread, settings, monkeypatch)
+    dialog = KnowledgeManagementDialog(settings, bridge)
+    try:
+        dialog._kb_list.setCurrentRow(0)
+        dialog._on_rebuild()
+        dialog._on_rebuild()
+        assert "already being built" in dialog._status_label.text()
+        assert pump_until(qapp, lambda: "added 0" in dialog._status_label.text(), timeout=5.0)
+        assert starts == ["rebuild"]
+    finally:
+        bridge.shutdown()
+
+
 def test_rebuild_with_unbuildable_embedding_profile_reports_failure(
     qapp, loop_thread, aida_home: Path, records_home: Path, tmp_path: Path, monkeypatch
 ):

@@ -352,7 +352,9 @@ By default, a due job waits until:
 None of that is a new "pending" state — a held-back job simply isn't
 marked as having fired, so it stays due and is retried on the very next
 tick. If you're still busy an hour later (configurable — see **Settings**),
-the softer two conditions are waived and it runs anyway; a turn that is
+the softer two conditions are waived and it runs anyway (for an `every`
+schedule that has never run, the hour counts from when this AIDA first
+found it due); a turn that is
 *actually streaming* is never interrupted, at any wait time. An explicit
 **Run Now** from the Schedules dialog always fires immediately, deferral
 skipped entirely — it's you asking for it now.

@@ -123,6 +123,25 @@ def ingest_warnings(name: str, result: IngestResult) -> list[tuple[str, str]]:
                 "from them:\n\n" + "\n".join(result.missing_folders),
             )
         )
+    if result.unreadable_folders:
+        warnings.append(
+            (
+                "Some Folders Could Not Be Read",
+                f"{name}: AIDA may not list these folders (check their permissions). Files "
+                "already indexed from them were kept; new files in them were not found:\n\n"
+                + "\n".join(result.unreadable_folders[:20])
+                + ("\n…" if len(result.unreadable_folders) > 20 else ""),
+            )
+        )
+    if result.index_cleared:
+        warnings.append(
+            (
+                "Knowledge Base Index Cleared",
+                f"{name}: the index had been built with a different embedding profile, model "
+                "or chunk settings, so it was cleared and rebuilt from the files that could be "
+                "read. If this pass was cancelled or skipped files, run Update to finish it.",
+            )
+        )
     return warnings
 
 
@@ -474,12 +493,18 @@ class KnowledgeManagementDialog(QDialog):
         if problem is not None:
             QMessageBox.warning(self, *problem)
             return
+        start = (
+            self._bridge.rebuild_knowledge_base if rebuild else self._bridge.update_knowledge_base
+        )
+        # The bridge refuses a second build of one knowledge base (a double
+        # click, or one started from the main window's panel).
+        if start(kb, profile) is False:
+            self._status_label.setText(
+                f"{kb.name!r} is already being built — wait for it to finish"
+            )
+            return
         self._busy_text = f"{'Rebuilding' if rebuild else 'Updating'} {kb.name!r}…"
         self._status_label.setText(self._busy_text)
-        if rebuild:
-            self._bridge.rebuild_knowledge_base(kb, profile)
-        else:
-            self._bridge.update_knowledge_base(kb, profile)
 
     def _on_rebuild(self) -> None:
         self._run_ingest(rebuild=True)

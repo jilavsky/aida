@@ -150,8 +150,13 @@ tool call, and the agent is told about each change.
 
 Saving is about *future* chats: nothing is written to `workspaces.yaml`
 until you click **Save to Workspace**, in either section; the two save
-together, and they write only the Folders and Security settings. A new
-chat starts from the saved workspace. **New Chat** and switching workspace
+together, and they write only the Folders and Security settings you
+changed in this window. A setting saved meanwhile from another AIDA window
+or **Configure → Workspaces…** is kept, and the sections and the running
+chat take it in (the status bar says which); edits to the folder list or
+the allowed commands on both sides are combined. Only a setting changed to
+different values in both places is asked about: **Save Mine**, **Keep the
+Saved** or **Cancel**. A new chat starts from the saved workspace. **New Chat** and switching workspace
 say so when there are unsaved changes, which are then discarded; so is
 closing the app. The one exception is **Always Allow…** on a command's
 confirmation dialog, which saves that one pattern at once (see
@@ -162,8 +167,10 @@ workspace: notes and quick tasks as you change them, skills with their
 **Save to Workspace**. None of them saves an unsaved Folders or Security
 change along the way. A change you make to the active workspace in
 **Configure → Workspaces…** shows in the Folders and Security sections
-when the dialog closes and applies to the running chat; if those sections
-had unsaved changes to the same settings, AIDA asks which to keep.
+when the dialog closes and applies to the running chat, next to any
+unsaved changes the sections hold to other settings. AIDA asks which to
+keep only when the dialog and the sections set the same setting
+differently.
 
 One limit: MCP servers that were started with folder paths of their own
 (`--output-dir`-style arguments) keep the paths they were launched with

@@ -600,3 +600,105 @@ def test_export_conversation_with_no_session_emits_failed(qapp, loop_thread):
     bridge.export_conversation("/tmp/somewhere", "full")
 
     assert failed == ["No conversation open yet."]
+
+
+# --- knowledge base builds: one per knowledge base -------------------------
+
+
+def _kb_and_profile():
+    from aida.config.settings import EmbeddingProfile, KnowledgeBaseConfig
+
+    return (
+        KnowledgeBaseConfig(name="notes", source_folders=["/tmp"], embedding_profile="emb"),
+        EmbeddingProfile(name="emb"),
+    )
+
+
+def _blocking_ingest(monkeypatch, *, unwind_seconds: float = 0.0):
+    """Replace ingest_update with a build that blocks until cancelled and
+    then takes ``unwind_seconds`` to clean up; returns its start count."""
+    import aida.ui.qt.bridge as bridge_module
+    from aida.knowledge.rag.ingest import IngestResult
+
+    state = {"started": 0, "running": 0}
+
+    async def blocking_update(*_args, on_progress=None, **_kwargs):
+        state["started"] += 1
+        state["running"] += 1
+        try:
+            on_progress(0, 2)
+            await asyncio.sleep(30)
+            return IngestResult()
+        finally:
+            await asyncio.sleep(unwind_seconds)  # e.g. closing an HTTP client
+            state["running"] -= 1
+
+    monkeypatch.setattr(bridge_module, "ingest_update", blocking_update)
+    monkeypatch.setattr(bridge_module.kb_index, "connect", lambda _path: None)
+    return state
+
+
+def test_a_second_build_of_the_same_knowledge_base_is_refused(
+    qapp, loop_thread, aida_home: Path, monkeypatch
+):
+    state = _blocking_ingest(monkeypatch)
+    bridge = ChatBridge(loop_thread)
+    other = ChatBridge(loop_thread)  # a New Chat's bridge, or the dialog's
+    cancelled: list[tuple] = []
+    bridge.kb_ingest_cancelled.connect(lambda *a: cancelled.append(a))
+    kb, profile = _kb_and_profile()
+
+    assert bridge.update_knowledge_base(kb, profile) is True
+    assert pump_until(qapp, lambda: state["started"] == 1)
+    assert bridge.update_knowledge_base(kb, profile) is False
+    assert other.rebuild_knowledge_base(kb, profile) is False
+
+    assert other.cancel_knowledge_build("notes") is True  # reaches the owner
+    assert pump_until(qapp, lambda: cancelled == [("notes", 0, 2)], timeout=3)
+    assert state == {"started": 1, "running": 0}
+    assert ChatBridge.knowledge_build_running("notes") is False
+
+
+def test_a_cancelled_build_holds_its_place_until_it_has_unwound(
+    qapp, loop_thread, aida_home: Path, monkeypatch
+):
+    state = _blocking_ingest(monkeypatch, unwind_seconds=0.3)
+    bridge = ChatBridge(loop_thread)
+    cancelled: list[tuple] = []
+    bridge.kb_ingest_cancelled.connect(lambda *a: cancelled.append(a))
+    kb, profile = _kb_and_profile()
+
+    bridge.update_knowledge_base(kb, profile)
+    assert pump_until(qapp, lambda: state["started"] == 1)
+    bridge.cancel_knowledge_build("notes")
+    assert bridge.update_knowledge_base(kb, profile) is False  # still unwinding
+    assert pump_until(qapp, lambda: cancelled, timeout=3)
+    assert state["running"] == 0
+
+    # Once reported, a new build can start; it is a fresh one.
+    assert bridge.update_knowledge_base(kb, profile) is True
+    assert pump_until(qapp, lambda: state["started"] == 2)
+    bridge.cancel_knowledge_build("notes")
+    assert pump_until(qapp, lambda: len(cancelled) == 2, timeout=3)
+
+
+def test_a_build_cancelled_before_it_starts_reports_and_frees_its_place(
+    qapp, loop_thread, aida_home: Path, monkeypatch
+):
+    import time
+
+    state = _blocking_ingest(monkeypatch)
+    bridge = ChatBridge(loop_thread)
+    cancelled: list[tuple] = []
+    bridge.kb_ingest_cancelled.connect(lambda *a: cancelled.append(a))
+    kb, profile = _kb_and_profile()
+
+    # Keep the loop busy so the cancel is queued before the build's task
+    # takes its first step (the loop runs callbacks in order).
+    loop_thread.loop.call_soon_threadsafe(time.sleep, 0.3)
+    bridge.update_knowledge_base(kb, profile)
+    bridge.cancel_knowledge_build("notes")
+
+    assert pump_until(qapp, lambda: cancelled == [("notes", 0, 0)], timeout=3)
+    assert state["started"] == 0
+    assert ChatBridge.knowledge_build_running("notes") is False
