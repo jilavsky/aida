@@ -109,8 +109,12 @@ def list_conversations_older_than(
     (an ISO-8601 timestamp, e.g. from ``datetime.now(UTC).isoformat()`` minus
     an age threshold) — the "optional auto-cleanup age threshold" building
     block. Comparison is a plain string comparison, which is
-    chronologically correct for ISO-8601 timestamps in a consistent format."""
-    return [c for c in store.list_conversations() if c.updated_at < cutoff_iso]
+    chronologically correct for ISO-8601 timestamps in a consistent format.
+
+    Pinned and archived conversations are never returned: a person marked
+    them to keep, and an age sweep must not override that. Deleting one
+    explicitly still works."""
+    return [c for c in store.list_conversations() if c.updated_at < cutoff_iso and not c.kept]
 
 
 def delete_conversation(

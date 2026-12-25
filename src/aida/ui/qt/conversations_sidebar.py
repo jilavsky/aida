@@ -17,6 +17,7 @@ from datetime import datetime
 from aida.persistence.store import ConversationSummary
 from aida.ui.qt._qt import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -24,6 +25,7 @@ from aida.ui.qt._qt import (
     QFontMetrics,
     QGridLayout,
     QInputDialog,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -54,6 +56,17 @@ ALL_USERS_LABEL = "All users"
 TITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 2
 GROUP_HEADER_ROLE = Qt.ItemDataRole.UserRole + 3
+#: True on the row of the conversation open in this window; the delegate
+#: draws a bar at its left edge.
+CURRENT_ROLE = Qt.ItemDataRole.UserRole + 4
+
+#: The group above the date groups, for conversations pinned by hand.
+PINNED_GROUP = "Pinned"
+
+#: The group below everything else, for archived conversations. Shown only
+#: when "Show archived" is ticked or a search is typed, so an archived chat
+#: is out of the way but never unreachable.
+ARCHIVED_GROUP = "Archived"
 
 #: Shown for a conversation whose title is NULL — only reachable now for a
 #: row written before titles existed, since the recorder derives one from
@@ -230,6 +243,8 @@ class _ConversationRowDelegate(QStyledItemDelegate):
     _PADDING_X = 6
     _PADDING_Y = 4
     _HEADER_PADDING_TOP = 8
+    #: Narrower than ``_PADDING_X``, so the bar never touches the text.
+    _CURRENT_BAR_WIDTH = 3
 
     def _fonts(self, option: QStyleOptionViewItem) -> tuple[QFont, QFont]:
         title_font = QFont(option.font)
@@ -287,6 +302,22 @@ class _ConversationRowDelegate(QStyledItemDelegate):
             )
 
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        if index.data(CURRENT_ROLE):
+            # The conversation open in this window. The highlighted-text
+            # colour on a selected row, since the highlight colour itself
+            # would vanish into the selection background there.
+            bar_color = option.palette.color(
+                QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Highlight
+            )
+            painter.fillRect(
+                QRect(
+                    option.rect.left(),
+                    option.rect.top() + 2,
+                    self._CURRENT_BAR_WIDTH,
+                    option.rect.height() - 4,
+                ),
+                bar_color,
+            )
         title_color = option.palette.color(
             QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
         )
@@ -349,6 +380,9 @@ class CleanupDialog(QDialog):
         self._days_spin.setValue(default_days)
         form.addRow("Delete conversations older than (days):", self._days_spin)
         layout.addLayout(form)
+        note = QLabel("Pinned and archived conversations are kept.", self)
+        note.setWordWrap(True)
+        layout.addWidget(note)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self
@@ -393,6 +427,10 @@ class ConversationsSidebar(QWidget):
     #: wrong name selected when a conversation was started. Nothing else
     #: could fix it — rename_user moves *everything* a name owns.
     move_to_user_requested = Signal(list, str)
+    #: (conversation_ids, pinned) — pin to the top of the list, or unpin.
+    pin_requested = Signal(list, bool)
+    #: (conversation_ids, archived) — hide from the main list, or bring back.
+    archive_requested = Signal(list, bool)
     #: The search box's live text, re-emitted verbatim. This widget stays
     #: "dumb about persistence" (see class docstring) — it cannot itself
     #: query ``messages.content`` (``aida.persistence.store.
@@ -420,6 +458,10 @@ class ConversationsSidebar(QWidget):
         #: yet), which must not be confused with "ran and found nothing" (an
         #: empty set, still merged in below and changing nothing).
         self._content_match_ids: set[str] | None = None
+        #: The conversation open in this window (``set_current_conversation``).
+        self._current_id: str | None = None
+        #: Lookup for the pin/archive state of the selected rows.
+        self._summaries_by_id: dict[str, ConversationSummary] = {}
 
         layout = QVBoxLayout(self)
         # Everything below is built to *shrink*: the column's width is the
@@ -479,6 +521,20 @@ class ConversationsSidebar(QWidget):
         self._list.setItemDelegate(self._row_delegate)
         layout.addWidget(self._list)
 
+        # Hidden while nothing under the current user filter is archived.
+        # Ignored horizontally so its text cannot widen the column's floor.
+        self._show_archived = QCheckBox("Show archived", self)
+        self._show_archived.setToolTip(
+            "Archived conversations are listed under Archived at the bottom. "
+            "A search always includes them."
+        )
+        self._show_archived.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._show_archived.toggled.connect(
+            lambda _checked: self._apply_filter(self._search_edit.text())
+        )
+        self._show_archived.setVisible(False)
+        layout.addWidget(self._show_archived)
+
         # 2x2 rather than one row of four: half the width for the same four
         # actions. Each button additionally ignores its own text width when
         # the layout shrinks (QSizePolicy.Ignored contributes 0 to the
@@ -535,6 +591,7 @@ class ConversationsSidebar(QWidget):
         # migration needed.
         summaries = list(summaries)
         self._all_summaries = [s for s in summaries if s.message_count > 0]
+        self._summaries_by_id = {s.id: s for s in self._all_summaries}
         selected = self._user_filter.currentText()
         names = sorted({summary.user for summary in summaries if summary.user}, key=str.casefold)
         if active_user and active_user not in names:
@@ -584,12 +641,10 @@ class ConversationsSidebar(QWidget):
         self._apply_filter(self._search_edit.text())
 
     def _apply_filter(self, query: str) -> None:
+        """Rebuild the visible rows: pinned first, then the date groups,
+        then (when shown) the archived ones."""
         query = query.strip().lower()
-        if not query:
-            visible = self._all_summaries
-        else:
-            match_ids = self._content_match_ids or set()
-            visible = [s for s in self._all_summaries if _matches(s, query) or s.id in match_ids]
+        visible = self._all_summaries
         selected = self._user_filter.currentText()
         if selected == NO_USER_LABEL:
             visible = [summary for summary in visible if summary.user is None]
@@ -602,36 +657,82 @@ class ConversationsSidebar(QWidget):
             # it is one click away, and "(no user)" reaches the unlabelled
             # ones on their own.
             visible = [summary for summary in visible if summary.user == selected]
+
+        archived_count = sum(1 for summary in visible if summary.archived)
+        self._show_archived.setText(f"Show archived ({archived_count})")
+        self._show_archived.setVisible(archived_count > 0)
+
+        if query:
+            match_ids = self._content_match_ids or set()
+            visible = [s for s in visible if _matches(s, query) or s.id in match_ids]
+        # A search reaches into the archive too: "which chat was that?" is
+        # exactly when a finished conversation is wanted back.
+        show_archived = bool(query) or self._show_archived.isChecked()
+
+        pinned = [summary for summary in visible if summary.pinned]
+        recent = [summary for summary in visible if not summary.kept]
+        archived = [summary for summary in visible if summary.archived] if show_archived else []
+
         self._list.clear()
         self._ids_by_row = []
         self._titles_by_row = []
         # The summaries arrive newest-first (ConversationStore
-        # .list_conversations' own ORDER BY), so walking them in order and
-        # emitting a header whenever the band changes produces each group
-        # exactly once, with no sorting or bucketing pass of its own.
+        # .list_conversations' own ORDER BY), and each section keeps that
+        # order, so emitting a header whenever the group changes produces
+        # each group exactly once, with no sorting or bucketing pass.
+        sections = (
+            (pinned, lambda _summary: PINNED_GROUP),
+            (recent, lambda summary: _date_group(summary.updated_at)),
+            (archived, lambda _summary: ARCHIVED_GROUP),
+        )
         current_group: str | None = None
-        for summary in visible:
-            group = _date_group(summary.updated_at)
-            if group != current_group:
-                current_group = group
-                self._list.addItem(self._make_group_header(group))
-                # Headers occupy a row, so both row-indexed lists need a
-                # placeholder to stay aligned with the view. Every reader
-                # of these (selected_conversation_id(s), _on_double_click,
-                # _on_rename_clicked) treats None as "not a conversation".
-                self._ids_by_row.append(None)
-                self._titles_by_row.append(None)
+        for summaries, group_of in sections:
+            for summary in summaries:
+                group = group_of(summary)
+                if group != current_group:
+                    current_group = group
+                    self._list.addItem(self._make_group_header(group))
+                    # Headers occupy a row, so both row-indexed lists need
+                    # a placeholder to stay aligned with the view. Every
+                    # reader of these (selected_conversation_id(s),
+                    # _on_double_click, _on_rename_clicked) treats None as
+                    # "not a conversation".
+                    self._ids_by_row.append(None)
+                    self._titles_by_row.append(None)
 
-            label = _row_label(summary)
-            item = QListWidgetItem(label)
-            # The column is user-resizable and each line elides, so the
-            # untruncated row has to stay reachable somewhere.
-            item.setToolTip(label)
-            item.setData(TITLE_ROLE, summary.title or UNTITLED_LABEL)
-            item.setData(SUBTITLE_ROLE, _row_subtitle(summary, group=group))
-            self._list.addItem(item)
-            self._ids_by_row.append(summary.id)
-            self._titles_by_row.append(summary.title or "")
+                label = _row_label(summary)
+                item = QListWidgetItem(label)
+                item.setData(TITLE_ROLE, summary.title or UNTITLED_LABEL)
+                item.setData(SUBTITLE_ROLE, _row_subtitle(summary, group=group))
+                self._mark_current(item, summary.id == self._current_id)
+                self._list.addItem(item)
+                self._ids_by_row.append(summary.id)
+                self._titles_by_row.append(summary.title or "")
+
+    @staticmethod
+    def _mark_current(item: QListWidgetItem, is_current: bool) -> None:
+        """Flag (or unflag) ``item`` as the conversation open in this
+        window. The tooltip says so too, since the bar alone is visual
+        only. The column is user-resizable and each line elides, so the
+        tooltip also carries the untruncated row."""
+        item.setData(CURRENT_ROLE, is_current)
+        item.setToolTip(item.text() + ("\n(open in this window)" if is_current else ""))
+
+    def knows_conversation(self, conversation_id: str) -> bool:
+        """Whether the last refresh included this conversation, whatever
+        the filters currently show."""
+        return conversation_id in self._summaries_by_id
+
+    def set_current_conversation(self, conversation_id: str | None) -> None:
+        """Mark which conversation is open in this window (``None`` for
+        none). Updates the existing rows in place rather than rebuilding
+        the list, since the window calls this after every turn."""
+        if conversation_id == self._current_id:
+            return
+        self._current_id = conversation_id
+        for row, conv_id in enumerate(self._ids_by_row):
+            if conv_id is not None:
+                self._mark_current(self._list.item(row), conv_id == conversation_id)
 
     @staticmethod
     def _make_group_header(group: str) -> QListWidgetItem:
@@ -731,6 +832,17 @@ class ConversationsSidebar(QWidget):
                 f"Delete these {len(conv_ids)} conversations? "
                 "This removes their records, artifacts, and history permanently."
             )
+        # Pinned and archived chats are ones somebody marked to keep, and
+        # a multi-selection can sweep one up without it being noticed.
+        kept = [
+            self._summaries_by_id[conv_id]
+            for conv_id in conv_ids
+            if conv_id in self._summaries_by_id and self._summaries_by_id[conv_id].kept
+        ]
+        if len(conv_ids) == 1 and kept:
+            message += f"\n\nIt is {'pinned' if kept[0].pinned else 'archived'}."
+        elif kept:
+            message += f"\n\n{len(kept)} of them are pinned or archived."
         answer = QMessageBox.question(
             self,
             title,
@@ -800,6 +912,40 @@ class ConversationsSidebar(QWidget):
         for mouse input no automated test can provide."""
         menu.exec(global_pos)
 
+    def _selected_summaries(self) -> list[ConversationSummary]:
+        return [
+            self._summaries_by_id[conv_id]
+            for conv_id in self.selected_conversation_ids()
+            if conv_id in self._summaries_by_id
+        ]
+
+    def _on_pin(self, pinned: bool) -> None:
+        ids = self.selected_conversation_ids()
+        if ids:
+            self.pin_requested.emit(ids, pinned)
+
+    def _on_archive(self, archived: bool) -> None:
+        ids = self.selected_conversation_ids()
+        if ids:
+            self.archive_requested.emit(ids, archived)
+
+    def _add_pin_and_archive_actions(self, menu: QMenu) -> None:
+        """The Pin to Top/Unpin and Archive/Unarchive actions for the selection.
+        The undo form is offered only when every selected chat is already
+        in that state; a mixed selection gets the doing form, which leaves
+        the ones already there as they are."""
+        selected = self._selected_summaries()
+        all_pinned = bool(selected) and all(summary.pinned for summary in selected)
+        all_archived = bool(selected) and all(summary.archived for summary in selected)
+        menu.addAction(
+            "Unpin" if all_pinned else "Pin to Top",
+            lambda checked=False, pin=not all_pinned: self._on_pin(pin),
+        )
+        menu.addAction(
+            "Unarchive" if all_archived else "Archive",
+            lambda checked=False, archive=not all_archived: self._on_archive(archive),
+        )
+
     def set_known_users(self, names: list[str]) -> None:
         """The names offered by the context menu's "Move to User" submenu.
         Supplied by the window rather than read here, so the menu offers
@@ -841,14 +987,15 @@ class ConversationsSidebar(QWidget):
         """Split out from ``_on_context_menu_requested`` so tests can
         inspect the built menu's actions without popping up a real, modal
         native menu (``exec()`` blocks for real mouse/keyboard input).
-        Resume/Rename only make sense for exactly one conversation; a
-        multi-selection gets Delete only."""
+        Resume/Rename/Export only make sense for exactly one conversation;
+        pinning, archiving, moving and deleting work on a multi-selection."""
         menu = QMenu(self)
         if len(self.selected_conversation_ids()) == 1:
             menu.addAction("Resume", self._on_resume_clicked)
             menu.addAction("Rename…", self._on_rename_clicked)
             menu.addAction("Export…", self._on_export_clicked)
             menu.addSeparator()
+        self._add_pin_and_archive_actions(menu)
         # Offered for a multi-selection too: putting a run of chats under
         # the right name is exactly when several are wrong at once.
         self._add_move_to_user_menu(menu)

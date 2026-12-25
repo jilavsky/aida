@@ -1156,3 +1156,43 @@ already believed complete; none needed a code change.
 - **Manual smoke checklist on Windows**: Stop interrupts a long generation
   cleanly and the app stays usable, and the flagship pyIrena demo runs.
   The macOS run was done on 2026-11-23.
+
+## 19. Pinned and archived conversations (2026-12-25)
+
+Asked for from daily use: a conversation that is returned to over two or
+three weeks (planning user visits) sank down the date-grouped list, and
+the only way back was search. User labels already covered the "whose /
+which project" axis, so this adds the missing "how much do I care about
+it right now" axis, as two hand-set states rather than tags or folders.
+
+- **Storage.** Migration 9 adds `conversations.pinned_at` and
+  `archived_at`, NULL meaning "not set". A timestamp rather than a flag
+  costs nothing and leaves room to sort pins by when they were set. The
+  two are exclusive, enforced in `ConversationStore.set_pinned` /
+  `set_archived` (each clears the other). Neither touches `updated_at`,
+  the same rule as Move to User: a state change is not activity. Older
+  AIDA versions open the upgraded database with a warning and ignore the
+  columns (`migrate.apply_migrations`).
+- **Cleanup.** `list_conversations_older_than` skips both states. That
+  was the real risk: a pinned chat left alone for a month was exactly
+  what "Clean Up… older than 30 days" would have deleted. Explicit
+  delete still works and its confirmation says the chat is pinned or
+  archived.
+- **Sidebar.** The existing walk that emits a header whenever the group
+  changes now runs over three sections: Pinned, the date groups, then
+  Archived. Archived rows are listed only when "Show archived (N)" is
+  ticked or a search is typed, so a finished chat is out of the way but
+  never unreachable. The context-menu wording follows the selection:
+  the undo form ("Unpin", "Unarchive") only when every selected chat is
+  already in that state.
+- **Open-conversation mark.** A bar at the row's left edge, painted by
+  the existing delegate from an item role and updated in place from
+  `_update_conversation_header` (called after every turn), so no list
+  rebuild per turn. A new chat was previously listed only after the
+  model titled it; the window now refreshes the list after a turn when
+  the open chat is not listed yet, which also covers auto-titling off.
+
+Considered and left out: auto-unarchiving on new activity (implicit, and
+the mark plus the Archived group already show the state); "open this chat
+in a new window" (two windows appending to one conversation would collide
+on `messages.seq` and needs a guard first).

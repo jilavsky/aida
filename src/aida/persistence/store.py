@@ -84,11 +84,30 @@ class ConversationSummary:
     #: column existed, which is correct: those are exactly the
     #: first-line placeholders automatic titling exists to replace.
     title_source: str = TITLE_DERIVED
+    #: When this conversation was pinned to the top of the sidebar, or
+    #: ``None`` (migration 9). Exclusive with ``archived_at``.
+    pinned_at: str | None = None
+    #: When this conversation was archived (hidden from the sidebar's main
+    #: list, kept on disk), or ``None`` (migration 9).
+    archived_at: str | None = None
 
     @property
     def title_locked(self) -> bool:
         """A name a person typed is never changed by anything else."""
         return self.title_source == TITLE_MANUAL
+
+    @property
+    def pinned(self) -> bool:
+        return self.pinned_at is not None
+
+    @property
+    def archived(self) -> bool:
+        return self.archived_at is not None
+
+    @property
+    def kept(self) -> bool:
+        """Marked by hand to keep, so an age-based cleanup leaves it alone."""
+        return self.pinned or self.archived
 
 
 @dataclass
@@ -256,6 +275,57 @@ class ConversationStore:
         self._conn.commit()
         return cursor.rowcount
 
+    def set_pinned(self, conversation_ids: list[str], pinned: bool, *, timestamp: str) -> int:
+        """Pin conversations to the top of the sidebar, or unpin them.
+        Returns how many rows matched.
+
+        Pinning an archived conversation unarchives it: the two states are
+        exclusive, and pinning is the more recent, more explicit wish. A
+        conversation that is already pinned keeps its original
+        ``pinned_at``. ``updated_at`` is left alone, for the same reason as
+        in ``set_conversation_user``.
+        """
+        if not conversation_ids:
+            return 0
+        placeholders = ",".join("?" for _ in conversation_ids)
+        if pinned:
+            sql = (
+                "UPDATE conversations SET pinned_at = COALESCE(pinned_at, ?), archived_at = NULL "
+                f"WHERE id IN ({placeholders})"  # noqa: S608 - ids are bound
+            )
+            params: tuple[str, ...] = (timestamp, *conversation_ids)
+        else:
+            sql = f"UPDATE conversations SET pinned_at = NULL WHERE id IN ({placeholders})"  # noqa: S608
+            params = tuple(conversation_ids)
+        cursor = self._conn.execute(sql, params)
+        self._conn.commit()
+        return cursor.rowcount
+
+    def set_archived(self, conversation_ids: list[str], archived: bool, *, timestamp: str) -> int:
+        """Archive conversations (hide them from the sidebar's main list,
+        keeping everything on disk), or bring them back. Returns how many
+        rows matched.
+
+        Archiving a pinned conversation unpins it. A conversation that is
+        already archived keeps its original ``archived_at``, and
+        ``updated_at`` is left alone, as in ``set_pinned``.
+        """
+        if not conversation_ids:
+            return 0
+        placeholders = ",".join("?" for _ in conversation_ids)
+        if archived:
+            sql = (
+                "UPDATE conversations SET archived_at = COALESCE(archived_at, ?), pinned_at = NULL "
+                f"WHERE id IN ({placeholders})"  # noqa: S608 - ids are bound
+            )
+            params: tuple[str, ...] = (timestamp, *conversation_ids)
+        else:
+            sql = f"UPDATE conversations SET archived_at = NULL WHERE id IN ({placeholders})"  # noqa: S608
+            params = tuple(conversation_ids)
+        cursor = self._conn.execute(sql, params)
+        self._conn.commit()
+        return cursor.rowcount
+
     def rename_user(self, old_name: str, new_name: str, *, timestamp: str) -> int:
         """Relabel every conversation belonging to ``old_name``. Returns how
         many rows changed.
@@ -369,6 +439,8 @@ class ConversationStore:
             attachments_path=row["attachments_path"],
             sidecar_path=row["sidecar_path"],
             title_source=row["title_source"],
+            pinned_at=row["pinned_at"],
+            archived_at=row["archived_at"],
         )
 
     # --- messages --------------------------------------------------------

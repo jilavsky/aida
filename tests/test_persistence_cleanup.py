@@ -228,3 +228,17 @@ def test_delete_stale_scratch_files_already_gone_is_not_an_error(tmp_path: Path)
     old_file.unlink()  # simulate a race with something else cleaning up
 
     assert delete_stale_scratch_files(scratch, days=30) == []
+
+
+def test_older_than_never_returns_pinned_or_archived_conversations(tmp_path: Path):
+    """Clean Up must not delete a chat someone marked to keep, however
+    long it has sat untouched."""
+    store = _store(tmp_path)
+    plain = store.create_conversation(timestamp=T_OLD)
+    pinned = store.create_conversation(timestamp=T_OLD)
+    archived = store.create_conversation(timestamp=T_OLD)
+    store.set_pinned([pinned], True, timestamp=T_NEW)
+    store.set_archived([archived], True, timestamp=T_NEW)
+
+    stale = list_conversations_older_than(store, T_MID)
+    assert [c.id for c in stale] == [plain]

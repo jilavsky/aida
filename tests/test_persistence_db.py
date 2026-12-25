@@ -368,3 +368,32 @@ def test_foreign_keys_enforced(tmp_path: Path):
         raised = True
     assert raised, "foreign key constraint should reject a message with no matching conversation"
     conn.close()
+
+
+def test_migration_9_upgrades_a_v8_database_with_nothing_pinned_or_archived(tmp_path: Path):
+    """Existing conversations come through the upgrade unchanged: not
+    pinned, not archived, same timestamps."""
+    from aida.persistence.migrate import apply_migrations
+    from aida.persistence.store import ConversationStore
+
+    path = tmp_path / "aida.db"
+    raw = sqlite3.connect(path)
+    apply_migrations(raw, _MIGRATIONS, 8, database_label="test database")
+    raw.execute(
+        "INSERT INTO conversations (id, title, created_at, updated_at) "
+        "VALUES ('old1', 'Before pins', '2026-01-01', '2026-01-02')"
+    )
+    raw.commit()
+    raw.close()
+
+    store = ConversationStore(path)
+    try:
+        summary = store.get_conversation("old1")
+        assert summary.title == "Before pins"
+        assert summary.updated_at == "2026-01-02"
+        assert summary.pinned_at is None and summary.archived_at is None
+    finally:
+        store.close()
+    conn = connect(path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION
+    conn.close()

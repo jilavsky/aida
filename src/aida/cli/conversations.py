@@ -69,9 +69,12 @@ def _format_row(summary: ConversationSummary) -> str:
     # The user column only appears once something in the DB actually uses
     # it, so a single-user install's listing is byte-for-byte unchanged.
     user = f"  [{summary.user}]" if summary.user else ""
+    # Same rule for the state markers: an install that never pins or
+    # archives anything sees no new column.
+    state = "  (pinned)" if summary.pinned else "  (archived)" if summary.archived else ""
     return (
         f"{summary.id[:8]}  {summary.updated_at}  {workspace:<16}  "
-        f"{summary.message_count:>4} msgs  {title}{user}"
+        f"{summary.message_count:>4} msgs  {title}{user}{state}"
     )
 
 

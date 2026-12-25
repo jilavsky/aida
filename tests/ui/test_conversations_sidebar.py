@@ -17,9 +17,12 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.conversations_sidebar import (
     ALL_USERS_LABEL,
+    ARCHIVED_GROUP,
+    CURRENT_ROLE,
     GROUP_HEADER_ROLE,
     MIN_SIDEBAR_WIDTH,
     NO_USER_LABEL,
+    PINNED_GROUP,
     SUBTITLE_ROLE,
     TITLE_ROLE,
     UNDATED_GROUP,
@@ -538,7 +541,15 @@ def test_context_menu_on_a_single_row_offers_resume_rename_delete(qapp):
     _items(sidebar)[0].setSelected(True)
     menu = sidebar._build_context_menu()
     labels = [action.text() for action in menu.actions() if not action.isSeparator()]
-    assert labels == ["Resume", "Rename…", "Export…", "Move to User", "Delete…"]
+    assert labels == [
+        "Resume",
+        "Rename…",
+        "Export…",
+        "Pin to Top",
+        "Archive",
+        "Move to User",
+        "Delete…",
+    ]
 
 
 def test_export_clicked_emits_export_requested(qapp):
@@ -560,7 +571,7 @@ def test_context_menu_on_multiple_rows_offers_move_and_delete(qapp):
     _items(sidebar)[1].setSelected(True)
     menu = sidebar._build_context_menu()
     labels = [action.text() for action in menu.actions() if not action.isSeparator()]
-    assert labels == ["Move to User", "Delete…"]
+    assert labels == ["Pin to Top", "Archive", "Move to User", "Delete…"]
 
 
 def test_right_clicking_an_unselected_row_selects_just_that_row(qapp, monkeypatch):
@@ -1056,3 +1067,185 @@ def test_the_standalone_form_still_names_the_day(qapp):
     it was, so the long form is the right one."""
     summary = _dated("c1", "chat", _at(1, hour=17))
     assert _row_subtitle(summary).startswith("Yesterday 17:03")
+
+
+# --- pinning, archiving and the open-conversation mark --------------------
+
+
+def _pinned(summary: ConversationSummary) -> ConversationSummary:
+    return dataclasses.replace(summary, pinned_at="2026-12-01T00:00:00")
+
+
+def _archived(summary: ConversationSummary) -> ConversationSummary:
+    return dataclasses.replace(summary, archived_at="2026-12-01T00:00:00")
+
+
+def _ids(sidebar: ConversationsSidebar) -> list[str]:
+    return sidebar.listed_conversation_ids()
+
+
+def test_pinned_conversations_are_listed_first_under_their_own_header(qapp):
+    """A chat returned to over weeks stays at the top, however old its
+    last message is, and is not listed a second time in its date group."""
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations(
+        [
+            _dated("today", "today's work", _at(0)),
+            _pinned(_dated("old-pinned", "user scheduling", _at(40))),
+        ]
+    )
+    assert _ids(sidebar) == ["old-pinned", "today"]
+    assert _headers(sidebar)[:2] == [PINNED_GROUP, "Today"]
+
+
+def test_archived_conversations_are_hidden_until_shown(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations(
+        [_dated("live", "ongoing", _at(0)), _archived(_dated("done", "finished", _at(2)))]
+    )
+    assert _ids(sidebar) == ["live"]
+    assert not sidebar._show_archived.isHidden()
+    assert sidebar._show_archived.text() == "Show archived (1)"
+
+    sidebar._show_archived.setChecked(True)
+    assert _ids(sidebar) == ["live", "done"]
+    assert _headers(sidebar)[-1] == ARCHIVED_GROUP
+
+
+def test_show_archived_is_hidden_when_nothing_is_archived(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_summary("id1")])
+    assert sidebar._show_archived.isHidden()
+
+
+def test_show_archived_counts_only_the_current_users_archive(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations(
+        [
+            _archived(_summary("jan1", user="Jan")),
+            _archived(_summary("eva1", user="Eva")),
+            _summary("eva2", user="Eva"),
+        ]
+    )
+    sidebar._user_filter.setCurrentText("Jan")
+    assert sidebar._show_archived.text() == "Show archived (1)"
+    sidebar._show_archived.setChecked(True)
+    assert _ids(sidebar) == ["jan1"]
+
+
+def test_a_search_also_finds_archived_conversations(qapp):
+    """Looking for an old chat is exactly when an archived one is wanted
+    back, so a search never hides it."""
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations(
+        [
+            _summary("live", title="beamtime notes"),
+            _archived(_summary("done", title="beamtime schedule")),
+        ]
+    )
+    sidebar._search_edit.setText("beamtime")
+    assert _ids(sidebar) == ["live", "done"]
+    assert _headers(sidebar)[-1] == ARCHIVED_GROUP
+
+
+def test_context_menu_offers_unpin_and_unarchive_only_when_all_selected_are(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_pinned(_summary("p1")), _pinned(_summary("p2")), _summary("plain")])
+
+    sidebar._list.selectAll()  # two pinned, one not
+    labels = [a.text() for a in sidebar._build_context_menu().actions()]
+    assert "Pin to Top" in labels and "Unpin" not in labels
+
+    sidebar._list.clearSelection()
+    for item in _items(sidebar)[:2]:
+        item.setSelected(True)
+    labels = [a.text() for a in sidebar._build_context_menu().actions()]
+    assert "Unpin" in labels and "Archive" in labels
+
+
+def test_pin_and_archive_actions_emit_the_selected_ids(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_summary("id1"), _archived(_summary("id2"))])
+    sidebar._show_archived.setChecked(True)
+    pins, archives = [], []
+    sidebar.pin_requested.connect(lambda ids, flag: pins.append((ids, flag)))
+    sidebar.archive_requested.connect(lambda ids, flag: archives.append((ids, flag)))
+
+    sidebar.select_row(0)
+    actions = {a.text(): a for a in sidebar._build_context_menu().actions()}
+    actions["Pin to Top"].trigger()
+    actions["Archive"].trigger()
+    assert pins == [(["id1"], True)]
+    assert archives == [(["id1"], True)]
+
+    sidebar.select_row(1)
+    actions = {a.text(): a for a in sidebar._build_context_menu().actions()}
+    actions["Unarchive"].trigger()
+    assert archives[-1] == (["id2"], False)
+
+
+def test_deleting_a_pinned_conversation_says_so(qapp, monkeypatch):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_pinned(_summary("id1"))])
+    sidebar.select_row(0)
+    messages = []
+
+    def _question(_parent, _title, message, *_args, **_kwargs):
+        messages.append(message)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr("aida.ui.qt.conversations_sidebar.QMessageBox.question", _question)
+    sidebar._on_delete_clicked()
+    assert "It is pinned." in messages[0]
+
+
+def test_the_open_conversation_is_marked_and_the_mark_follows_it(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_summary("id1"), _summary("id2")])
+    assert not any(item.data(CURRENT_ROLE) for item in _items(sidebar))
+
+    sidebar.set_current_conversation("id2")
+    first, second = _items(sidebar)
+    assert second.data(CURRENT_ROLE) and not first.data(CURRENT_ROLE)
+    assert "open in this window" in second.toolTip()
+
+    sidebar.set_current_conversation("id1")
+    first, second = _items(sidebar)
+    assert first.data(CURRENT_ROLE) and not second.data(CURRENT_ROLE)
+    assert "open in this window" not in second.toolTip()
+
+
+def test_the_open_mark_survives_a_refresh(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_summary("id1")])
+    sidebar.set_current_conversation("id1")
+    sidebar.set_conversations([_summary("id1"), _summary("id2")])
+    assert [item.data(CURRENT_ROLE) for item in _items(sidebar)] == [True, False]
+
+
+def test_knows_conversation_ignores_the_filters(qapp):
+    """The window asks this to decide whether a new chat needs a refresh;
+    a chat hidden only by the user filter is already known."""
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_summary("jan1", user="Jan"), _summary("eva1", user="Eva")])
+    sidebar._user_filter.setCurrentText("Jan")
+    assert sidebar.knows_conversation("eva1")
+    assert not sidebar.knows_conversation("brand-new")
+
+
+def test_the_open_mark_paints_without_error(qapp):
+    sidebar = ConversationsSidebar()
+    sidebar.resize(240, 300)
+    sidebar.set_conversations([_summary("id1")])
+    sidebar.set_current_conversation("id1")
+    sidebar.select_row(0)
+    pixmap = QPixmap(sidebar.size())
+    sidebar.render(pixmap)
+
+
+def test_cleanup_dialog_says_pinned_and_archived_are_kept(qapp):
+    from aida.ui.qt._qt import QLabel
+
+    dialog = CleanupDialog()
+    texts = [label.text() for label in dialog.findChildren(QLabel)]
+    assert any("Pinned and archived" in text for text in texts)

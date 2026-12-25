@@ -30,7 +30,7 @@ from pathlib import Path
 from aida.config.paths import db_path
 from aida.persistence.migrate import apply_migrations
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 # The Phase 5 GUI opens the first-ever connection to a fresh DB file from
 # two threads at once (MainWindow.__init__ starts a session on the
@@ -235,6 +235,25 @@ _MIGRATIONS: dict[int, str] = {
     # exactly the first-line placeholders this feature exists to replace.
     8: """
     ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'derived';
+    """,
+    # Two states a person puts a conversation in by hand, each recorded as
+    # when it was set (NULL = not set):
+    #
+    #  - `pinned_at`: listed in a "Pinned" group above the date groups, for
+    #    work that is returned to over weeks.
+    #  - `archived_at`: hidden from the sidebar's main list without being
+    #    deleted, for finished work worth keeping.
+    #
+    # The two are exclusive (ConversationStore.set_pinned/set_archived
+    # clear the other). Both keep a conversation out of "Clean Up…"
+    # (aida.persistence.cleanup.list_conversations_older_than): a chat
+    # someone marked to keep must not be deleted by an age sweep. Neither
+    # touches `updated_at`. NULL for every existing row, so an upgraded
+    # database looks exactly as it did; an older AIDA opening this one
+    # ignores the columns.
+    9: """
+    ALTER TABLE conversations ADD COLUMN pinned_at TEXT;
+    ALTER TABLE conversations ADD COLUMN archived_at TEXT;
     """,
 }
 

@@ -555,3 +555,85 @@ def test_store_closes_its_connection_as_a_context_manager(tmp_path: Path):
         store.create_conversation(timestamp="2026-11-11T00:00:00+00:00", title="x")
     with pytest.raises(sqlite3.ProgrammingError):
         store._conn.execute("SELECT 1")
+
+
+# --- pinning and archiving (migration 9) --------------------------------
+
+
+def test_new_conversations_are_neither_pinned_nor_archived(tmp_path: Path):
+    store = _store(tmp_path)
+    summary = store.get_conversation(store.create_conversation(timestamp=T0))
+    assert summary.pinned_at is None and summary.archived_at is None
+    assert not summary.pinned and not summary.archived and not summary.kept
+
+
+def test_pin_and_unpin_leave_updated_at_alone(tmp_path: Path):
+    """Pinning is not activity: it must not reorder the list or change
+    what an age-based cleanup would consider."""
+    store = _store(tmp_path)
+    conv_id = store.create_conversation(timestamp=T0)
+
+    assert store.set_pinned([conv_id], True, timestamp=T1) == 1
+    pinned = store.get_conversation(conv_id)
+    assert pinned.pinned_at == T1
+    assert pinned.updated_at == T0
+
+    store.set_pinned([conv_id], False, timestamp=T1)
+    unpinned = store.get_conversation(conv_id)
+    assert unpinned.pinned_at is None
+    assert unpinned.updated_at == T0
+
+
+def test_pinning_again_keeps_the_original_pin_time(tmp_path: Path):
+    store = _store(tmp_path)
+    conv_id = store.create_conversation(timestamp=T0)
+    store.set_pinned([conv_id], True, timestamp=T0)
+    store.set_pinned([conv_id], True, timestamp=T1)
+    assert store.get_conversation(conv_id).pinned_at == T0
+
+
+def test_archive_and_unarchive_leave_updated_at_alone(tmp_path: Path):
+    store = _store(tmp_path)
+    conv_id = store.create_conversation(timestamp=T0)
+
+    assert store.set_archived([conv_id], True, timestamp=T1) == 1
+    archived = store.get_conversation(conv_id)
+    assert archived.archived_at == T1 and archived.archived
+    assert archived.updated_at == T0
+
+    store.set_archived([conv_id], False, timestamp=T1)
+    assert store.get_conversation(conv_id).archived_at is None
+
+
+def test_pinned_and_archived_are_exclusive(tmp_path: Path):
+    store = _store(tmp_path)
+    conv_id = store.create_conversation(timestamp=T0)
+
+    store.set_pinned([conv_id], True, timestamp=T0)
+    store.set_archived([conv_id], True, timestamp=T1)
+    summary = store.get_conversation(conv_id)
+    assert summary.archived and not summary.pinned
+
+    store.set_pinned([conv_id], True, timestamp=T1)
+    summary = store.get_conversation(conv_id)
+    assert summary.pinned and not summary.archived
+
+
+def test_pin_and_archive_act_on_several_ids_and_only_those(tmp_path: Path):
+    store = _store(tmp_path)
+    a = store.create_conversation(timestamp=T0)
+    b = store.create_conversation(timestamp=T0)
+    c = store.create_conversation(timestamp=T0)
+
+    assert store.set_pinned([a, b], True, timestamp=T1) == 2
+    assert store.set_archived([c], True, timestamp=T1) == 1
+    by_id = {s.id: s for s in store.list_conversations()}
+    assert by_id[a].pinned and by_id[b].pinned and not by_id[c].pinned
+    assert by_id[c].archived and not by_id[a].archived
+
+
+def test_pin_and_archive_with_no_ids_change_nothing(tmp_path: Path):
+    store = _store(tmp_path)
+    store.create_conversation(timestamp=T0)
+    assert store.set_pinned([], True, timestamp=T1) == 0
+    assert store.set_archived([], True, timestamp=T1) == 0

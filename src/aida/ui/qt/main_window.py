@@ -1210,6 +1210,8 @@ class MainWindow(QMainWindow):
         self.sidebar.delete_requested.connect(self._on_delete_requested)
         self.sidebar.delete_many_requested.connect(self._on_delete_many_requested)
         self.sidebar.move_to_user_requested.connect(self._on_move_conversations_to_user)
+        self.sidebar.pin_requested.connect(self._on_pin_conversations_requested)
+        self.sidebar.archive_requested.connect(self._on_archive_conversations_requested)
         self.sidebar.cleanup_requested.connect(self._on_cleanup_requested)
         self.sidebar.rename_requested.connect(self._on_rename_requested)
         self.sidebar.export_requested.connect(self._on_export_requested)
@@ -1425,6 +1427,13 @@ class MainWindow(QMainWindow):
         # Refreshing here is what puts a name in the header the moment the
         # conversation has one at all.
         self._update_conversation_header()
+        # The sidebar lists a conversation only once it holds a message, so
+        # a new chat first appears (with its open-here mark) after its
+        # first turn. Refreshing only then, not after every turn, keeps the
+        # list's scroll position and selection.
+        conversation_id = self._active_conversation_id(self.bridge)
+        if conversation_id is not None and not self.sidebar.knows_conversation(conversation_id):
+            self._refresh_conversations_sidebar()
         # The quiet period the scheduler waits out is measured from here,
         # not from turn *start* — a ten-minute tool loop shouldn't count as
         # ten minutes of the user being idle.
@@ -2489,6 +2498,26 @@ class MainWindow(QMainWindow):
                 delete_conversation(store, conversation_id, records_dir=records_dir)
         self._refresh_conversations_sidebar()
 
+    def _on_pin_conversations_requested(self, conversation_ids: list[str], pinned: bool) -> None:
+        """Sidebar Pin to Top / Unpin. Not activity: ``updated_at`` stays."""
+        from datetime import UTC, datetime
+
+        with ConversationStore() as store:
+            store.set_pinned(conversation_ids, pinned, timestamp=datetime.now(UTC).isoformat())
+        self._refresh_conversations_sidebar()
+
+    def _on_archive_conversations_requested(
+        self, conversation_ids: list[str], archived: bool
+    ) -> None:
+        """Sidebar Archive / Unarchive. Archiving the conversation open in
+        this window is allowed; it stays open and keeps working, it is only
+        no longer listed unless archived chats are shown."""
+        from datetime import UTC, datetime
+
+        with ConversationStore() as store:
+            store.set_archived(conversation_ids, archived, timestamp=datetime.now(UTC).isoformat())
+        self._refresh_conversations_sidebar()
+
     def _update_conversation_header(self) -> None:
         """Refresh the strip above the transcript (``ConversationHeader``).
 
@@ -2497,9 +2526,11 @@ class MainWindow(QMainWindow):
         placeholder and the model-generated replacement, see
         ``aida.core.titling``), so it is never stale, and this is called
         often enough — after every turn — that a DB round trip per call
-        would be the wrong trade.
+        would be the wrong trade. Also marks the open conversation's row
+        in the sidebar.
         """
         session = self.bridge.session
+        self.sidebar.set_current_conversation(self._active_conversation_id(self.bridge))
         if session is None or session.recorder is None:
             self.conversation_header.set_conversation(None, "")
             return

@@ -3686,6 +3686,86 @@ def test_moving_a_conversation_to_a_user_relabels_and_remembers_the_name(
         window.close()
 
 
+def test_pinning_and_archiving_from_the_sidebar_reach_the_database_and_the_list(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        assert pump_until(qapp, lambda: settings.app.last_profile_name == "mock-profile")
+        store = ConversationStore()
+        try:
+            conv = store.create_conversation(timestamp="2026-01-01", title="user scheduling")
+            store.append_message(conv, Message(role="user", content="hi"), timestamp="2026-01-02")
+        finally:
+            store.close()
+
+        window._on_pin_conversations_requested([conv], True)
+        store = ConversationStore()
+        try:
+            summary = store.get_conversation(conv)
+            assert summary.pinned
+            assert summary.updated_at == "2026-01-02", "pinning is not activity"
+        finally:
+            store.close()
+        assert window.sidebar.listed_conversation_ids()[0] == conv
+
+        window._on_archive_conversations_requested([conv], True)
+        store = ConversationStore()
+        try:
+            summary = store.get_conversation(conv)
+            assert summary.archived and not summary.pinned
+        finally:
+            store.close()
+        assert conv not in window.sidebar.listed_conversation_ids()
+    finally:
+        window.close()
+
+
+def test_the_open_conversation_is_marked_in_the_sidebar(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        assert pump_until(qapp, lambda: settings.app.last_profile_name == "mock-profile")
+        window._update_conversation_header()
+        assert window.sidebar._current_id == window._active_conversation_id(window.bridge)
+        assert window.sidebar._current_id is not None
+    finally:
+        window.close()
+
+
+def test_a_new_chat_is_listed_and_marked_after_its_first_turn(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Without automatic titling there is no ConversationTitled refresh,
+    so the first turn itself has to put the new chat in the list."""
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        assert pump_until(qapp, lambda: settings.app.last_profile_name == "mock-profile")
+        conv = window._active_conversation_id(window.bridge)
+        assert conv is not None and not window.sidebar.knows_conversation(conv)
+
+        finished = []
+        window.bridge.turn_finished.connect(lambda: finished.append(True))
+        window.input_box.set_text("hello")
+        window.input_box._send_button.click()
+        assert pump_until(qapp, lambda: finished, timeout=10.0)
+        assert pump_until(qapp, lambda: window.sidebar.knows_conversation(conv))
+        assert window.sidebar.listed_conversation_ids() == [conv]
+        assert window.sidebar._current_id == conv
+    finally:
+        window.close()
+
+
 def test_augment_with_attachments_arity_matches_its_caller(tmp_path: Path):
     """A tuple-arity mismatch between this method and `_on_send_requested`
     is invisible to ruff and to every non-GUI test, and the symptom was
