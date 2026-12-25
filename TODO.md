@@ -1,6 +1,6 @@
 # AIDA — what is left to do
 
-**Updated 2026-12-23.** The one working list: every open item lives here.
+**Updated 2026-12-25.** The one working list: every open item lives here.
 What shipped is in `CHANGELOG.md` and, with the reasoning,
 `planning/completed/COMPLETED.md`. Why each item is shaped the way it is,
 and everything deferred by decision, is in `PLAN.md` (§1 planned, §2
@@ -14,7 +14,7 @@ from a development machine.
 
 ### At a real beamline machine
 
-- [ ] **UC5**: beamline status via an AIEvaluator script plus `bait_mcp`
+- [X] **UC5**: beamline status via an AIEvaluator script plus `bait_mcp`
       from an AIDA workspace. Pre-flight commands in
       `planning/AIEVALUATOR_EPICS_MCP_SETUP.md`.
 
@@ -73,10 +73,6 @@ from a development machine.
       whether the transcript's markdown should drop raw HTML
       (`MarkdownNoHTML`), which would also drop `<sup>`/`<sub>`.
       Continues R2 of the 1.1.4 review.
-- [ ] **Make `knowledge.yaml`'s file mode deliberate.** It is written 0644
-      while the other config files are 0600, a side effect of which files
-      predate `_atomic_write_text`. (`planning/completed/portability.md`
-      §12)
 - [ ] **Portability Tier 3, full backup and restore**: `aida.db`,
       `artifacts/` and `knowledge/` on top of the Tier 1 bundle, rewriting
       the absolute paths stored inside the database through the same
