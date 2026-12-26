@@ -17,7 +17,8 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.conversations_sidebar import (
     ALL_USERS_LABEL,
-    ARCHIVED_GROUP,
+    ARCHIVED_LABEL,
+    ARCHIVED_ROLE,
     CURRENT_ROLE,
     GROUP_HEADER_ROLE,
     MIN_SIDEBAR_WIDTH,
@@ -1109,7 +1110,48 @@ def test_archived_conversations_are_hidden_until_shown(qapp):
 
     sidebar._show_archived.setChecked(True)
     assert _ids(sidebar) == ["live", "done"]
-    assert _headers(sidebar)[-1] == ARCHIVED_GROUP
+    live, done = _items(sidebar)
+    assert done.data(ARCHIVED_ROLE) and not live.data(ARCHIVED_ROLE)
+    assert done.data(SUBTITLE_ROLE).startswith(ARCHIVED_LABEL + " · ")
+    assert not live.data(SUBTITLE_ROLE).startswith(ARCHIVED_LABEL)
+
+
+def test_shown_archived_conversations_stay_in_their_date_group(qapp):
+    """An archived chat is listed where it was, not moved to the end of
+    the history, and its date is shown exactly as before."""
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations(
+        [
+            _dated("today", "today's work", _at(0)),
+            _archived(_dated("done", "finished yesterday", _at(1))),
+            _dated("older", "last season", _at(200)),
+        ]
+    )
+    sidebar._show_archived.setChecked(True)
+    assert _ids(sidebar) == ["today", "done", "older"]
+    assert _headers(sidebar)[:2] == ["Today", "Yesterday"]
+    done = _items(sidebar)[1]
+    assert done.data(SUBTITLE_ROLE).split(" · ")[1] == _at(1)[11:16]
+
+
+def test_archiving_with_show_archived_ticked_keeps_the_row_in_place(qapp):
+    """User report: with the box ticked, archiving a chat moved it to the
+    bottom of the list and showed it with another date."""
+    rows = [
+        _dated("a", "first", _at(0, hour=15)),
+        _dated("b", "second", _at(0, hour=10)),
+        _dated("c", "third", _at(3)),
+    ]
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations(rows)
+    sidebar._show_archived.setChecked(True)
+    before_ids, before_headers = _ids(sidebar), _headers(sidebar)
+    before_subtitle = _items(sidebar)[0].data(SUBTITLE_ROLE)
+
+    sidebar.set_conversations([_archived(rows[0]), *rows[1:]])
+    assert _ids(sidebar) == before_ids
+    assert _headers(sidebar) == before_headers
+    assert _items(sidebar)[0].data(SUBTITLE_ROLE) == f"{ARCHIVED_LABEL} · {before_subtitle}"
 
 
 def test_show_archived_is_hidden_when_nothing_is_archived(qapp):
@@ -1145,7 +1187,7 @@ def test_a_search_also_finds_archived_conversations(qapp):
     )
     sidebar._search_edit.setText("beamtime")
     assert _ids(sidebar) == ["live", "done"]
-    assert _headers(sidebar)[-1] == ARCHIVED_GROUP
+    assert _items(sidebar)[1].data(ARCHIVED_ROLE)
 
 
 def test_context_menu_offers_unpin_and_unarchive_only_when_all_selected_are(qapp):
@@ -1233,10 +1275,11 @@ def test_knows_conversation_ignores_the_filters(qapp):
     assert not sidebar.knows_conversation("brand-new")
 
 
-def test_the_open_mark_paints_without_error(qapp):
+def test_the_open_mark_and_an_archived_row_paint_without_error(qapp):
     sidebar = ConversationsSidebar()
     sidebar.resize(240, 300)
-    sidebar.set_conversations([_summary("id1")])
+    sidebar.set_conversations([_summary("id1"), _archived(_summary("id2"))])
+    sidebar._show_archived.setChecked(True)
     sidebar.set_current_conversation("id1")
     sidebar.select_row(0)
     pixmap = QPixmap(sidebar.size())

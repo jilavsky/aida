@@ -1179,10 +1179,16 @@ it right now" axis, as two hand-set states rather than tags or folders.
   delete still works and its confirmation says the chat is pinned or
   archived.
 - **Sidebar.** The existing walk that emits a header whenever the group
-  changes now runs over three sections: Pinned, the date groups, then
-  Archived. Archived rows are listed only when "Show archived (N)" is
-  ticked or a search is typed, so a finished chat is out of the way but
-  never unreachable. The context-menu wording follows the selection:
+  changes now runs over two sections: Pinned, then the date groups.
+  Archived rows are listed only when "Show archived (N)" is ticked or a
+  search is typed, so a finished chat is out of the way but never
+  unreachable, and then in their own date group, dimmed, with
+  "Archived" leading the subtitle. A first version put them in an
+  Archived group at the bottom; in use, archiving with the box ticked
+  then sent the chat to the end of a long history, below the oldest
+  month, where it read as "moved and re-dated". Listing them in place
+  means archiving changes a row's look, never its position. The
+  context-menu wording follows the selection:
   the undo form ("Unpin", "Unarchive") only when every selected chat is
   already in that state.
 - **Open-conversation mark.** A bar at the row's left edge, painted by
@@ -1193,6 +1199,6 @@ it right now" axis, as two hand-set states rather than tags or folders.
   the open chat is not listed yet, which also covers auto-titling off.
 
 Considered and left out: auto-unarchiving on new activity (implicit, and
-the mark plus the Archived group already show the state); "open this chat
+the open mark and the dimmed Archived row already show the state); "open this chat
 in a new window" (two windows appending to one conversation would collide
 on `messages.seq` and needs a guard first).

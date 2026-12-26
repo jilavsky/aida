@@ -59,14 +59,17 @@ GROUP_HEADER_ROLE = Qt.ItemDataRole.UserRole + 3
 #: True on the row of the conversation open in this window; the delegate
 #: draws a bar at its left edge.
 CURRENT_ROLE = Qt.ItemDataRole.UserRole + 4
+#: True on an archived conversation's row; the delegate draws it dimmed.
+ARCHIVED_ROLE = Qt.ItemDataRole.UserRole + 5
 
 #: The group above the date groups, for conversations pinned by hand.
 PINNED_GROUP = "Pinned"
 
-#: The group below everything else, for archived conversations. Shown only
-#: when "Show archived" is ticked or a search is typed, so an archived chat
-#: is out of the way but never unreachable.
-ARCHIVED_GROUP = "Archived"
+#: Leads an archived conversation's subtitle. Archived conversations are
+#: listed only when "Show archived" is ticked or a search is typed, and
+#: then in their own date group, the place they had before archiving, so
+#: archiving with the box ticked changes how a row looks, not where it is.
+ARCHIVED_LABEL = "Archived"
 
 #: Shown for a conversation whose title is NULL — only reachable now for a
 #: row written before titles existed, since the recorder derives one from
@@ -210,13 +213,21 @@ def _row_subtitle(
     twice, and the time alone is the only part carrying information there.
     Passing nothing gives the standalone form, which is what a row needs
     when it is read outside the list.
+
+    An archived conversation's subtitle starts with ``ARCHIVED_LABEL``:
+    first, so a narrow column's elide never cuts it off.
     """
     when = _relative_when(summary.updated_at, now=now)
     if group == "Yesterday":
         local = _local_datetime(summary.updated_at)
         if local is not None:
             when = local.strftime("%H:%M")
-    parts = [when, summary.workspace_name or "", summary.user or ""]
+    parts = [
+        ARCHIVED_LABEL if summary.archived else "",
+        when,
+        summary.workspace_name or "",
+        summary.user or "",
+    ]
     return " · ".join(part for part in parts if part)
 
 
@@ -318,8 +329,17 @@ class _ConversationRowDelegate(QStyledItemDelegate):
                 ),
                 bar_color,
             )
+        archived = bool(index.data(ARCHIVED_ROLE))
+        if archived:
+            # Listed in place among live conversations, so it has to read
+            # as set aside at a glance: regular weight, in the dim colour.
+            title_font.setBold(False)
         title_color = option.palette.color(
-            QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
+            QPalette.ColorRole.HighlightedText
+            if selected
+            else QPalette.ColorRole.Mid
+            if archived
+            else QPalette.ColorRole.Text
         )
         # Dim, but still legible on the highlight — the highlighted text
         # colour is the only one guaranteed to contrast with a selected
@@ -525,8 +545,8 @@ class ConversationsSidebar(QWidget):
         # Ignored horizontally so its text cannot widen the column's floor.
         self._show_archived = QCheckBox("Show archived", self)
         self._show_archived.setToolTip(
-            "Archived conversations are listed under Archived at the bottom. "
-            "A search always includes them."
+            "List archived conversations in their usual place, dimmed and marked "
+            "Archived. A search always includes them."
         )
         self._show_archived.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._show_archived.toggled.connect(
@@ -641,8 +661,8 @@ class ConversationsSidebar(QWidget):
         self._apply_filter(self._search_edit.text())
 
     def _apply_filter(self, query: str) -> None:
-        """Rebuild the visible rows: pinned first, then the date groups,
-        then (when shown) the archived ones."""
+        """Rebuild the visible rows: pinned first, then the date groups.
+        Archived conversations, when shown, sit in their date group."""
         query = query.strip().lower()
         visible = self._all_summaries
         selected = self._user_filter.currentText()
@@ -670,8 +690,11 @@ class ConversationsSidebar(QWidget):
         show_archived = bool(query) or self._show_archived.isChecked()
 
         pinned = [summary for summary in visible if summary.pinned]
-        recent = [summary for summary in visible if not summary.kept]
-        archived = [summary for summary in visible if summary.archived] if show_archived else []
+        dated = [
+            summary
+            for summary in visible
+            if not summary.pinned and (show_archived or not summary.archived)
+        ]
 
         self._list.clear()
         self._ids_by_row = []
@@ -682,8 +705,7 @@ class ConversationsSidebar(QWidget):
         # each group exactly once, with no sorting or bucketing pass.
         sections = (
             (pinned, lambda _summary: PINNED_GROUP),
-            (recent, lambda summary: _date_group(summary.updated_at)),
-            (archived, lambda _summary: ARCHIVED_GROUP),
+            (dated, lambda summary: _date_group(summary.updated_at)),
         )
         current_group: str | None = None
         for summaries, group_of in sections:
@@ -704,6 +726,7 @@ class ConversationsSidebar(QWidget):
                 item = QListWidgetItem(label)
                 item.setData(TITLE_ROLE, summary.title or UNTITLED_LABEL)
                 item.setData(SUBTITLE_ROLE, _row_subtitle(summary, group=group))
+                item.setData(ARCHIVED_ROLE, summary.archived)
                 self._mark_current(item, summary.id == self._current_id)
                 self._list.addItem(item)
                 self._ids_by_row.append(summary.id)

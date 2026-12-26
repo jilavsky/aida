@@ -111,10 +111,12 @@ Right-click a conversation (or several) to keep it in view or put it away:
 - **Archive** hides it from the list without deleting anything. Its
   record, files and history stay as they were, and it can still be
   resumed. When anything is archived, a **Show archived (N)** box appears
-  under the list. Tick it to list archived conversations under
-  **Archived** at the bottom. A search always includes archived
-  conversations, so a finished one can be found again by its title or
-  content. **Unarchive** brings it back.
+  under the list. Tick it to list archived conversations in their usual
+  date group, dimmed, with **Archived** before the time. With the box
+  ticked, archiving a conversation leaves it where it is; only its look
+  changes. A search always includes archived conversations, so a
+  finished one can be found again by its title or content. **Unarchive**
+  brings it back.
 
 A conversation is either pinned or archived, not both: archiving a pinned
 one unpins it, and pinning an archived one brings it back. Like moving to
