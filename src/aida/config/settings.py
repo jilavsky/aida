@@ -82,32 +82,6 @@ def config_mtime(path: Path) -> float | None:
         return None
 
 
-def reload_for_editing(path: Path, load: Callable[[], T], current: T) -> tuple[T, float | None]:
-    """The file as saved now, and the modification time to pass back as
-    ``expected_mtime`` when saving it.
-
-    A dialog that edits one config file calls this when it opens, so it
-    starts from what every AIDA window has saved, not from the copy this
-    window loaded at startup; its save then only conflicts with a change
-    made while it is open. The time is read before the file, so a save
-    landing between the two is reported as a conflict, never lost.
-
-    Args:
-        path: The config file.
-        load: Reads and parses it (a ``load_*_config`` call).
-        current: Returned instead when the file cannot be read.
-
-    Returns:
-        ``(config, mtime)``.
-    """
-    mtime = config_mtime(path)
-    try:
-        return load(), mtime
-    except (ConfigFileError, OSError) as exc:
-        _logger.warning("could not reload %s, editing the loaded copy: %s", path, exc)
-        return current, mtime
-
-
 def _coerce(kind: str, value: Any) -> Any:
     """Coerce one config value to the type its field is declared with.
 

@@ -54,8 +54,9 @@ from a development machine.
       `ui/qt/main_window.py` (conversation management out of the window),
       `core/session.py` (`_start_session` into builders for folders and
       guard, knowledge bases, MCP, recorder) and `config/settings.py` (one
-      generic config loader). Review item S1;
-      `planning/completed/COMPLETED.md` §13. See also L1 and L7 in §4.
+      generic config loader; the six files' load and write now also run
+      through `config/store.py`'s `CONFIG_FILES`). Review item S1;
+      `planning/completed/COMPLETED.md` §13. See also L7 in §4.
 - [ ] **Comment hygiene, file by file when next touched**: a comment
       states the current invariant; the history stays in git.
       `core/session.py` and `ui/qt/bridge.py` are done. (`PLAN.md` §1.5)
@@ -68,8 +69,9 @@ from a development machine.
 ## 3. GUI usability pass
 
 Steps 1–3 shipped in 1.1.4 (`planning/completed/COMPLETED.md` §17).
-Reasoning in `PLAN.md` §1.7. Do L1 (§4) first: a rename rewrites several
-files at once and needs the same locked, merged writes.
+Reasoning in `PLAN.md` §1.7. L1 is done: a rename rewrites several files
+at once, through `ConfigStore` (`config/store.py`), one locked, merged
+write per file.
 
 ### Step 4
 
@@ -85,14 +87,6 @@ files at once and needs the same locked, merged writes.
 In order of value. The review itself, with R1–R14 closed, is
 `planning/completed/improvement_plan_2026-12.md`.
 
-- [ ] **L1 — One owner for the configuration files.** Every window keeps a
-      private copy of all settings, and each place that saves has its own
-      rule for merging (the cause of R1, R7 and R11). A small Qt-free
-      `ConfigStore` would do every read, locked field-level write and
-      merge, and tell the window when a file changed on disk, so open
-      windows update themselves. Combine it with the split of
-      `config/settings.py` in §2. Notes, quick tasks and skills typed in
-      two windows on one workspace are still last-save-wins until then.
 - [ ] **Stop for MCP calls.** Stop now ends a running script or command
       (L3) but still waits for an MCP call, since cancelling one does not
       stop the server's work. Decide per server or per tool whether a call

@@ -54,6 +54,9 @@ from aida.core.proc_lock import config_write_lock
 
 _logger = logging.getLogger(__name__)
 
+#: Where a ``Settings`` object keeps the store that owns it.
+_STORE_ATTRIBUTE = "_aida_config_store"
+
 #: ``AppConfig`` fields that describe this window rather than the user's
 #: settings: its size and place, what it last had open, whose it is, its
 #: collapsed sections and column widths. Reloading ``config.yaml`` because
@@ -267,6 +270,10 @@ class ConfigStore:
                 _logger.warning("could not read %s: %s", self.path(key), exc)
                 continue
             self._signatures[key] = signature
+        # The store lives as long as the Settings it owns, and is found
+        # from them (``store_for``); not a dataclass field, so it is not
+        # compared, printed or saved.
+        object.__setattr__(settings, _STORE_ATTRIBUTE, self)
         #: Called with the keys of files whose changes made elsewhere an
         #: operation has just taken in (a reload, or a save that merged
         #: them). The GUI redraws what shows them.
@@ -303,6 +310,18 @@ class ConfigStore:
             return False
         self._take(key, loaded, signature)
         return True
+
+    def revert(self, key: str) -> None:
+        """Drop this side's unsaved edits of ``key``: the copy becomes the
+        file as it is now (a save the user cancelled)."""
+        signature = _signature(self.path(key))
+        try:
+            loaded = CONFIG_FILES[key].load(self._base_dir)
+        except (ConfigFileError, OSError) as exc:
+            _logger.warning("could not reload %s: %s", self.path(key), exc)
+            loaded = copy.deepcopy(self._baselines[key])
+            signature = self._signatures[key]
+        self._take(key, loaded, signature, replace_view=True)
 
     def reload_changed(self) -> set[str]:
         """Take in every file changed on disk; their keys. Also reported
@@ -494,11 +513,34 @@ class ConfigStore:
                 _logger.exception("config change handler failed")
 
 
+def store_for(settings: Settings) -> ConfigStore:
+    """The ``ConfigStore`` that owns ``settings`` — a window's, when the
+    dialog editing them was opened from one — or else a new store for
+    them, kept with them from then on, that reads each file again before
+    using it (``known=False``)."""
+    store = getattr(settings, _STORE_ATTRIBUTE, None)
+    if isinstance(store, ConfigStore) and store.settings is settings:
+        return store
+    return ConfigStore(settings, known=False)
+
+
+def describe_conflict(path: str) -> str:
+    """A conflict path from ``merge3`` as a reader names it:
+    ``"servers/pyirena/env/TOKEN"`` -> ``"pyirena: env TOKEN"``."""
+    parts = path.split("/")
+    if len(parts) < 2:
+        return path.replace("_", " ")
+    rest = " ".join(part.replace("_", " ") for part in parts[2:])
+    return f"{parts[1]}: {rest}" if rest else parts[1]
+
+
 __all__ = [
     "CONFIG_FILES",
     "MISSING",
     "WINDOW_STATE_FIELDS",
     "ConfigStore",
     "SaveResult",
+    "describe_conflict",
     "merge3",
+    "store_for",
 ]

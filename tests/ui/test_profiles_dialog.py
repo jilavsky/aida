@@ -476,3 +476,78 @@ def test_dialog_keeps_a_profile_another_window_saved_before_it_opened(qapp, aida
     assert dialog._save_providers()
 
     assert {"theirs", "mine"} <= set(load_providers_config().profiles)
+
+
+# --- saving while another window saves (L1) -----------------------------------
+
+
+def test_a_profile_another_window_saves_while_the_dialog_is_open_is_kept(qapp, aida_home):
+    """Before L1 the dialog refused to save once the file had changed since
+    it opened; now the two windows' edits are merged."""
+    from aida.config.settings import save_providers_config
+
+    this_window = load_settings()
+    dialog = ProfilesDialog(this_window, None)
+    other_window = load_settings()
+    other_window.providers.profiles["theirs"] = ProviderProfile(
+        name="theirs", kind="openai_compat", model="m"
+    )
+    save_providers_config(other_window.providers)  # while the dialog is open
+
+    this_window.providers.profiles["mine"] = ProviderProfile(
+        name="mine", kind="openai_compat", model="m"
+    )
+    assert dialog._save_providers()
+    assert {"theirs", "mine"} <= set(load_providers_config().profiles)
+    assert {"theirs", "mine"} <= set(this_window.providers.profiles)
+
+
+def _conflicting_model(qapp, aida_home, monkeypatch, button: str):
+    from aida.config.settings import save_providers_config
+
+    base = load_settings()
+    base.providers.profiles["p"] = ProviderProfile(name="p", kind="openai_compat", model="m0")
+    save_settings(base)
+    this_window = load_settings()
+    dialog = ProfilesDialog(this_window, None)
+    other_window = load_settings()
+    other_window.providers.profiles["p"].model = "theirs"
+    save_providers_config(other_window.providers)
+
+    asked = []
+
+    def _fake_exec(box):
+        asked.append(box.text())
+        if button == "Cancel":
+            box.button(QMessageBox.StandardButton.Cancel).click()
+        else:
+            next(b for b in box.buttons() if b.text() == button).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    this_window.providers.profiles["p"].model = "mine"
+    saved = dialog._save_providers()
+    return saved, asked, this_window
+
+
+def test_the_same_field_changed_in_both_windows_asks_and_keeps_mine(qapp, aida_home, monkeypatch):
+    saved, asked, _window = _conflicting_model(qapp, aida_home, monkeypatch, "Keep Mine")
+    assert saved
+    assert "p: model" in asked[0]
+    assert load_providers_config().profiles["p"].model == "mine"
+
+
+def test_keeping_the_other_windows_value(qapp, aida_home, monkeypatch):
+    saved, _asked, window = _conflicting_model(
+        qapp, aida_home, monkeypatch, "Keep the Other Window's"
+    )
+    assert saved
+    assert load_providers_config().profiles["p"].model == "theirs"
+    assert window.providers.profiles["p"].model == "theirs"
+
+
+def test_cancelling_a_conflict_drops_the_unsaved_edit(qapp, aida_home, monkeypatch):
+    saved, _asked, window = _conflicting_model(qapp, aida_home, monkeypatch, "Cancel")
+    assert not saved
+    assert load_providers_config().profiles["p"].model == "theirs"
+    assert window.providers.profiles["p"].model == "theirs"  # shows the file again

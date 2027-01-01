@@ -86,12 +86,21 @@ At the right-hand end, separated from the rest:
   neither closing it nor dragging its columns changes the first window's
   saved size, position or column widths. Both windows share one `~/.aida`:
   conversations started in one appear in the other's sidebar, and AIDA's
-  database and config files are safe to use from two copies at once. Each
-  **Configure** dialog starts from the files as saved, so it shows what the
-  other window saved, and saves only what you change in it. One exception:
-  notes, quick tasks and skills of a workspace open in both windows are
-  saved whole, so the window that saves last wins. Type a workspace's notes
-  in one window at a time.
+  database and config files are safe to use from two copies at once.
+
+  Each window takes in what the other saves within a couple of seconds:
+  workspaces (folders, safety, notes, quick tasks), providers, MCP servers,
+  knowledge bases and Settings. A **Configure** dialog starts from the
+  files as saved, and when you save, your changes are merged with
+  whatever the other window saved meanwhile, down to single fields: one
+  window can add an MCP server while the other edits a workspace, and both
+  changes stay. Quick tasks and skills added in each window are all kept.
+  Only when both windows changed the *same* field to different values
+  does AIDA ask which to keep: **Keep Mine**, **Keep the Other Window's**,
+  or **Cancel**, which drops your unsaved change. Workspace notes typed in
+  both windows at once ask the same way, since free text cannot be merged.
+  Your own window's size, columns, open sections and active user are never
+  taken from the other window.
 - **File → Open Config / Records / Scratch / Skills Folder** — opens each
   of AIDA's own folders in the system file browser, so you never have to
   hunt for them. The config, scratch and skills folders live under

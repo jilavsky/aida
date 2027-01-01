@@ -1240,3 +1240,62 @@ on `messages.seq` and needs a guard first).
   new index continues the old one's chunk ids, because a chat's
   `VectorCache` reloads on `(row count, highest id)` and a same-size
   rebuild numbered from 1 would have kept the old vectors.
+
+## 21. One owner for the configuration files (L1, 2027-01-01)
+
+Before: each window held a private `Settings`; dialogs re-read a file on
+opening and refused to save when its modification time had changed; the
+session column wrote single fields; notes, quick tasks and skills were
+written whole, so the last save won (R1, R7, R11). Nothing told a window
+that another had saved.
+
+`aida.config.store.ConfigStore` now does every read and write of the six
+files for a window:
+
+- **Baseline = the file as last read or written**, kept per file with a
+  signature (`mtime_ns`, size; the size catches two writes in one tick).
+  What the in-memory copy holds beyond the baseline is this side's
+  unsaved edit. That distinction is what everything else rests on; an
+  earlier version took the baseline from memory, and in-memory-only
+  values were then taken for unchanged and overwritten by the file.
+- **`save(key)` is a three-way merge** (`merge3`) of baseline, this copy
+  and the file now, under the file's lock: dataclasses field by field,
+  mappings key by key with a `MISSING` marker (which must survive
+  `deepcopy`, or removed entries come back), lists by additions and
+  removals. Only a leaf changed differently on both sides is a conflict;
+  the GUI asks Keep Mine / Keep the Other Window's / Cancel, and Cancel
+  reverts the copy to the file. A refused save changes nothing in
+  memory, so the edit asked about is still there.
+- **`update_workspace` / `update_app` / `delete_workspace`** are the
+  field-level writes, reimplemented inside the store so the "changed
+  elsewhere?" check happens under the same lock as the write. What an
+  update just wrote is taken from the file (`adopt`), even where the copy
+  differed.
+- **`reload_changed()`** takes in files changed elsewhere, merging this
+  side's unsaved edits, and keeps `WINDOW_STATE_FIELDS` (geometry, last
+  workspace and profile, active user, collapsed sections, splitter) from
+  this window. Every operation that took in others' changes reports them
+  through `on_external_change`.
+- **Finding the store**: a `Settings` object carries the store that owns
+  it (`store_for`), so dialogs opened from a window, from onboarding or
+  from another dialog all use the window's store without a new
+  constructor argument. A weak registry was tried first; the private
+  store of a dialog was then collected between calls and the next one
+  captured the dialog's in-place edit as its baseline.
+
+In the window: a 2-second poll (a stat of six files, paused while a modal
+dialog is open, stopped on close) feeds the same redraws the editors
+already use (`_reload_workspace_after_editor`, the profile selector, the
+MCP and knowledge panels, and `_apply_app_settings_to_session`, now
+shared with Settings → OK). Quick tasks and skills merge with
+`merge_list_edits`, which now returns a side's list unchanged, order
+included, when only that side changed it. Notes cannot be merged as text:
+a pending notes edit is saved before changes are taken in, against the
+notes this window loaded, so a concurrent edit is asked about; the notes
+box is only rewritten when its text differs, so typing is not disturbed
+by unrelated fields. Dialogs lost `reload_for_editing` and their mtime
+bookkeeping; the workflow editor keeps `save_or_warn_conflict`, since
+each workflow is a separate file outside the six. The CLI still loads and
+saves directly: its load-to-save window is a single command.
+
+Not done here: splitting `config/settings.py` (TODO §2).

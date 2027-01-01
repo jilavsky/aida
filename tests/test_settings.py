@@ -1416,30 +1416,3 @@ def test_delete_workspace_config_keeps_the_other_saved_workspaces(aida_home: Pat
     assert set(load_workspaces_config().workspaces) == {"w2"}
     delete_workspace_config("missing")  # no error
     assert set(load_workspaces_config().workspaces) == {"w2"}
-
-
-def test_reload_for_editing_returns_the_saved_file_and_its_time(aida_home: Path):
-    from aida.config.paths import app_config_path
-    from aida.config.settings import reload_for_editing
-
-    loaded = load_app_config()
-    other = load_app_config()
-    other.font_size = 21
-    save_app_config(other)
-
-    fresh, mtime = reload_for_editing(app_config_path(), load_app_config, loaded)
-
-    assert fresh.font_size == 21
-    assert mtime == config_mtime(app_config_path())
-
-
-def test_reload_for_editing_keeps_the_loaded_copy_when_the_file_is_broken(aida_home: Path):
-    from aida.config.paths import app_config_path
-    from aida.config.settings import reload_for_editing
-
-    loaded = load_app_config()
-    app_config_path().write_text("font_size: [unclosed\n", encoding="utf-8")
-
-    fresh, _mtime = reload_for_editing(app_config_path(), load_app_config, loaded)
-
-    assert fresh is loaded

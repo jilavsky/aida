@@ -35,7 +35,7 @@ import contextlib
 import json
 from pathlib import Path
 
-from aida.config.paths import install_bundled_skills, mcp_config_path
+from aida.config.paths import install_bundled_skills
 from aida.config.secrets import set_secret
 from aida.config.settings import (
     ConfigFileError,
@@ -43,13 +43,10 @@ from aida.config.settings import (
     McpServerConfig,
     Settings,
     WorkspacesConfig,
-    config_mtime,
-    load_mcp_config,
-    reload_for_editing,
-    save_mcp_config,
-    update_workspace_config,
 )
+from aida.config.store import store_for
 from aida.core.context import list_skills
+from aida.core.proc_lock import ConfigLockTimeoutError
 from aida.mcp.bernardyn_setup import DEFAULT_SERVER_NAME as BERNARDYN_SERVER_NAME
 from aida.mcp.bernardyn_setup import (
     bernardyn_server_config,
@@ -90,7 +87,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.config_conflict import save_config
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
 from aida.ui.qt.rich_text import plain_text_html, set_markdown_without_html
@@ -657,21 +654,19 @@ class GroupsDialog(QDialog):
 
     def __init__(
         self,
-        mcp_config: McpConfig,
+        settings: Settings,
         *,
         on_changed,
         bridge=None,
-        workspaces: WorkspacesConfig | None = None,
         active_workspace: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("MCP Groups")
-        self._mcp_config = mcp_config
-        self._mcp_mtime = config_mtime(mcp_config_path())
+        self._settings = settings
+        store_for(settings).refresh("mcp")
         self._on_changed = on_changed
         self._bridge = bridge
-        self._workspaces = workspaces
         self._active_workspace = active_workspace
         #: Whether Use in Workspace… saved a change to workspaces.yaml.
         self.workspaces_changed = False
@@ -691,14 +686,13 @@ class GroupsDialog(QDialog):
         delete_button = QPushButton("Delete…", self)
         delete_button.clicked.connect(self._on_delete)
         buttons.addWidget(delete_button)
-        if workspaces is not None:
-            use_button = QPushButton("Use in Workspace…", self)
-            use_button.setToolTip(
-                "Make the selected group the MCP group of a workspace. It applies from "
-                "that workspace's next conversation."
-            )
-            use_button.clicked.connect(self._on_use_in_workspace)
-            buttons.addWidget(use_button)
+        use_button = QPushButton("Use in Workspace…", self)
+        use_button.setToolTip(
+            "Make the selected group the MCP group of a workspace. It applies from "
+            "that workspace's next conversation."
+        )
+        use_button.clicked.connect(self._on_use_in_workspace)
+        buttons.addWidget(use_button)
         layout.addLayout(buttons)
 
         close_row = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -707,32 +701,24 @@ class GroupsDialog(QDialog):
         layout.addWidget(close_row)
 
     @property
-    def mcp_config(self) -> McpConfig:
-        """The MCP config this dialog edited, as last saved or reloaded."""
-        return self._mcp_config
+    def _mcp_config(self) -> McpConfig:
+        return self._settings.mcp
 
     @property
-    def workspaces(self) -> WorkspacesConfig | None:
-        """The workspaces as last saved by Use in Workspace…, or as given."""
-        return self._workspaces
+    def mcp_config(self) -> McpConfig:
+        """The MCP config this dialog edited, as last saved or reloaded."""
+        return self._settings.mcp
+
+    @property
+    def workspaces(self) -> WorkspacesConfig:
+        """The workspaces, as last saved by Use in Workspace… or loaded."""
+        return self._settings.workspaces
 
     def _save_mcp_config(self) -> bool:
-        """Saves ``self._mcp_config``, warning (rather than silently
-        overwriting) if another AIDA window changed ``mcp.json`` since this
-        dialog opened. On conflict, the pending in-memory edit is discarded
-        and replaced with what's actually on disk (simpler and more
-        reliable than hand-inverting the mutation just made). Returns
-        whether the save actually happened; ``_refresh()`` is always safe to
-        call afterward since ``self._mcp_config`` is valid either way."""
-        result = save_or_warn_conflict(
-            self, lambda: save_mcp_config(self._mcp_config, expected_mtime=self._mcp_mtime)
-        )
-        if result is None:
-            self._mcp_config = load_mcp_config()
-            self._mcp_mtime = config_mtime(mcp_config_path())
-            return False
-        self._mcp_mtime = config_mtime(mcp_config_path())
-        return True
+        """Saves the MCP config, merged with what another AIDA window saved
+        (``save_config``). Returns whether it was saved; ``_refresh()`` is
+        always safe to call afterward."""
+        return save_config(self, self._settings, "mcp")
 
     def _refresh(self) -> None:
         self._list.clear()
@@ -749,10 +735,12 @@ class GroupsDialog(QDialog):
 
     def _used_by_suffix(self, group: str) -> str:
         """ "  · used by a, b" for the workspaces whose MCP group this is."""
-        if self._workspaces is None:
-            return ""
         users = sorted(
-            (ws.name for ws in self._workspaces.workspaces.values() if ws.mcp_group == group),
+            (
+                ws.name
+                for ws in self._settings.workspaces.workspaces.values()
+                if ws.mcp_group == group
+            ),
             key=str.casefold,
         )
         return f"  · used by {', '.join(users)}" if users else ""
@@ -780,9 +768,9 @@ class GroupsDialog(QDialog):
 
     def _on_use_in_workspace(self) -> None:
         group = self._selected_group_name()
-        if not group or self._workspaces is None:
+        if not group:
             return
-        names = sorted(self._workspaces.workspaces, key=str.casefold)
+        names = sorted(self._settings.workspaces.workspaces, key=str.casefold)
         if not names:
             QMessageBox.information(
                 self, "No Workspaces", "There are no workspaces yet. Add one in Workspaces…."
@@ -799,7 +787,7 @@ class GroupsDialog(QDialog):
         )
         if not ok or not name:
             return
-        previous = self._workspaces.workspaces[name].mcp_group
+        previous = self._settings.workspaces.workspaces[name].mcp_group
         if previous == group:
             QMessageBox.information(
                 self,
@@ -808,8 +796,8 @@ class GroupsDialog(QDialog):
             )
             return
         try:
-            self._workspaces = update_workspace_config(name, {"mcp_group": group})
-        except (ConfigFileError, KeyError, OSError) as exc:
+            store_for(self._settings).update_workspace(name, {"mcp_group": group})
+        except (ConfigFileError, ConfigLockTimeoutError, KeyError, OSError) as exc:
             QMessageBox.warning(
                 self,
                 "Use Group in Workspace",
@@ -1169,9 +1157,7 @@ class McpManagementDialog(QDialog):
         self.workspaces_changed = False
         # Starts from mcp.json as saved now: a server another AIDA window
         # added since this one started is kept by this dialog's saves.
-        self._settings.mcp, self._mcp_mtime = reload_for_editing(
-            mcp_config_path(), load_mcp_config, settings.mcp
-        )
+        store_for(settings).refresh("mcp")
         self._bridge = bridge
         self._skills_dir = skills_dir
         self._tool_rows: list[_ToolPermissionRow] = []
@@ -1291,23 +1277,11 @@ class McpManagementDialog(QDialog):
     # --- rendering -----------------------------------------------------------
 
     def _save_mcp_config(self) -> bool:
-        """Saves ``self._settings.mcp``, warning (rather than silently
-        overwriting) if another AIDA window changed ``mcp.json`` since this
-        dialog opened. On conflict, the pending in-memory edit is discarded
-        and ``self._settings.mcp`` is replaced with what's actually on disk
-        — reloading is simpler and more reliable than hand-inverting
-        whatever mutation each caller just made. Returns whether the save
-        actually happened; callers should refresh their list/detail views
-        either way, since a conflict changes what's showing."""
-        result = save_or_warn_conflict(
-            self, lambda: save_mcp_config(self._settings.mcp, expected_mtime=self._mcp_mtime)
-        )
-        if result is None:
-            self._settings.mcp = load_mcp_config()
-            self._mcp_mtime = config_mtime(mcp_config_path())
-            return False
-        self._mcp_mtime = config_mtime(mcp_config_path())
-        return True
+        """Saves ``self._settings.mcp``, merged with what another AIDA window
+        saved (``save_config``). Returns whether it was saved; callers
+        refresh their list/detail views either way, since a cancelled
+        conflict puts back what the file holds."""
+        return save_config(self, self._settings, "mcp")
 
     def _configs(self) -> dict[str, McpServerConfig]:
         return self._settings.mcp.servers
@@ -1906,23 +1880,15 @@ class McpManagementDialog(QDialog):
     def _on_groups(self) -> None:
         active = self._active_workspace()
         dialog = GroupsDialog(
-            self._settings.mcp,
+            self._settings,
             on_changed=self._refresh_server_list,
             bridge=self._bridge,
-            workspaces=self._settings.workspaces,
             active_workspace=active.name if active is not None else None,
             parent=self,
         )
         dialog.exec()
-        if dialog.workspaces_changed and dialog.workspaces is not None:
-            self._settings.workspaces = dialog.workspaces
+        if dialog.workspaces_changed:
             self.workspaces_changed = True
-        # The groups dialog saved mcp.json itself, or reloaded it after a
-        # conflict: continue from the file, so this dialog's next save is
-        # not taken for another window's change.
-        self._settings.mcp, self._mcp_mtime = reload_for_editing(
-            mcp_config_path(), load_mcp_config, dialog.mcp_config
-        )
         self._refresh_server_list()
 
     def _on_skills(self) -> None:

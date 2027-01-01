@@ -28,17 +28,13 @@ import contextlib
 
 from keyring.errors import KeyringError
 
-from aida.config.paths import providers_config_path
 from aida.config.secrets import describe_keyring_error, set_secret
 from aida.config.settings import (
     EmbeddingProfile,
     ProviderProfile,
     Settings,
-    config_mtime,
-    load_providers_config,
-    reload_for_editing,
-    save_providers_config,
 )
+from aida.config.store import store_for
 from aida.ui.qt._qt import (
     QAbstractItemView,
     QCheckBox,
@@ -59,7 +55,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.config_conflict import save_config
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
@@ -449,9 +445,7 @@ class ProfilesDialog(QDialog):
         remember_dialog_size(self, 780, 540)
         self._settings = settings
         # Starts from providers.yaml as saved now, not this window's copy.
-        self._settings.providers, self._providers_mtime = reload_for_editing(
-            providers_config_path(), load_providers_config, settings.providers
-        )
+        store_for(settings).refresh("providers")
         self._bridge = bridge
 
         layout = QVBoxLayout(self)
@@ -586,24 +580,10 @@ class ProfilesDialog(QDialog):
         self._provider_details_label.setText("\n".join(_provider_detail_lines(profile)))
 
     def _save_providers(self) -> bool:
-        """Saves ``self._settings.providers``, warning (rather than
-        silently overwriting) if another AIDA window changed
-        ``providers.yaml`` since this dialog opened. On conflict, the
-        pending in-memory edit is discarded and replaced with what's
-        actually on disk. Returns whether the save actually happened;
-        callers should refresh their list either way."""
-        result = save_or_warn_conflict(
-            self,
-            lambda: save_providers_config(
-                self._settings.providers, expected_mtime=self._providers_mtime
-            ),
-        )
-        if result is None:
-            self._settings.providers = load_providers_config()
-            self._providers_mtime = config_mtime(providers_config_path())
-            return False
-        self._providers_mtime = config_mtime(providers_config_path())
-        return True
+        """Saves ``self._settings.providers``, merged with what another AIDA
+        window saved (``save_config``). Returns whether it was saved;
+        callers refresh their list either way."""
+        return save_config(self, self._settings, "providers")
 
     def _store_secret(self, secret_ref: str, value: str) -> None:
         """Store a secret, warning rather than crashing on a locked/broken

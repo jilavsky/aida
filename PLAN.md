@@ -215,13 +215,14 @@ concrete asks for it.
   including a traced map of the eight places a secret lands in AIDA today,
   none of them redacted. No decision taken; the manual "log in once a day,
   work inside that session" practice covers the attended case meanwhile.
-- **Two AIDA instances sharing `~/.aida`** — the config-write half is no
-  longer unguarded: `aida.core.proc_lock.config_write_lock` plus an
-  `expected_mtime` check on every `save_*_config` call (`CHANGELOG.md`
-  Unreleased) turns a silently-lost concurrent edit into an explicit
-  conflict the caller can react to, without adding a single-instance lock
-  that would block the two-instances-on-purpose beamline workflow this
-  exists to support. The SQLite half was already covered (WAL +
+- **Two AIDA instances sharing `~/.aida`** — the config half is handled
+  by `aida.config.store.ConfigStore` (L1, 2027-01-01): every GUI save is
+  a locked three-way merge with what the other instance saved, a field
+  both changed differently is asked about, and open windows take in each
+  other's changes. No single-instance lock, which would block the
+  two-instances-on-purpose beamline workflow this exists to support. The
+  CLI still saves with `config_write_lock` and an optional
+  `expected_mtime`. The SQLite half was already covered (WAL +
   `busy_timeout`, `aida.persistence.db`). The shipped user layer makes concurrent instances
   materially more likely (two people at one beamline machine); see
   `planning/completed/multiuser_plan.md` §6 for what else that graduation needs.

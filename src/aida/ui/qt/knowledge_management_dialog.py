@@ -20,15 +20,12 @@ from __future__ import annotations
 
 import contextlib
 
-from aida.config.paths import knowledge_config_path, knowledge_db_path
+from aida.config.paths import knowledge_db_path
 from aida.config.settings import (
     KnowledgeBaseConfig,
     Settings,
-    config_mtime,
-    load_knowledge_config,
-    reload_for_editing,
-    save_knowledge_config,
 )
+from aida.config.store import store_for
 from aida.knowledge.rag import index as kb_index
 from aida.knowledge.rag.ingest import IngestResult, normalize_source_folder
 from aida.ui.qt._qt import (
@@ -49,7 +46,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.config_conflict import save_config
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.rich_text import plain_text_html
@@ -263,9 +260,7 @@ class KnowledgeManagementDialog(QDialog):
         remember_dialog_size(self, 820, 540)
         self._settings = settings
         # Starts from knowledge.yaml as saved now, not this window's copy.
-        self._settings.knowledge, self._knowledge_mtime = reload_for_editing(
-            knowledge_config_path(), load_knowledge_config, settings.knowledge
-        )
+        store_for(settings).refresh("knowledge")
         self._bridge = bridge
 
         outer = QHBoxLayout(self)
@@ -361,24 +356,10 @@ class KnowledgeManagementDialog(QDialog):
         return self._settings.knowledge.knowledge_bases
 
     def _save_knowledge_config(self) -> bool:
-        """Saves ``self._settings.knowledge``, warning (rather than
-        silently overwriting) if another AIDA window changed
-        ``knowledge.yaml`` since this dialog opened. On conflict, the
-        pending in-memory edit is discarded and replaced with what's
-        actually on disk. Returns whether the save actually happened;
+        """Saves ``self._settings.knowledge``, merged with what another AIDA
+        window saved (``save_config``). Returns whether it was saved;
         ``_refresh_kb_list()`` is always safe to call afterward."""
-        result = save_or_warn_conflict(
-            self,
-            lambda: save_knowledge_config(
-                self._settings.knowledge, expected_mtime=self._knowledge_mtime
-            ),
-        )
-        if result is None:
-            self._settings.knowledge = load_knowledge_config()
-            self._knowledge_mtime = config_mtime(knowledge_config_path())
-            return False
-        self._knowledge_mtime = config_mtime(knowledge_config_path())
-        return True
+        return save_config(self, self._settings, "knowledge")
 
     def _selected_name(self) -> str | None:
         item = self._kb_list.currentItem()
@@ -497,11 +478,11 @@ class KnowledgeManagementDialog(QDialog):
         del self._settings.knowledge.knowledge_bases[name]
         saved = self._save_knowledge_config()
         # Only unlink the index file once its config entry is actually
-        # gone — on a conflict, _save_knowledge_config() just reloaded
-        # self._settings.knowledge from disk, where this knowledge base
-        # still exists, so deleting its index file here would orphan a
-        # config entry that's still pointing at it.
-        if saved and answer == QMessageBox.StandardButton.Yes:
+        # gone: a cancelled save, or keeping another window's change to this
+        # same knowledge base, leaves the entry, and deleting its index
+        # would orphan it.
+        gone = name not in self._settings.knowledge.knowledge_bases
+        if saved and gone and answer == QMessageBox.StandardButton.Yes:
             knowledge_db_path(name).unlink(missing_ok=True)
             kb_index.build_file_for(knowledge_db_path(name)).unlink(missing_ok=True)
         self._refresh_kb_list()

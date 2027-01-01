@@ -361,7 +361,8 @@ def test_groups_dialog_add_creates_a_brand_new_group_from_selected_servers(
         }
     )
     changed = []
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: changed.append(True))
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: changed.append(True))
 
     def fake_exec(self):
         self._name_edit.setText("everything")
@@ -383,7 +384,8 @@ def test_groups_dialog_add_creates_a_brand_new_group_from_selected_servers(
 def test_groups_dialog_add_cancelled_makes_no_changes(qapp, aida_home: Path, monkeypatch):
     settings = load_settings()
     settings.mcp = McpConfig(servers={"pyirena": McpServerConfig(name="pyirena", command="/x")})
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
 
     monkeypatch.setattr(_AddGroupDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
     dialog._on_add()
@@ -396,7 +398,8 @@ def test_groups_dialog_add_with_no_servers_configured_warns_instead_of_opening(
 ):
     settings = load_settings()
     settings.mcp = McpConfig(servers={})
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
 
     opened = []
     monkeypatch.setattr(_AddGroupDialog, "exec", lambda self: opened.append(True))
@@ -417,7 +420,8 @@ def test_groups_dialog_rename(qapp, aida_home: Path, monkeypatch):
         servers={"pyirena": McpServerConfig(name="pyirena", command="/x", groups=["analysis"])}
     )
     changed = []
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: changed.append(True))
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: changed.append(True))
     dialog._list.setCurrentRow(0)
 
     monkeypatch.setattr(
@@ -434,7 +438,8 @@ def test_groups_dialog_delete(qapp, aida_home: Path, monkeypatch):
     settings.mcp = McpConfig(
         servers={"pyirena": McpServerConfig(name="pyirena", command="/x", groups=["analysis"])}
     )
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
     dialog._list.setCurrentRow(0)
 
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -475,7 +480,8 @@ def test_groups_dialog_sums_tool_counts_across_running_members(qapp, aida_home: 
         }
     )
     bridge = _StubBridge(_StubMcpManager({"a": ["t1", "t2"], "b": ["t3"]}))
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, bridge=bridge)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None, bridge=bridge)
 
     text = dialog._list.item(0).text()
     assert "3 tools" in text
@@ -490,7 +496,8 @@ def test_groups_dialog_notes_partial_running_members(qapp, aida_home: Path):
         }
     )
     bridge = _StubBridge(_StubMcpManager({"a": ["t1"]}))  # b not running
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, bridge=bridge)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None, bridge=bridge)
 
     text = dialog._list.item(0).text()
     assert "1 tool" in text
@@ -501,7 +508,8 @@ def test_groups_dialog_notes_when_nothing_is_running(qapp, aida_home: Path):
     settings = load_settings()
     settings.mcp = McpConfig(servers={"a": McpServerConfig(name="a", command="/x", groups=["g1"])})
 
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)  # no bridge at all
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)  # no bridge at all
 
     text = dialog._list.item(0).text()
     assert "not running" in text
@@ -1157,7 +1165,6 @@ def _groups_with_workspaces(aida_home: Path):
     from aida.config.settings import (
         WorkspaceConfig,
         WorkspacesConfig,
-        save_workspaces_config,
     )
 
     settings = load_settings()
@@ -1173,7 +1180,7 @@ def _groups_with_workspaces(aida_home: Path):
             "usaxs": WorkspaceConfig(name="usaxs", mcp_group="none"),
         }
     )
-    save_workspaces_config(settings.workspaces, aida_home)
+    save_settings(settings)  # the dialog starts from the files as saved
     return settings
 
 
@@ -1187,7 +1194,7 @@ def _select_group(dialog: GroupsDialog, name: str) -> None:
 
 def test_group_rows_say_which_workspaces_use_them(qapp, aida_home: Path):
     settings = _groups_with_workspaces(aida_home)
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, workspaces=settings.workspaces)
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
     rows = [dialog._list.item(row).text() for row in range(dialog._list.count())]
     assert any(row.startswith("analysis") and "used by saxs" in row for row in rows)
     assert not any(row.startswith("beamline") and "used by" in row for row in rows)
@@ -1209,12 +1216,7 @@ def test_use_in_workspace_writes_only_the_mcp_group(qapp, aida_home: Path, monke
     monkeypatch.setattr(
         mcp_management_dialog.QMessageBox, "information", lambda *args: told.append(args[2])
     )
-    dialog = GroupsDialog(
-        settings.mcp,
-        on_changed=lambda: None,
-        workspaces=settings.workspaces,
-        active_workspace="usaxs",
-    )
+    dialog = GroupsDialog(settings, on_changed=lambda: None, active_workspace="usaxs")
     _select_group(dialog, "beamline")
     dialog._on_use_in_workspace()
 
@@ -1236,7 +1238,7 @@ def test_use_in_workspace_cancelled_or_unchanged_saves_nothing(qapp, aida_home: 
     settings = _groups_with_workspaces(aida_home)
     monkeypatch.setattr(mcp_management_dialog.QInputDialog, "getItem", lambda *a: ("saxs", False))
     monkeypatch.setattr(mcp_management_dialog.QMessageBox, "information", lambda *a: None)
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, workspaces=settings.workspaces)
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
     _select_group(dialog, "analysis")
     dialog._on_use_in_workspace()
     assert not dialog.workspaces_changed
@@ -1246,10 +1248,10 @@ def test_use_in_workspace_cancelled_or_unchanged_saves_nothing(qapp, aida_home: 
     assert not dialog.workspaces_changed
 
 
-def test_without_workspaces_there_is_no_use_in_workspace_button(qapp, aida_home: Path):
+def test_the_groups_dialog_offers_use_in_workspace(qapp, aida_home: Path):
     from aida.ui.qt._qt import QPushButton
 
     settings = _groups_with_workspaces(aida_home)
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
     labels = [button.text() for button in dialog.findChildren(QPushButton)]
-    assert "Use in Workspace…" not in labels
+    assert "Use in Workspace…" in labels
