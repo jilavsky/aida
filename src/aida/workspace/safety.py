@@ -62,6 +62,22 @@ logger = get_logger("safety")
 # module's docstring for why the cycle is real, not hypothetical.
 
 
+def _path_parts(argument: str) -> list[str]:
+    """What in one command argument could name a path (see
+    ``SafetyGuard.paths_outside``)."""
+    if not argument.startswith("-"):
+        return [argument] if argument else []
+    if "=" in argument:
+        value = argument.split("=", 1)[1]
+        return [value] if value else []
+    if len(argument) > 2 and argument[1] != "-":
+        for marker in ("~/", "/", "\\"):
+            index = argument.find(marker, 2)
+            if index != -1:
+                return [argument[index:]]
+    return []
+
+
 def normalize_path(path: str | Path) -> Path:
     """Resolves symlinks and collapses ``..`` (PLAN.md: "path normalization
     incl. network mounts & symlinks") so containment checks can't be
@@ -377,19 +393,25 @@ class SafetyGuard:
     async def authorize_execute(self, command: str, cwd: str | Path) -> Path:
         """Gates a raw shell command (Phase 9: ``run_command``).
 
-        A command runs without asking, in either safety mode, when both
-        hold: ``cwd`` is inside ``allowed_roots`` and ``command`` matches
-        ``command_allowlist``. Listing a command is the user's explicit
-        consent, the same in ``confirm`` as in ``relaxed`` mode (DESIGN.md
-        §5, 2026-12-23). Either one failing means "always confirm" — DESIGN.md
-        §5 groups "shell commands not on the command allowlist" with "paths
-        outside allowed folders" as the two always-confirm cases. Returns
+        A command runs without asking, in either safety mode, when all
+        hold: ``cwd`` is inside ``allowed_roots``, ``command`` matches
+        ``command_allowlist``, and no argument the pattern's ``*`` accepted
+        names a path outside ``allowed_roots`` (``paths_outside``).
+        Listing a command is the user's explicit consent, the same in
+        ``confirm`` as in ``relaxed`` mode (DESIGN.md §5, 2026-12-23), but
+        only for the allowed folders: ``cat *`` does not consent to
+        ``cat ~/.ssh/id_rsa``. Anything else always asks — DESIGN.md §5
+        groups "shell commands not on the command allowlist" with "paths
+        outside allowed folders" as the always-confirm cases. A path outside
+        is asked about every time, never remembered for the chat. Returns
         the resolved ``cwd`` (the caller launches the subprocess there),
         same "authorize returns the path to actually use" shape as
         ``authorize_read``/``authorize_write``."""
         candidate = normalize_path(cwd)
         inside = self._containing_root(candidate) is not None
-        allowlisted = self.command_allowlist.is_allowed(command)
+        accepted = self.command_allowlist.match(command)
+        allowlisted = accepted is not None
+        outside = self.paths_outside(accepted, candidate) if inside and accepted else []
         logger.debug(
             "authorize execute %r cwd=%s (inside_allowed_roots=%s allowlisted=%s mode=%s)",
             command,
@@ -405,6 +427,34 @@ class SafetyGuard:
         # from a directory also silences *different* future commands run
         # from that same directory for the rest of the chat).
         remember_scope = str(candidate)
+
+        if inside and allowlisted and outside:
+            shown = ", ".join(str(path) for path in outside[:3])
+            logger.info(
+                "execute names a path outside the allowed folders, requesting confirmation: "
+                "%r (cwd=%s, paths=%s)",
+                command,
+                candidate,
+                shown,
+            )
+            approved = await self.confirm_callback(
+                ConfirmationRequest(
+                    action="execute",
+                    path=command,
+                    detail=(
+                        f"Run {command!r} (cwd={candidate})? It names a path outside the "
+                        f"allowed folders: {shown}"
+                    ),
+                    in_allowed_roots=False,
+                    remember_scope=None,
+                    cwd=str(candidate),
+                    reason="path_outside",
+                    outside_paths=tuple(str(path) for path in outside),
+                )
+            )
+            if not approved:
+                raise ConfirmationDenied(f"execute declined: {command!r} (cwd={candidate})")
+            return candidate
 
         if not inside or not allowlisted:
             reason = "outside the allowed folders" if not inside else "not on the command allowlist"
@@ -425,6 +475,27 @@ class SafetyGuard:
             if not approved:
                 raise ConfirmationDenied(f"execute declined: {command!r} (cwd={candidate})")
         return candidate
+
+    def paths_outside(self, arguments: list[str], cwd: Path) -> list[Path]:
+        """The paths named in ``arguments`` that lie outside ``allowed_roots``.
+
+        Every argument is read as a path relative to ``cwd``, so a plain
+        word (``status``, ``-la``, ``HEAD~1``, ``*.log``) lands inside the
+        folder the command runs in and passes; what is caught is an
+        absolute path, a ``~`` path, a ``..`` climb out, and a symlink that
+        resolves outside. For an option, the value after ``=`` is checked
+        (``--file=/etc/passwd``), and so is an absolute or home path glued
+        to a short option (``-I/usr/include``). Read-only and readable
+        roots do not count as inside: an allowed command might write.
+        """
+        outside: list[Path] = []
+        for argument in arguments:
+            for part in _path_parts(argument):
+                path = Path(part).expanduser()
+                resolved = normalize_path(path if path.is_absolute() else cwd / path)
+                if self._containing_root(resolved) is None and resolved not in outside:
+                    outside.append(resolved)
+        return outside
 
     async def delete(self, path: str | Path) -> Path:
         """Authorizes, then moves to ``_trash`` (or hard-deletes if

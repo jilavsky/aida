@@ -179,3 +179,51 @@ def test_broad_pattern_warnings_skips_patterns_already_allowed():
     assert broad_pattern_warnings(["curl *", "ls *"], ["curl *"]) == []
     warnings = broad_pattern_warnings(["curl *", "ls *", "git *"], [])
     assert len(warnings) == 2
+
+
+# --- match(): what the * accepted -------------------------------------------
+
+
+def test_match_returns_the_arguments_the_wildcard_accepted():
+    allowlist = CommandAllowlist(patterns=["cat *", "git log *"])
+    assert allowlist.match("cat a.txt b.txt") == ["a.txt", "b.txt"]
+    assert allowlist.match("git log --oneline -5") == ["--oneline", "-5"]
+    assert allowlist.match("rm a.txt") is None
+
+
+def test_match_is_empty_for_an_exact_pattern():
+    assert CommandAllowlist(patterns=["cat /etc/hosts"]).match("cat /etc/hosts") == []
+
+
+def test_match_prefers_the_pattern_that_names_the_most():
+    """Every word a pattern spells out was allowed by the user; only the
+    rest needs a closer look."""
+    allowlist = CommandAllowlist(patterns=["cat *", "cat /etc/hosts"])
+    assert allowlist.match("cat /etc/hosts") == []
+    assert allowlist.match("cat /etc/passwd") == ["/etc/passwd"]
+
+
+# --- the read-only patterns offered in the GUI ------------------------------
+
+
+def test_read_only_patterns_are_none_of_the_broad_ones():
+    from aida.workspace.command_allowlist import read_only_patterns
+
+    patterns = [pattern for pattern, _description in read_only_patterns()]
+    assert patterns and len(patterns) == len(set(patterns))
+    assert [p for p in patterns if wildcard_pattern_warning(p) is not None] == []
+    assert all(description for _pattern, description in read_only_patterns())
+
+
+def test_read_only_patterns_offer_only_real_programs_on_windows(monkeypatch):
+    """run_command has no shell, so cmd built-ins such as dir and type
+    cannot run."""
+    from aida.workspace import command_allowlist
+
+    monkeypatch.setattr(command_allowlist.os, "name", "nt")
+    windows = [p for p, _d in command_allowlist.read_only_patterns()]
+    monkeypatch.setattr(command_allowlist.os, "name", "posix")
+    posix = [p for p, _d in command_allowlist.read_only_patterns()]
+    assert "where *" in windows and "ls *" not in windows
+    assert not any(p.split()[0] in {"dir", "type"} for p in windows)
+    assert "cat *" in posix and "where *" not in posix

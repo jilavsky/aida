@@ -4460,6 +4460,45 @@ def test_command_confirmation_shows_command_folder_and_reason(
         window.close()
 
 
+def test_a_path_outside_confirmation_names_the_path_and_offers_no_pattern(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """An allowed command naming a path outside the folders: the dialog
+    says which path, and neither Always Allow… nor Allow in This Folder is
+    offered, since neither would stop it asking."""
+    from aida.core.confirmation import ConfirmationRequest
+
+    seen: list[tuple[str, list[str]]] = []
+
+    def _fake_exec(box):
+        seen.append((box.text(), [button.text() for button in box.buttons()]))
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        window._ask_confirmation(
+            ConfirmationRequest(
+                action="execute",
+                path="cat /etc/<passwd>",
+                detail="?",
+                in_allowed_roots=False,
+                remember_scope=None,
+                cwd="/data/run",
+                reason="path_outside",
+                outside_paths=("/etc/<passwd>",),
+            )
+        )
+        text, buttons = seen[0]
+        assert "Outside the folders" in text and "/etc/&lt;passwd&gt;" in text
+        assert "names a path outside the workspace's folders" in text
+        assert "Always Allow…" not in buttons
+        assert "Allow in This Folder" not in buttons
+        assert "Allow" in buttons and "Deny" in buttons
+    finally:
+        window.close()
+
+
 def _workspace_window(qapp, loop_thread, monkeypatch, **workspace_fields):
     settings = _settings_with_profile()
     fields = dict(name="use-ws", profile="mock-profile", mcp_group="none", target_folder="/tmp")

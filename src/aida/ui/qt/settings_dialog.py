@@ -54,6 +54,7 @@ from aida.ui.qt.forms import (
 )
 from aida.ui.qt.page_test_dialog import PageTestDialog
 from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.read_only_commands_dialog import add_read_only_commands_to
 from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
@@ -233,6 +234,11 @@ class SettingsDialog(QDialog):
         )
         self._command_allowlist_edit.setMaximumHeight(80)
         form.addRow("Global command allowlist:", self._command_allowlist_edit)
+        self._read_only_commands_button = QPushButton("Add Read-Only Commands…", self)
+        self._read_only_commands_button.clicked.connect(
+            lambda: add_read_only_commands_to(self._command_allowlist_edit, self)
+        )
+        form.addRow("", self._read_only_commands_button)
 
         self._max_context_tokens_spin = QSpinBox(self)
         self._max_context_tokens_spin.setRange(0, 2_000_000)

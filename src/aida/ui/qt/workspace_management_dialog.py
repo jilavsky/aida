@@ -77,6 +77,7 @@ from aida.ui.qt.forms import (
 )
 from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.python_field import PythonInterpreterField
+from aida.ui.qt.read_only_commands_dialog import add_read_only_commands_to
 from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
@@ -249,6 +250,11 @@ class WorkspaceFormDialog(QDialog):
         )
         self._command_allowlist_edit.setMaximumHeight(80)
         scripting_form.addRow("Command allowlist:", self._command_allowlist_edit)
+        self._read_only_commands_button = QPushButton("Add Read-Only Commands…", scripting_group)
+        self._read_only_commands_button.clicked.connect(
+            lambda: add_read_only_commands_to(self._command_allowlist_edit, self)
+        )
+        scripting_form.addRow("", self._read_only_commands_button)
 
         # B5: previously hardcoded to 30s with no per-workspace override —
         # a workspace whose scripts legitimately run long (a multi-minute

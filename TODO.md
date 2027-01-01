@@ -98,9 +98,6 @@ In order of value. The review itself, with R1–R14 closed, is
       stop the server's work. Decide per server or per tool whether a call
       may be abandoned (a read-only query) or must be waited for (an
       instrument write).
-- [ ] **L5 — Safer allowed commands.** Ship a short set of known read-only
-      patterns to choose from, and treat a path argument outside the
-      allowed folders as a reason to ask. Closes the `cat *` gap.
 - [ ] **L6 — Check folders off the GUI thread.** The ⚠ mark calls
       `is_dir()` in the GUI thread for every folder
       (`selectors.folder_is_unreachable`). On a network mount that has

@@ -23,6 +23,7 @@ from aida.ui.qt._qt import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QSizePolicy,
     Qt,
@@ -39,6 +40,7 @@ from aida.ui.qt.forms import (
     select_safety_mode,
 )
 from aida.ui.qt.python_field import PythonInterpreterField
+from aida.ui.qt.read_only_commands_dialog import ReadOnlyCommandsDialog
 from aida.workspace.command_allowlist import broad_pattern_warnings
 
 #: The safety mode in the collapsed section's one-line summary.
@@ -127,6 +129,12 @@ class SecurityPanel(QGroupBox):
         self._add_command_button.setText("Add")
         self._add_command_button.setToolTip("Add a command pattern, e.g. git status or git log *")
         self._add_command_button.clicked.connect(self._on_add_command)
+        # The read-only picker sits in Add's drop-down rather than on a
+        # button of its own, which would widen this column's minimum.
+        self._add_command_menu = QMenu(self._add_command_button)
+        self._add_command_menu.addAction("Add Read-Only Commands…", self._on_add_read_only)
+        self._add_command_button.setMenu(self._add_command_menu)
+        self._add_command_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         commands_header.addWidget(self._add_command_button)
         self._remove_command_button = QToolButton(self)
         self._remove_command_button.setText("Remove")
@@ -392,6 +400,13 @@ class SecurityPanel(QGroupBox):
             return
         shown = [self._command_list.item(row).text() for row in range(self._command_list.count())]
         if shown != self._patterns:
+            self._refresh_command_rows()
+
+    def _on_add_read_only(self) -> None:
+        self.commit_pending_edits()
+        added = ReadOnlyCommandsDialog.ask(self._patterns, self)
+        if added:
+            self._apply_rows([*self._patterns, *added])
             self._refresh_command_rows()
 
     def _on_remove_commands(self) -> None:

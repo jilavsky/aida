@@ -671,3 +671,110 @@ async def test_a_readable_root_allows_reads_only(tmp_path: Path):
     for check in (guard.authorize_write, guard.authorize_delete, guard.authorize_run_script):
         with pytest.raises(ConfirmationDenied):
             await check(script)
+
+
+# --- allowed commands naming a path outside the folders (L5) -----------------
+
+
+def _recorder():
+    seen: list[ConfirmationRequest] = []
+
+    async def _confirm(request: ConfirmationRequest) -> bool:
+        seen.append(request)
+        return True
+
+    return seen, _confirm
+
+
+def _cat_guard(root: Path, confirm, patterns=("cat *",)) -> SafetyGuard:
+    return SafetyGuard(
+        allowed_roots=[root],
+        mode="relaxed",
+        confirm_callback=confirm,
+        command_allowlist=CommandAllowlist(patterns=list(patterns)),
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_allowed_command_inside_the_folders_still_runs_unasked(tmp_path: Path):
+    seen, confirm = _recorder()
+    guard = _cat_guard(tmp_path, confirm, patterns=("cat *", "ls *", "git log *"))
+    for command in ("cat notes.txt", "ls -la", "git log --oneline HEAD~3", "cat sub/a.txt"):
+        await guard.authorize_execute(command, tmp_path)
+    assert seen == []
+
+
+@pytest.mark.asyncio
+async def test_an_allowed_command_naming_a_path_outside_asks(tmp_path: Path):
+    """The cat * gap: an allowed pattern does not consent to reading
+    anything outside the workspace's folders."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    secret = tmp_path / "secret.txt"
+    seen, confirm = _recorder()
+    guard = _cat_guard(root, confirm)
+    commands = [
+        f"cat {secret}",
+        "cat ../secret.txt",
+        "cat ~/.ssh/id_rsa",
+    ]
+    for command in commands:
+        await guard.authorize_execute(command, root)
+    assert [r.reason for r in seen] == ["path_outside"] * 3
+    assert all(r.remember_scope is None and not r.in_allowed_roots for r in seen)
+    assert seen[0].outside_paths == (str(secret.resolve()),)
+    assert seen[1].outside_paths == (str(secret.resolve()),)
+
+
+@pytest.mark.asyncio
+async def test_option_values_are_checked_too(tmp_path: Path):
+    seen, confirm = _recorder()
+    guard = _cat_guard(tmp_path, confirm, patterns=("grep *", "cc *"))
+    await guard.authorize_execute("grep --file=/etc/passwd x notes.txt", tmp_path)
+    await guard.authorize_execute("cc -I/usr/include main.c", tmp_path)
+    await guard.authorize_execute("grep -rn needle .", tmp_path)
+    assert [r.reason for r in seen] == ["path_outside", "path_outside"]
+
+
+@pytest.mark.asyncio
+async def test_an_exact_pattern_consents_to_the_paths_it_names(tmp_path: Path):
+    seen, confirm = _recorder()
+    guard = _cat_guard(tmp_path, confirm, patterns=("cat /etc/hosts",))
+    await guard.authorize_execute("cat /etc/hosts", tmp_path)
+    assert seen == []
+
+
+@pytest.mark.asyncio
+async def test_a_path_in_another_allowed_folder_is_inside(tmp_path: Path):
+    ws, data = tmp_path / "ws", tmp_path / "data"
+    ws.mkdir()
+    data.mkdir()
+    seen, confirm = _recorder()
+    guard = SafetyGuard(
+        allowed_roots=[ws, data],
+        mode="relaxed",
+        confirm_callback=confirm,
+        command_allowlist=CommandAllowlist(patterns=["cat *"]),
+    )
+    await guard.authorize_execute(f"cat {data / 'run1.dat'}", ws)
+    assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="symlinks need privileges")
+async def test_a_symlink_inside_pointing_outside_asks(tmp_path: Path):
+    root = tmp_path / "ws"
+    root.mkdir()
+    (tmp_path / "outside.txt").write_text("x")
+    (root / "link.txt").symlink_to(tmp_path / "outside.txt")
+    seen, confirm = _recorder()
+    await _cat_guard(root, confirm).authorize_execute("cat link.txt", root)
+    assert [r.reason for r in seen] == ["path_outside"]
+
+
+@pytest.mark.asyncio
+async def test_declining_a_path_outside_refuses_the_command(tmp_path: Path):
+    guard = _cat_guard(tmp_path / "ws", deny_all)
+    (tmp_path / "ws").mkdir()
+    with pytest.raises(ConfirmationDenied):
+        await guard.authorize_execute("cat /etc/passwd", tmp_path / "ws")

@@ -242,6 +242,10 @@ SCANNED_ATTACHMENT_MARKER = "[Some pages of this PDF have no text layer."
 COMMAND_REASON_TEXT = {
     "outside_folders": "The folder is outside the workspace's folders, so this always asks.",
     "not_allowed": "The command is not on the workspace's allowed commands.",
+    "path_outside": (
+        "The command is allowed, but it names a path outside the workspace's folders, so "
+        "this always asks. To stop it asking, add that folder to the workspace's folders."
+    ),
 }
 
 
@@ -256,6 +260,12 @@ def _command_confirmation_html(request) -> str:
     ]
     if request.cwd:
         lines.append(f"<p>In folder: {html.escape(request.cwd, quote=False)}</p>")
+    outside = getattr(request, "outside_paths", ())
+    if outside:
+        shown = "<br>".join(html.escape(path, quote=False) for path in outside)
+        lines.append(
+            f'<p>Outside the folders:<br><span style="font-family: monospace;">{shown}</span></p>'
+        )
     reason = COMMAND_REASON_TEXT.get(request.reason or "")
     if reason:
         lines.append(f"<p>{html.escape(reason, quote=False)}</p>")
@@ -1811,7 +1821,8 @@ class MainWindow(QMainWindow):
         workspace chat it also gets "Always Allow…", which adds an editable
         pattern for it to the workspace's allowed commands (cancelling that
         shows the confirmation again). Not for a command run outside the
-        workspace's folders: no pattern stops that one from asking. An MCP
+        workspace's folders, or one naming a path outside them: no pattern
+        stops those from asking. An MCP
         tool call with its arguments gets ``ToolCallConfirmDialog``."""
         if request.action == "tool_call" and request.arguments is not None:
             # A tool marked "confirm before run": its arguments, one per row.
@@ -1858,7 +1869,7 @@ class MainWindow(QMainWindow):
             if (
                 is_command
                 and self._current_workspace_config is not None
-                and request.reason != "outside_folders"
+                and request.reason not in ("outside_folders", "path_outside")
             ):
                 always_button = box.addButton("Always Allow…", QMessageBox.ButtonRole.YesRole)
                 always_button.setToolTip(
