@@ -103,7 +103,9 @@ Two sections of the session column edit the active workspace:
 
 Right-click a folder to open it in Finder or Explorer, or to copy its path.
 A folder that cannot be reached now (a drive or share that is not mounted,
-a mistyped path) is marked ⚠.
+a mistyped path) is marked ⚠. The check runs in the background after each
+reply, so a network share that has stopped answering never freezes the
+window; the mark appears, or goes away, once the check returns.
 
 **Security**
 

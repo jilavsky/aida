@@ -41,6 +41,7 @@ from aida.ui.qt._qt import (
     Signal,
 )
 from aida.ui.qt.elided_label import ElidedLabel
+from aida.ui.qt.folder_check import FolderReachability
 from aida.ui.qt.path_list import native_path
 from aida.ui.qt.rich_text import plain_text_html
 
@@ -288,24 +289,15 @@ FILE_MANAGER_NAME = {"darwin": "Finder", "win32": "Explorer"}.get(sys.platform, 
 UNREACHABLE_MARK = "⚠ "
 
 
-def folder_is_unreachable(path: str) -> bool:
-    """True when ``path`` names no folder that can be opened now (an
-    unmounted share, a typo). A path with a ``{user}`` placeholder names a
-    different folder per user and is never marked."""
-    if not path or "{" in path:
-        return False
-    try:
-        return not Path(path).expanduser().is_dir()
-    except OSError:
-        return True
-
-
-def folder_menu(path: str, parent: QWidget) -> QMenu:
+def folder_menu(path: str, parent: QWidget, *, unreachable: bool | None = None) -> QMenu:
     """The right-click menu of a folder in the Folders section: open it in
-    the file manager, copy its path."""
+    the file manager, copy its path. ``unreachable`` is the last known
+    answer (``FolderReachability``); the disk is not asked here, since a
+    share that stopped answering would freeze the menu. Open is offered
+    unless the folder is known to be unreachable."""
     menu = QMenu(parent)
     open_action = menu.addAction(f"Open in {FILE_MANAGER_NAME}")
-    open_action.setEnabled(not folder_is_unreachable(path) and "{" not in path)
+    open_action.setEnabled(unreachable is not True and "{" not in path)
     open_action.triggered.connect(
         lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).expanduser())))
     )
@@ -313,9 +305,10 @@ def folder_menu(path: str, parent: QWidget) -> QMenu:
     return menu
 
 
-def _show_folder(label: ElidedLabel, path: str) -> None:
-    """Put ``path`` in ``label``, marked when it cannot be reached now."""
-    if folder_is_unreachable(path):
+def _show_folder(label: ElidedLabel, path: str, unreachable: bool | None) -> None:
+    """Put ``path`` in ``label``, marked when it is known to be unreachable
+    (``None``, not checked yet, shows it unmarked)."""
+    if unreachable:
         label.set_full_text(UNREACHABLE_MARK + path)
         label.setToolTip(
             plain_text_html(
@@ -326,14 +319,17 @@ def _show_folder(label: ElidedLabel, path: str) -> None:
         label.set_full_text(path)
 
 
-def _attach_folder_menu(widget: QWidget, path_of) -> None:
-    """Right-click on ``widget`` shows ``folder_menu`` for ``path_of()``."""
+def _attach_folder_menu(widget: QWidget, path_of, unreachable_of=lambda: None) -> None:
+    """Right-click on ``widget`` shows ``folder_menu`` for ``path_of()``,
+    with ``unreachable_of()`` as the last known reachability."""
     widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
     def _popup(position) -> None:
         path = path_of()
         if path:
-            folder_menu(path, widget).popup(widget.mapToGlobal(position))
+            folder_menu(path, widget, unreachable=unreachable_of()).popup(
+                widget.mapToGlobal(position)
+            )
 
     widget.customContextMenuRequested.connect(_popup)
 
@@ -345,15 +341,18 @@ class _RemovableFolderRow(QWidget):
 
     remove_requested = Signal(str)
 
-    def __init__(self, path: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, path: str, parent: QWidget | None = None, *, unreachable: bool | None = None
+    ) -> None:
         super().__init__(parent)
         self.path = path
+        self.unreachable = unreachable
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 0, 0, 0)
         self.label = ElidedLabel("", self)
-        _show_folder(self.label, path)
+        _show_folder(self.label, path, unreachable)
         layout.addWidget(self.label, stretch=1)
-        _attach_folder_menu(self, lambda: self.path)
+        _attach_folder_menu(self, lambda: self.path, lambda: self.unreachable)
         remove_button = QToolButton(self)
         remove_button.setText("✕")
         remove_button.setAutoRaise(True)
@@ -361,6 +360,10 @@ class _RemovableFolderRow(QWidget):
         remove_button.setAccessibleName(f"Remove source folder {path}")
         remove_button.clicked.connect(lambda: self.remove_requested.emit(self.path))
         layout.addWidget(remove_button)
+
+    def show_reachability(self, unreachable: bool) -> None:
+        self.unreachable = unreachable
+        _show_folder(self.label, self.path, unreachable)
 
 
 def _section_heading(text: str, parent: QWidget) -> QLabel:
@@ -396,6 +399,10 @@ class FolderDisplay(QGroupBox):
         self._suggested_folders: list[str] = []
         self._unsaved = False
         self.setAcceptDrops(True)
+        #: Folder checks run off the GUI thread (a share that stopped
+        #: answering must not freeze the window); the ⚠ follows the answers.
+        self._reachability = FolderReachability(self)
+        self._reachability.checked.connect(self._on_folder_checked)
 
         layout = QVBoxLayout(self)
         layout.setSpacing(4)
@@ -442,7 +449,11 @@ class FolderDisplay(QGroupBox):
         layout.addLayout(target_header)
         self._target_label = ElidedLabel("(none)", self)
         self._target_label.setContentsMargins(12, 0, 0, 0)
-        _attach_folder_menu(self._target_label, lambda: self._target_folder or "")
+        _attach_folder_menu(
+            self._target_label,
+            lambda: self._target_folder or "",
+            lambda: self._reachability.known(self._target_folder or ""),
+        )
         layout.addWidget(self._target_label)
 
         save_row = QHBoxLayout()
@@ -466,13 +477,25 @@ class FolderDisplay(QGroupBox):
     # --- state -------------------------------------------------------------
 
     def set_folders(self, *, source_folders: list[str], target_folder: str | None) -> None:
+        """Show the folders with their last known reachability, and check
+        each again in the background (a share can come and go)."""
         self._source_folders = list(source_folders)
         self._target_folder = target_folder
         if target_folder:
-            _show_folder(self._target_label, target_folder)
+            _show_folder(self._target_label, target_folder, self._reachability.known(target_folder))
         else:
             self._target_label.set_full_text("(none)")
         self._refresh_source_rows()
+        for folder in dict.fromkeys([*self._source_folders, target_folder or ""]):
+            self._reachability.request(folder)
+
+    def _on_folder_checked(self, path: str, unreachable: bool) -> None:
+        if path == self._target_folder:
+            _show_folder(self._target_label, path, unreachable)
+        for index in range(self._source_rows_layout.count()):
+            row = self._source_rows_layout.itemAt(index).widget()
+            if isinstance(row, _RemovableFolderRow) and row.path == path:
+                row.show_reachability(unreachable)
 
     def set_suggested_folders(self, folders: list[str]) -> None:
         """Folders offered in the Add button's menu (those other workspaces
@@ -487,7 +510,7 @@ class FolderDisplay(QGroupBox):
                 widget.deleteLater()
         self._source_label.setVisible(not self._source_folders)
         for folder in self._source_folders:
-            row = _RemovableFolderRow(folder, self)
+            row = _RemovableFolderRow(folder, self, unreachable=self._reachability.known(folder))
             row.remove_requested.connect(self._on_remove_source_folder)
             self._source_rows_layout.addWidget(row)
 
