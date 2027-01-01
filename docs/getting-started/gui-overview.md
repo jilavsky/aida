@@ -240,14 +240,28 @@ A **script or command the agent is running** (`run_python_script`,
 killed, the call is recorded as stopped by you, and the label says
 *"ending run_python_script"*. Its output so far is not kept.
 
-Any **other tool call already in flight** is not interrupted. That call
-runs to completion (bounded by the server's own `timeout_seconds` — see
-[mcp-servers.md](../reference/mcp-servers.md)) and the stop lands the moment it returns:
-cutting off an MCP call does not stop the work the server has started (an
-instrument may already be moving), and a file write would be left
-half-done. While that is what you are waiting on, the label says so by
-name — *"Stopping… 12s — waiting for pyirena_fit_unified"* — and the Stop
-button greys out, because pressing it again genuinely does nothing.
+An **MCP call** (a paper search, a pyIrena fit) is left running in the
+background: the turn ends at once, the label says *"leaving
+pyirena__fit_unified running in the background"*, and the server shows
+*Finishing after Stop* in the MCP Servers section until the call ends. How
+it ended (finished or failed, with the start of its result) then appears
+in the status bar and in the server's Log tab. The agent is told the call
+may still be running, so it does not assume it did or did not happen.
+Leaving a call running never stops the server's work: AIDA only stops
+waiting for it.
+
+An **instrument action** is waited for instead: a tool marked *Confirm
+before run*, or any tool of a server marked **Wait on Stop** (see
+[mcp-servers.md](../reference/mcp-servers.md#per-tool-permissions); the one-click EPICS staff and
+Matilda setups turn it on). So is a file write, which would otherwise be
+left half-done. Such a call runs to completion (bounded by the server's
+`timeout_seconds`) and the stop lands the moment it returns. While that
+is what you are waiting on, the label says so by name — *"Stopping… 12s —
+waiting for epics__put"* — and the Stop button greys out, because pressing
+it again genuinely does nothing.
+
+Stop in AIDA is not an emergency stop for hardware. To halt a motor or a
+scan, use the instrument's own controls.
 
 A cancelled turn leaves a valid conversation: whatever the model had already
 said is kept, every tool call it announced is answered, and you can send the

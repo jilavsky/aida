@@ -187,6 +187,10 @@ class ChatBridge(QObject):
     kb_ingest_failed = Signal(str, str)  # (kb name, error message)
     kb_ingest_progress = Signal(str, int, int)  # (kb name, files done, files to do)
     kb_ingest_cancelled = Signal(str, int, int)  # (kb name, files done, files to do)
+    #: Stop left a tool call running in the background (``STOP_DETACH``).
+    detached_call_started = Signal(str)  # tool name
+    #: A call left running after Stop ended: (tool name, ok, short outcome).
+    detached_call_finished = Signal(str, bool, str)
     # Profile "Test" button (real network pings). Separate signals per kind:
     # the dialog refreshes chat and embedding profile lists independently.
     profile_validated = Signal(str, object)  # (profile name, ProfileValidation)
@@ -249,6 +253,9 @@ class ChatBridge(QObject):
         # base builds, and builds cancelled before their task started.
         self._kb_tasks: dict[str, asyncio.Task] = {}
         self._kb_cancelled_before_start: set[str] = set()
+        #: Tool calls Stop left running (``AgentLoop.on_detached``), cancelled
+        #: on shutdown before the servers they talk to are closed.
+        self._detached_tasks: set[asyncio.Future] = set()
         self._closing = False
         self._closed = False
 
@@ -317,8 +324,29 @@ class ChatBridge(QObject):
         self.mcp_manager = mcp_manager
         # Post-turn events (e.g. ConversationTitled) arrive via this hook.
         session.on_background_event = self._emit_background_event
+        session.loop.on_detached = self._on_tool_detached
         # Not announced once closing; _shutdown (awaiting us) is the one close path.
         self._emit_unless_closing(self.session_ready)
+
+    def _on_tool_detached(self, tool_name: str, _call_id: str, task: asyncio.Future) -> None:
+        """Stop left ``tool_name`` running (on the loop thread): say so now,
+        and say how it ended when it does."""
+        self._detached_tasks.add(task)
+        self._emit_unless_closing(self.detached_call_started, tool_name)
+        task.add_done_callback(lambda done: self._on_detached_done(tool_name, done))
+
+    def _on_detached_done(self, tool_name: str, task: asyncio.Future) -> None:
+        self._detached_tasks.discard(task)
+        if task.cancelled():
+            ok, outcome = False, "cancelled"
+        elif task.exception() is not None:
+            ok, outcome = False, str(task.exception()) or type(task.exception()).__name__
+        else:
+            result = task.result()
+            ok = not getattr(result, "is_error", False)
+            text = str(getattr(result, "content", result)).strip()
+            outcome = text.splitlines()[0][:200] if text else ""
+        self._emit_unless_closing(self.detached_call_finished, tool_name, ok, outcome)
 
     def _emit_background_event(self, event: object) -> None:
         self._emit_unless_closing(self.event_received, event)
@@ -1050,6 +1078,8 @@ class ChatBridge(QObject):
         if self._closed:
             return  # idempotent: repeated shutdown() calls must not double-close
         self._closed = True
+        for task in list(self._detached_tasks):
+            task.cancel()  # calls Stop left running; their servers close next
         if self.session is not None:
             await self.session.aclose()
         if self.mcp_manager is not None:

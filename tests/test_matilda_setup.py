@@ -71,6 +71,7 @@ def test_server_config_defaults():
     assert config.skills == list(DEFAULT_SKILLS)
     assert "usaxs-instrument" not in config.skills  # still aievaluator's name until cutover
     assert config.confirm_tools == list(DEFAULT_CONFIRM_TOOLS) == ["matilda_reduce"]
+    assert config.wait_on_stop is True
     assert config.env["EPICS_CA_AUTO_ADDR_LIST"] == "NO"
     assert "MATILDA_DATA_ROOT" not in config.env
 

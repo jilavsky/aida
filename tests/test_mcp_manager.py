@@ -1087,3 +1087,27 @@ async def test_aclose_stops_a_real_server_still_starting(tmp_path):
     await asyncio.sleep(2.0)  # past the moment the server would have answered
 
     assert manager.running_server_names == []
+
+
+# --- what Stop does to each MCP tool -------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mcp_tools_are_detached_on_stop_unless_they_are_actions(tmp_path):
+    """A tool that asks before it runs is an action and is waited for; so is
+    every tool of a server marked wait_on_stop. Everything else is left
+    running in the background."""
+    from aida.core.tools import STOP_DETACH, STOP_WAIT
+
+    reader = _mock_server_config("reader")
+    reader.confirm_tools = ["echo_text"]
+    instrument = _mock_server_config("instrument")
+    instrument.wait_on_stop = True
+    manager = McpManager([reader, instrument], artifact_store=ArtifactStore(base_dir=tmp_path))
+    try:
+        tools = await manager.start_all()
+        assert tools["reader__echo_text"].stop_policy == STOP_WAIT
+        assert tools["reader__get_json_data"].stop_policy == STOP_DETACH
+        assert tools["instrument__get_json_data"].stop_policy == STOP_WAIT
+    finally:
+        await manager.aclose()

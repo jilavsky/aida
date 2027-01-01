@@ -32,6 +32,7 @@ planning/completed/phase07_mcp_management.md's review notes.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 from pathlib import Path
 
@@ -317,6 +318,16 @@ class ServerFormDialog(QDialog):
         )
         form.addRow("Timeout:", self._timeout_row)
 
+        self._wait_on_stop_check = QCheckBox("Wait on Stop", self)
+        self._wait_on_stop_check.setChecked(bool(server and server.wait_on_stop))
+        self._wait_on_stop_check.setToolTip(
+            "Stop waits for this server's calls to finish, for an instrument where a call is "
+            "an action. Otherwise Stop ends the turn at once and leaves the call running in "
+            "the background, reporting how it ends. Tools marked Confirm before run are "
+            "always waited for."
+        )
+        form.addRow("", self._wait_on_stop_check)
+
         self._form = form
         self._type_combo.currentTextChanged.connect(self._on_type_changed)
         self._on_type_changed(self._type_combo.currentText())  # sync initial row visibility
@@ -526,6 +537,7 @@ class ServerFormDialog(QDialog):
             disabled_tools=self._existing.disabled_tools if self._existing else [],
             confirm_tools=self._existing.confirm_tools if self._existing else [],
             timeout_seconds=self._timeout_row.value(),
+            wait_on_stop=self._wait_on_stop_check.isChecked(),
             extra=self._existing.extra if self._existing else {},
         )
 
@@ -1843,20 +1855,9 @@ class McpManagementDialog(QDialog):
             for row in self._tool_rows
             if isinstance(row, _ToolPermissionRow) and row.confirm_checkbox.isChecked()
         ]
-        updated = McpServerConfig(
-            name=server.name,
-            command=server.command,
-            args=server.args,
-            env=server.env,
-            type=server.type,
-            url=server.url,
-            headers=server.headers,
-            groups=server.groups,
-            skills=server.skills,
-            disabled_tools=disabled,
-            confirm_tools=confirm,
-            extra=server.extra,
-        )
+        # A copy with only the two tool lists changed: listing the fields
+        # here dropped every one added later (timeout, wait on Stop).
+        updated = dataclasses.replace(server, disabled_tools=disabled, confirm_tools=confirm)
         self._settings.mcp.servers[name] = updated
         saved = self._save_mcp_config()
         if saved and self._bridge is not None:

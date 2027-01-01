@@ -76,11 +76,6 @@ Nothing open: steps 1–3 shipped in 1.1.4 (`planning/completed/COMPLETED.md`
 In order of value. The review itself, with R1–R14 closed, is
 `planning/completed/improvement_plan_2026-12.md`.
 
-- [ ] **Stop for MCP calls.** Stop now ends a running script or command
-      (L3) but still waits for an MCP call, since cancelling one does not
-      stop the server's work. Decide per server or per tool whether a call
-      may be abandoned (a read-only query) or must be waited for (an
-      instrument write).
 - [ ] **L7 — Split `main_window.py` further** (3,392 lines, from 4,200).
       Moved out so far: the workspace draft, the sidebar's database
       actions and attachment preparation (Qt-free, in `ui/`), and the

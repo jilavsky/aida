@@ -31,7 +31,7 @@ from aida.config.logging_setup import get_logger
 from aida.config.settings import McpServerConfig
 from aida.core.argument_coercion import coerce_arguments
 from aida.core.confirmation import ConfirmationRequest, ConfirmCallback, deny_all
-from aida.core.tools import NativeTool, ToolResult
+from aida.core.tools import STOP_DETACH, STOP_WAIT, NativeTool, ToolResult
 from aida.mcp.results import convert_result
 from aida.mcp.server import McpServerError, McpServerHandle, ToolCallRecord
 from aida.providers.base import ToolSchema
@@ -522,7 +522,15 @@ class McpManager:
                 )
             return await self._call_tool(server_name, tool_name, arguments)
 
-        return NativeTool(schema=schema, func=_call)
+        # Stop waits for an action (a tool that asks before it runs, or any
+        # tool of a server marked wait_on_stop, such as an instrument) and
+        # leaves every other call running in the background: abandoning it
+        # never stops the server's work, so only the outcome is at stake.
+        config = self._configs.get(server_name)
+        waits = config is not None and (config.wait_on_stop or tool.name in config.confirm_tools)
+        return NativeTool(
+            schema=schema, func=_call, stop_policy=STOP_WAIT if waits else STOP_DETACH
+        )
 
     async def _call_tool(
         self, server_name: str, tool_name: str, arguments: dict[str, Any]

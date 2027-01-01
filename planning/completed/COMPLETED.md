@@ -1381,3 +1381,29 @@ Setup now takes in the rewritten files through `ConfigStore.reload_changed`
 instead of swapping `Settings` attributes by hand, so the window keeps its
 own state (active user, geometry) and the usual redraws run. The window is
 at 3,392 lines.
+
+## 24. Stop and MCP calls (2027-01-01)
+
+Checked first: the MCP SDK (1.30) does not send a cancellation to the
+server when the client stops waiting, and drops the late reply. So
+abandoning a call never stops an instrument; the risks are an unknown
+outcome, a next command sent to a busy instrument, and Stop looking like
+an emergency stop. Hence:
+
+- `NativeTool.stop_policy`: `wait`, `end` (scripts, as L3) or `detach`.
+  `McpManager` gives MCP tools `detach`, except `confirm_tools` and every
+  tool of a server with `wait_on_stop` (new config field, default false;
+  set by the EPICS staff and Matilda setups), which get `wait`.
+- `AgentLoop._run_stoppable` waits on the call and a stop event; `end`
+  cancels and awaits the task (a result that beat the cancel is kept),
+  `detach` leaves the task running and hands it to `on_detached`, and the
+  call is answered with `DETACHED_TOOL_RESULT` so the model knows it may
+  still be running. Quitting cancels either.
+- The bridge tracks detached tasks (cancelled on shutdown) and signals
+  start and outcome; the window shows "Finishing after Stop" in the MCP
+  panel and the outcome in the status bar; the server's Log tab records
+  the call as `McpServer.call_tool` finishes it.
+
+Found on the way: the Tools tab's permission save rebuilt the server from
+a field list that left out `timeout_seconds`; it now uses
+`dataclasses.replace`.

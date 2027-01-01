@@ -251,7 +251,7 @@ immediately, no separate "Save" step for most actions).
 7. **Edit…** opens the server form.
 
 ```{figure} img/mcp-servers/mcp-servers-02-server-form.png
-:alt: The Edit Server form for pyirena. Name, Type stdio, Command /opt/conda/envs/pyirena/bin/pyirena-mcp, an empty Args box, an Env box showing PYIRENA_MAX_ARRAY_POINTS=*** with Hide values ticked and a Store Value in Keychain button, a Groups checklist with pyirena-analysis ticked and a New group name box, a Skills checklist with pyirena-usage and saxs-basics ticked, and a Timeout row with an Override checkbox.
+:alt: The Edit Server form for pyirena. Name, Type stdio, Command /opt/conda/envs/pyirena/bin/pyirena-mcp, an empty Args box, an Env box showing PYIRENA_MAX_ARRAY_POINTS=*** with Hide values ticked and a Store Value in Keychain button, a Groups checklist with pyirena-analysis ticked and a New group name box, a Skills checklist with pyirena-usage and saxs-basics ticked, and a Timeout row with an Override checkbox. (A Wait on Stop checkbox, added since, sits below it.)
 
 **Edit…** on the `pyirena` server. Env values are hidden while **Hide values** is ticked.
 ```
@@ -382,6 +382,16 @@ Independent of groups, each server has two tool-level lists:
   **Allow for This Chat** stops asking about that tool, with any
   arguments, until the chat ends. The terminal (`aida chat`) still shows
   the call on one line.
+
+**Wait on Stop** (a checkbox in the server's form, `wait_on_stop: true`
+in `mcp.json`) decides what Stop does during one of the server's calls.
+Off (the default), Stop ends the turn at once and leaves the call running
+in the background; how it ended shows in the status bar and the Log tab
+when it does. On, Stop waits for the call to finish, which is what an
+instrument needs: leaving a call running never stops the server's work,
+and the next command should not go to an instrument that is still busy.
+Tools in `confirm_tools` are always waited for. The one-click EPICS staff
+and Matilda setups turn Wait on Stop on.
 
 CLI: `aida mcp server disable-tool <server> <tool>` / `enable-tool` /
 `confirm-tool` / `unconfirm-tool`. GUI: the Tools tab's two checkboxes per
