@@ -39,6 +39,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.rich_text import plain_text_html
 
 
 def _now_iso() -> str:
@@ -207,8 +208,10 @@ class UsersDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Merge Users",
-                f"{new_name!r} already exists. Move every conversation from {current!r} into it?\n\n"
-                "This cannot be undone from here.",
+                plain_text_html(
+                    f"{new_name!r} already exists. Move every conversation from {current!r} into it?\n\n"
+                    "This cannot be undone from here."
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -221,7 +224,9 @@ class UsersDialog(QDialog):
             self._active_user = new_name
         self.refresh()
         QMessageBox.information(
-            self, "Renamed", f"Moved {moved} conversation(s) from {current!r} to {new_name!r}."
+            self,
+            "Renamed",
+            plain_text_html(f"Moved {moved} conversation(s) from {current!r} to {new_name!r}."),
         )
 
     def _on_clear(self) -> None:
@@ -231,9 +236,11 @@ class UsersDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Clear Label",
-            f"Remove the {current!r} label from their conversations?\n\n"
-            "The conversations are kept — they stop being filtered under a name and "
-            "become visible under every user. Nothing is deleted.",
+            plain_text_html(
+                f"Remove the {current!r} label from their conversations?\n\n"
+                "The conversations are kept — they stop being filtered under a name and "
+                "become visible under every user. Nothing is deleted."
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -246,7 +253,9 @@ class UsersDialog(QDialog):
             self._active_user = ""
         self.refresh()
         QMessageBox.information(
-            self, "Label Cleared", f"Cleared the label from {cleared} conversation(s)."
+            self,
+            "Label Cleared",
+            plain_text_html(f"Cleared the label from {cleared} conversation(s)."),
         )
 
 

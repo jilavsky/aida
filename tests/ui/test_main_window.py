@@ -11,7 +11,6 @@ silently skipped.
 
 from __future__ import annotations
 
-import logging
 import sys
 import time
 from pathlib import Path
@@ -53,6 +52,7 @@ from aida.ui.qt.chat_panel import MessageBubble
 from aida.ui.qt.conversation_header import PLACEHOLDER_TITLE
 from aida.ui.qt.conversations_sidebar import TITLE_ROLE
 from aida.ui.qt.main_window import TOOLBAR_BUTTON_WIDTH, MainWindow
+from aida.ui.qt.rich_text import plain_text_html
 from aida.workspace.workspaces import get_workspace
 from tests.ui._qt_test_utils import pump_until, save_settings
 
@@ -580,7 +580,7 @@ def test_skills_panel_applies_to_the_live_chat_and_saves_to_workspace(
         panel = window.skills_panel
         assert panel.isEnabled()
         assert panel.checked_skills() == ["summarize"]
-        assert panel._checkboxes["summarize"].toolTip().startswith("Five-bullet paper summary")
+        assert "Five-bullet paper summary" in panel._checkboxes["summarize"].toolTip()
 
         panel._checkboxes["review"].setChecked(True)
         assert pump_until(
@@ -1175,7 +1175,9 @@ def test_attaching_a_scanned_pdf_tells_the_agent_to_read_it_with_read_file(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
     )
     try:
-        block, ok = window._read_attachment_for_model(str(pdf))
+        from aida.ui.attachments import read_attachment_for_model
+
+        block, ok = read_attachment_for_model(str(pdf))
         assert ok
         assert "call read_file on the saved copy" in block
         hint = window._scanned_attachment_hint(["scan.pdf"])
@@ -1629,10 +1631,9 @@ def test_refresh_profile_selector_passes_capability_notes_as_tooltips(
     )
     try:
         index = window.profile_selector._combo.findText("mock-profile")
-        assert (
-            window.profile_selector._combo.itemData(index, Qt.ItemDataRole.ToolTipRole)
-            == "small local model — prefer lean MCP groups"
-        )
+        assert window.profile_selector._combo.itemData(
+            index, Qt.ItemDataRole.ToolTipRole
+        ) == plain_text_html("small local model — prefer lean MCP groups")
     finally:
         window.close()
 
@@ -2028,7 +2029,7 @@ def test_send_with_attachment_includes_file_content_in_the_message(
 def test_send_with_large_attachment_is_not_truncated_below_the_interactive_cap(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
 ):
-    """Regression test: _read_attachment_for_model used to hand
+    """Regression test: read_attachment_for_model used to hand
     read_document()'s text through describe_for_model() with its own
     separate, much smaller 4,000-char default, silently re-truncating any
     attached document (e.g. a real PDF paper) far below what read_document
@@ -2565,7 +2566,7 @@ def test_quick_task_edit_without_a_workspace_says_so_instead_of_dropping_it(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
     )
     try:
-        window._current_workspace_config = None
+        window.workspace_draft.draft = None
 
         window._on_quick_tasks_changed([QuickTaskData(name="Reduce", text="Reduce runs.")])
 
@@ -3686,43 +3687,84 @@ def test_moving_a_conversation_to_a_user_relabels_and_remembers_the_name(
         window.close()
 
 
-def test_augment_with_attachments_arity_matches_its_caller(tmp_path: Path):
-    """A tuple-arity mismatch between this method and `_on_send_requested`
-    is invisible to ruff and to every non-GUI test, and the symptom was
-    ugly: the ValueError was swallowed by the send path's own broad
-    `except`, which then tried to pop a QMessageBox — so a plain chat turn
-    with *no* attachments failed, and in a test it hung the suite instead of
-    reporting anything.
+def test_pinning_and_archiving_from_the_sidebar_reach_the_database_and_the_list(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        assert pump_until(qapp, lambda: settings.app.last_profile_name == "mock-profile")
+        store = ConversationStore()
+        try:
+            conv = store.create_conversation(timestamp="2026-01-01", title="user scheduling")
+            store.append_message(conv, Message(role="user", content="hi"), timestamp="2026-01-02")
+        finally:
+            store.close()
 
-    Both branches are exercised, because the one that shipped broken was
-    the early return for "nothing attached" — the common case, and the one
-    a test about attachments would never have covered.
+        window._on_pin_conversations_requested([conv], True)
+        store = ConversationStore()
+        try:
+            summary = store.get_conversation(conv)
+            assert summary.pinned
+            assert summary.updated_at == "2026-01-02", "pinning is not activity"
+        finally:
+            store.close()
+        assert window.sidebar.listed_conversation_ids()[0] == conv
 
-    No MainWindow is constructed: the method only reaches `self._logger`
-    and `self._read_attachment_for_model`, so a stub carrying those two is
-    enough. Qt classes define their own `__new__`, so `object.__new__` on a
-    QMainWindow subclass is rejected outright — and building a real window
-    just to check a return arity would be slow and fragile for no gain.
-    """
+        window._on_archive_conversations_requested([conv], True)
+        store = ConversationStore()
+        try:
+            summary = store.get_conversation(conv)
+            assert summary.archived and not summary.pinned
+        finally:
+            store.close()
+        assert conv not in window.sidebar.listed_conversation_ids()
+    finally:
+        window.close()
 
-    class _Stub:
-        _logger = logging.getLogger("test")
-        _read_attachment_for_model = MainWindow._read_attachment_for_model
 
-    stub = _Stub()
+def test_the_open_conversation_is_marked_in_the_sidebar(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        assert pump_until(qapp, lambda: settings.app.last_profile_name == "mock-profile")
+        window._update_conversation_header()
+        assert window.sidebar._current_id == window._active_conversation_id(window.bridge)
+        assert window.sidebar._current_id is not None
+    finally:
+        window.close()
 
-    empty = MainWindow._augment_with_attachments(stub, "hello", [])
-    assert len(empty) == 4
-    assert empty == ("hello", [], [], {})
 
-    attachment = tmp_path / "notes.txt"
-    attachment.write_text("file body", encoding="utf-8")
-    with_one = MainWindow._augment_with_attachments(stub, "hello", [str(attachment)])
-    assert len(with_one) == 4
-    text, failures, images, texts = with_one
-    assert "file body" in text
-    assert failures == []
-    assert texts[str(attachment)], "the extracted text must travel with the path"
+def test_a_new_chat_is_listed_and_marked_after_its_first_turn(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Without automatic titling there is no ConversationTitled refresh,
+    so the first turn itself has to put the new chat in the list."""
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        assert pump_until(qapp, lambda: settings.app.last_profile_name == "mock-profile")
+        conv = window._active_conversation_id(window.bridge)
+        assert conv is not None and not window.sidebar.knows_conversation(conv)
+
+        finished = []
+        window.bridge.turn_finished.connect(lambda: finished.append(True))
+        window.input_box.set_text("hello")
+        window.input_box._send_button.click()
+        assert pump_until(qapp, lambda: finished, timeout=10.0)
+        assert pump_until(qapp, lambda: window.sidebar.knows_conversation(conv))
+        assert window.sidebar.listed_conversation_ids() == [conv]
+        assert window.sidebar._current_id == conv
+    finally:
+        window.close()
 
 
 def test_active_profile_supports_vision_reads_the_running_sessions_profile():
@@ -4277,6 +4319,40 @@ def test_tool_confirmation_shows_its_detail_as_plain_text(
         window.close()
 
 
+def test_a_tool_call_with_arguments_gets_the_argument_table(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.core.confirmation import ConfirmAnswer, ConfirmationRequest
+    from aida.ui.qt.tool_confirm_dialog import ToolCallConfirmDialog
+
+    shown: list[ToolCallConfirmDialog] = []
+
+    def _fake_exec(dialog):
+        shown.append(dialog)
+        dialog.allow_button.click()
+        return 1
+
+    monkeypatch.setattr(ToolCallConfirmDialog, "exec", _fake_exec)
+    window = _make_window(
+        qapp, loop_thread, _settings_with_profile(), monkeypatch, [MockTurn(text="hi")]
+    )
+    try:
+        answer = window._ask_confirmation(
+            ConfirmationRequest(
+                action="tool_call",
+                path="bait__caput",
+                detail="Run bait__caput(...)?",
+                remember_scope="bait__caput",
+                arguments={"pv": "12ID:shutter", "value": 1},
+            )
+        )
+        assert answer is ConfirmAnswer.ALLOW_ONCE
+        assert len(shown) == 1 and shown[0].remember_button is not None
+        assert shown[0].table.rowCount() == 2
+    finally:
+        window.close()
+
+
 def test_folder_drop_question_shows_a_tag_in_the_folder_name_literally(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
 ):
@@ -4303,7 +4379,7 @@ def test_folder_drop_question_shows_a_tag_in_the_folder_name_literally(
         window.input_box.folder_dropped.emit(str(tmp_path / "<b>bold"))
         assert "&lt;b&gt;bold" in prompts[0]
         assert "<b>" not in prompts[0]
-        assert prompts[0].startswith(plain_text_html("")[:-4])
+        assert prompts[0].startswith(plain_text_html("x")[: -len("x</p>")])
     finally:
         window.close()
 
@@ -4342,6 +4418,45 @@ def test_command_confirmation_shows_command_folder_and_reason(
         text, buttons = seen[1]
         assert "outside the workspace's folders" in text
         assert "Always Allow…" not in buttons  # a pattern would not stop it asking
+    finally:
+        window.close()
+
+
+def test_a_path_outside_confirmation_names_the_path_and_offers_no_pattern(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """An allowed command naming a path outside the folders: the dialog
+    says which path, and neither Always Allow… nor Allow in This Folder is
+    offered, since neither would stop it asking."""
+    from aida.core.confirmation import ConfirmationRequest
+
+    seen: list[tuple[str, list[str]]] = []
+
+    def _fake_exec(box):
+        seen.append((box.text(), [button.text() for button in box.buttons()]))
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    window = _workspace_window(qapp, loop_thread, monkeypatch)
+    try:
+        window._ask_confirmation(
+            ConfirmationRequest(
+                action="execute",
+                path="cat /etc/<passwd>",
+                detail="?",
+                in_allowed_roots=False,
+                remember_scope=None,
+                cwd="/data/run",
+                reason="path_outside",
+                outside_paths=("/etc/<passwd>",),
+            )
+        )
+        text, buttons = seen[0]
+        assert "Outside the folders" in text and "/etc/&lt;passwd&gt;" in text
+        assert "names a path outside the workspace's folders" in text
+        assert "Always Allow…" not in buttons
+        assert "Allow in This Folder" not in buttons
+        assert "Allow" in buttons and "Deny" in buttons
     finally:
         window.close()
 
@@ -4405,7 +4520,7 @@ def test_security_panel_turns_scripting_off_in_the_running_chat(
         assert "run_command" in session.tools
         window.security_panel._scripting_check.setChecked(False)
         assert pump_until(qapp, lambda: "run_command" not in session.tools)
-        assert window._current_workspace_config.scripting_enabled is False
+        assert window.workspace_draft.draft.scripting_enabled is False
     finally:
         window.close()
 
@@ -4496,7 +4611,7 @@ def test_knowledge_panel_updates_a_knowledge_base_and_reports_it(
         window.settings.knowledge.knowledge_bases["notes"] = KnowledgeBaseConfig(
             name="notes", source_folders=["/tmp"], embedding_profile="emb"
         )
-        window._current_workspace_config.knowledge_bases = ["notes", "gone"]
+        window.workspace_draft.draft.knowledge_bases = ["notes", "gone"]
         window._refresh_knowledge_panel()
         assert window.knowledge_panel.names == ["notes"]  # "gone" isn't configured
 
@@ -4873,6 +4988,31 @@ def test_stop_names_the_tool_call_it_is_waiting_on(
         window.input_box.cancel_requested.emit()
 
         assert "waiting for pyirena_fit_unified" in window.input_box.busy_status_text()
+    finally:
+        window.close()
+
+
+def test_stop_says_it_is_ending_a_running_script(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """A script or command is ended at once, so the label does not say it
+    is waiting for it."""
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        monkeypatch.setattr(window.bridge, "cancel", lambda: None)
+        window._on_turn_started()
+        window._on_event_received(
+            ToolCallStarted(call_id="c1", tool_name="run_python_script", arguments={})
+        )
+
+        window.input_box.cancel_requested.emit()
+
+        status = window.input_box.busy_status_text()
+        assert "ending run_python_script" in status
+        assert "waiting for" not in status
     finally:
         window.close()
 
@@ -5575,7 +5715,7 @@ def _window_with_kb(qapp, loop_thread, monkeypatch):
     window.settings.knowledge.knowledge_bases["notes"] = KnowledgeBaseConfig(
         name="notes", source_folders=["/tmp"], embedding_profile="emb"
     )
-    window._current_workspace_config.knowledge_bases = ["notes"]
+    window.workspace_draft.draft.knowledge_bases = ["notes"]
     window._refresh_knowledge_panel()
     return window
 
@@ -5799,5 +5939,252 @@ def test_mcp_show_log_opens_the_dialog_on_that_server(
     try:
         window.mcp_panel.server_details_requested.emit("beta", "Log")
         assert shown == [("beta", "Log")]
+    finally:
+        window.close()
+
+
+def test_an_mcp_group_set_from_the_groups_dialog_reaches_the_open_workspace(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Use in Workspace… saves the group; the window then takes it in, the
+    way it takes in an edit from the workspace editor."""
+    from aida.config.settings import update_workspace_config
+    from aida.ui.qt.mcp_management_dialog import McpManagementDialog
+
+    settings = _settings_with_profile()
+    settings.mcp.servers["bait"] = McpServerConfig(name="bait", command="unused", groups=["ops"])
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "use-ws": WorkspaceConfig(name="use-ws", profile="mock-profile", mcp_group="none")
+        }
+    )
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
+    )
+
+    def fake_exec(dialog):
+        dialog._settings.workspaces = update_workspace_config("use-ws", {"mcp_group": "ops"})
+        dialog.workspaces_changed = True
+        return 0
+
+    monkeypatch.setattr(McpManagementDialog, "exec", fake_exec)
+    try:
+        assert pump_until(qapp, lambda: window.workspace_draft.draft is not None)
+        window.open_mcp_management_dialog()
+        assert window.workspace_draft.draft.mcp_group == "ops"
+        assert window.settings.workspaces.workspaces["use-ws"].mcp_group == "ops"
+    finally:
+        window.close()
+
+
+# --- config changes saved by another AIDA window (L1) -------------------------
+
+
+def _window_on_workspace(qapp, loop_thread, monkeypatch, **fields):
+    settings = _settings_with_profile()
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "use-ws": WorkspaceConfig(
+                name="use-ws", profile="mock-profile", mcp_group="none", **fields
+            )
+        }
+    )
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
+    )
+    assert pump_until(qapp, lambda: window.workspace_draft.draft is not None)
+    return window
+
+
+def test_notes_saved_in_another_window_show_up_here(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="old")
+    try:
+        update_workspace_config("use-ws", {"notes": "written in the other window"})
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "written in the other window"
+        assert "another AIDA window" in window.statusBar().currentMessage()
+    finally:
+        window.close()
+
+
+def test_nothing_is_taken_in_while_a_dialog_is_open(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+    from aida.ui.qt._qt import QWidget
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="old")
+    try:
+        update_workspace_config("use-ws", {"notes": "new"})
+        dialog = QWidget()
+        monkeypatch.setattr(QApplication, "activeModalWidget", staticmethod(lambda: dialog))
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "old"
+        monkeypatch.setattr(QApplication, "activeModalWidget", staticmethod(lambda: None))
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "new"
+    finally:
+        window.close()
+
+
+def test_quick_tasks_added_in_two_windows_are_both_kept(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """R11: the last save used to win. Each window's addition survives."""
+    from aida.config.settings import QuickTask, update_workspace_config
+    from aida.ui.qt.quick_tasks_panel import QuickTaskData
+
+    window = _window_on_workspace(
+        qapp, loop_thread, monkeypatch, quick_tasks=[QuickTask(name="A", text="a")]
+    )
+    try:
+        update_workspace_config(
+            "use-ws",
+            {"quick_tasks": [QuickTask(name="A", text="a"), QuickTask(name="B", text="b")]},
+        )
+        # This window has not polled yet: it adds C to the list it loaded.
+        window._on_quick_tasks_changed([QuickTaskData("A", "a"), QuickTaskData("C", "c")])
+        saved = [t.name for t in get_workspace(load_settings(), "use-ws").quick_tasks]
+        assert saved == ["A", "B", "C"]
+        assert [t.name for t in window.workspace_draft.draft.quick_tasks] == ["A", "B", "C"]
+    finally:
+        window.close()
+
+
+def test_notes_changed_in_both_windows_ask_which_to_keep(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="start")
+    clicks = iter(["Keep Mine", "Use the Other Window's"])
+    asked = []
+
+    def _fake_exec(box):
+        asked.append(box.text())
+        label = next(clicks)
+        next(b for b in box.buttons() if b.text() == label).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    try:
+        update_workspace_config("use-ws", {"notes": "theirs 1"})
+        window.notes_panel.notes_changed.emit("mine 1")
+        assert "also changed in another AIDA window" in asked[0]
+        assert get_workspace(load_settings(), "use-ws").notes == "mine 1"
+
+        update_workspace_config("use-ws", {"notes": "theirs 2"})
+        window.notes_panel.notes_changed.emit("mine 2")
+        assert get_workspace(load_settings(), "use-ws").notes == "theirs 2"
+        assert window.notes_panel.notes() == "theirs 2"
+    finally:
+        window.close()
+
+
+def test_a_change_to_another_field_does_not_disturb_notes_being_typed(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="draft")
+    try:
+        window.notes_panel._edit.setPlainText("draft, still typing")  # pending save
+        update_workspace_config("use-ws", {"python_interpreter": "/opt/py"})
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "draft, still typing"
+        saved = get_workspace(load_settings(), "use-ws")
+        assert saved.notes == "draft, still typing"  # flushed, not overwritten
+        assert saved.python_interpreter == "/opt/py"
+    finally:
+        window.close()
+
+
+def test_global_allowed_commands_saved_elsewhere_reach_this_window(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_app_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch)
+    pushed = []
+    monkeypatch.setattr(window.bridge, "update_global_command_allowlist", pushed.append)
+    try:
+        update_app_config({"command_allowlist": ["git status"]})
+        window._poll_config_files()
+        assert window.settings.app.command_allowlist == ["git status"]
+        assert pushed == [["git status"]]
+    finally:
+        window.close()
+
+
+def test_the_running_chat_follows_a_rename_of_its_profile(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.store import store_for
+    from aida.core.renames import rename_profile
+    from aida.ui.qt.profiles_dialog import ProfilesDialog
+
+    settings = _settings_with_profile()
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+
+    def fake_exec(dialog):
+        rename_profile(store_for(dialog._settings), "mock-profile", "mock-renamed")
+        dialog.renamed_profiles["mock-profile"] = "mock-renamed"
+        return 0
+
+    monkeypatch.setattr(ProfilesDialog, "exec", fake_exec)
+    try:
+        assert pump_until(qapp, lambda: window.bridge.session is not None)
+        window.open_profiles_dialog()
+        assert window.bridge.session.profile_name == "mock-renamed"
+        assert "mock-renamed" in window.settings.providers.profiles
+    finally:
+        window.close()
+
+
+def test_an_imported_setup_is_taken_in_and_the_window_keeps_its_own_state(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import (
+        ProviderProfile,
+        load_app_config,
+        load_providers_config,
+        save_app_config,
+        save_providers_config,
+    )
+    from aida.ui.qt.portability_dialog import BundleReportDialog
+
+    settings = _settings_with_profile()
+    settings.app.active_user = "Jan"
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+
+    def fake_import(_parent):
+        providers = load_providers_config()
+        providers.profiles["imported"] = ProviderProfile(name="imported", model="m")
+        save_providers_config(providers)
+        app = load_app_config()
+        app.active_user = "someone-else"
+        save_app_config(app)
+        return "imported 1 profile"
+
+    reports = []
+    monkeypatch.setattr("aida.ui.qt.main_window.import_setup", fake_import)
+    monkeypatch.setattr(BundleReportDialog, "exec", lambda self: reports.append(True))
+    try:
+        window._on_import_setup()
+        assert "imported" in window.settings.providers.profiles
+        assert window.settings.app.active_user == "Jan"
+        assert reports == [True]
     finally:
         window.close()

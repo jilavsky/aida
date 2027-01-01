@@ -57,6 +57,7 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 
 #: Column indexes of the Paths tab.
 _COL_WHAT, _COL_BUNDLE_VALUE, _COL_REPLACEMENT = range(3)
@@ -418,11 +419,11 @@ class ImportSetupDialog(QDialog):
                 f"{issue.where[0]}"
                 + (f" (+{len(issue.where) - 1})" if len(issue.where) > 1 else "")
             )
-            what.setToolTip("\n".join(issue.where) + f"\n\n{issue.problem}")
+            what.setToolTip(plain_text_html("\n".join(issue.where) + f"\n\n{issue.problem}"))
             what.setFlags(what.flags() & ~Qt.ItemFlag.ItemIsEditable)
             value = QTableWidgetItem(issue.value)
             value.setFlags(value.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            value.setToolTip(issue.problem)
+            value.setToolTip(plain_text_html(issue.problem))
             replacement = QTableWidgetItem(remembered.get(issue.value, issue.resolved_hint))
             self._paths_table.setItem(row, _COL_WHAT, what)
             self._paths_table.setItem(row, _COL_BUNDLE_VALUE, value)

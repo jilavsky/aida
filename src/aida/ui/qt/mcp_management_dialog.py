@@ -35,18 +35,19 @@ import contextlib
 import json
 from pathlib import Path
 
-from aida.config.paths import install_bundled_skills, mcp_config_path
+from aida.config.paths import install_bundled_skills
 from aida.config.secrets import set_secret
 from aida.config.settings import (
+    ConfigFileError,
     McpConfig,
     McpServerConfig,
     Settings,
-    config_mtime,
-    load_mcp_config,
-    reload_for_editing,
-    save_mcp_config,
+    WorkspacesConfig,
 )
+from aida.config.store import store_for
 from aida.core.context import list_skills
+from aida.core.proc_lock import ConfigLockTimeoutError
+from aida.core.renames import RenameError, rename_mcp_group, rename_server, server_references
 from aida.mcp.bernardyn_setup import DEFAULT_SERVER_NAME as BERNARDYN_SERVER_NAME
 from aida.mcp.bernardyn_setup import (
     bernardyn_server_config,
@@ -54,7 +55,7 @@ from aida.mcp.bernardyn_setup import (
     find_bernardyn_mcp,
 )
 from aida.mcp.config_io import merge_mcp_config
-from aida.mcp.groups import add_group, delete_group, known_group_names, rename_group, resolve_group
+from aida.mcp.groups import add_group, delete_group, known_group_names, resolve_group
 from aida.mcp.manager import ConnectionTestResult
 from aida.mcp.pyirena_setup import DEFAULT_SERVER_NAME as PYIRENA_SERVER_NAME
 from aida.mcp.pyirena_setup import find_pyirena_mcp, pyirena_server_config, pyirena_version
@@ -87,10 +88,10 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.config_conflict import save_config, show_rename_result, used_by_text
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
-from aida.ui.qt.rich_text import plain_text_html
+from aida.ui.qt.rich_text import plain_text_html, set_markdown_without_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 #: The two transports ``McpServerHandle`` knows how to speak — see
@@ -397,7 +398,7 @@ class ServerFormDialog(QDialog):
         else:
             self._env_edit.setPlainText(self._raw_env_text)
         QMessageBox.information(
-            self, "Stored", f"{key} now references keyring secret {secret_name!r}."
+            self, "Stored", plain_text_html(f"{key} now references keyring secret {secret_name!r}.")
         )
 
     def _on_header_hide_toggled(self, checked: bool) -> None:
@@ -463,7 +464,7 @@ class ServerFormDialog(QDialog):
         else:
             self._headers_edit.setPlainText(self._raw_headers_text)
         QMessageBox.information(
-            self, "Stored", f"{key} now references keyring secret {secret_name!r}."
+            self, "Stored", plain_text_html(f"{key} now references keyring secret {secret_name!r}.")
         )
 
     def _on_add_group(self) -> None:
@@ -644,17 +645,32 @@ class GroupsDialog(QDialog):
     contributes no number (there's no way to know its tool count without
     starting it), so the row says so explicitly rather than silently
     under-counting.
+
+    ``workspaces`` (optional) adds **Use in Workspace…**, which sets the
+    selected group as one workspace's ``mcp_group``, and a "used by" note
+    on each row. Only that one field is written to workspaces.yaml
+    (``update_workspace_config``), so nothing else a window has unsaved is
+    touched. ``active_workspace`` is offered first in the picker.
     """
 
     def __init__(
-        self, mcp_config: McpConfig, *, on_changed, bridge=None, parent: QWidget | None = None
+        self,
+        settings: Settings,
+        *,
+        on_changed,
+        bridge=None,
+        active_workspace: str | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("MCP Groups")
-        self._mcp_config = mcp_config
-        self._mcp_mtime = config_mtime(mcp_config_path())
+        self._settings = settings
+        store_for(settings).refresh("mcp")
         self._on_changed = on_changed
         self._bridge = bridge
+        self._active_workspace = active_workspace
+        #: Whether Use in Workspace… saved a change to workspaces.yaml.
+        self.workspaces_changed = False
 
         layout = QVBoxLayout(self)
         self._list = QListWidget(self)
@@ -671,6 +687,13 @@ class GroupsDialog(QDialog):
         delete_button = QPushButton("Delete…", self)
         delete_button.clicked.connect(self._on_delete)
         buttons.addWidget(delete_button)
+        use_button = QPushButton("Use in Workspace…", self)
+        use_button.setToolTip(
+            "Make the selected group the MCP group of a workspace. It applies from "
+            "that workspace's next conversation."
+        )
+        use_button.clicked.connect(self._on_use_in_workspace)
+        buttons.addWidget(use_button)
         layout.addLayout(buttons)
 
         close_row = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -679,27 +702,24 @@ class GroupsDialog(QDialog):
         layout.addWidget(close_row)
 
     @property
+    def _mcp_config(self) -> McpConfig:
+        return self._settings.mcp
+
+    @property
     def mcp_config(self) -> McpConfig:
         """The MCP config this dialog edited, as last saved or reloaded."""
-        return self._mcp_config
+        return self._settings.mcp
+
+    @property
+    def workspaces(self) -> WorkspacesConfig:
+        """The workspaces, as last saved by Use in Workspace… or loaded."""
+        return self._settings.workspaces
 
     def _save_mcp_config(self) -> bool:
-        """Saves ``self._mcp_config``, warning (rather than silently
-        overwriting) if another AIDA window changed ``mcp.json`` since this
-        dialog opened. On conflict, the pending in-memory edit is discarded
-        and replaced with what's actually on disk (simpler and more
-        reliable than hand-inverting the mutation just made). Returns
-        whether the save actually happened; ``_refresh()`` is always safe to
-        call afterward since ``self._mcp_config`` is valid either way."""
-        result = save_or_warn_conflict(
-            self, lambda: save_mcp_config(self._mcp_config, expected_mtime=self._mcp_mtime)
-        )
-        if result is None:
-            self._mcp_config = load_mcp_config()
-            self._mcp_mtime = config_mtime(mcp_config_path())
-            return False
-        self._mcp_mtime = config_mtime(mcp_config_path())
-        return True
+        """Saves the MCP config, merged with what another AIDA window saved
+        (``save_config``). Returns whether it was saved; ``_refresh()`` is
+        always safe to call afterward."""
+        return save_config(self, self._settings, "mcp")
 
     def _refresh(self) -> None:
         self._list.clear()
@@ -707,7 +727,24 @@ class GroupsDialog(QDialog):
             members = sorted(
                 (s.name for s in resolve_group(self._mcp_config, name)), key=str.casefold
             )
-            self._list.addItem(f"{name}  —  {', '.join(members)}{self._tool_count_suffix(members)}")
+            item = QListWidgetItem(
+                f"{name}  —  {', '.join(members)}{self._tool_count_suffix(members)}"
+                f"{self._used_by_suffix(name)}"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            self._list.addItem(item)
+
+    def _used_by_suffix(self, group: str) -> str:
+        """ "  · used by a, b" for the workspaces whose MCP group this is."""
+        users = sorted(
+            (
+                ws.name
+                for ws in self._settings.workspaces.workspaces.values()
+                if ws.mcp_group == group
+            ),
+            key=str.casefold,
+        )
+        return f"  · used by {', '.join(users)}" if users else ""
 
     def _tool_count_suffix(self, member_names: list[str]) -> str:
         """Renders " (N tools)" summed over *running* members, or a note
@@ -728,7 +765,56 @@ class GroupsDialog(QDialog):
         item = self._list.currentItem()
         if item is None:
             return None
-        return item.text().split("  —  ")[0]
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def _on_use_in_workspace(self) -> None:
+        group = self._selected_group_name()
+        if not group:
+            return
+        names = sorted(self._settings.workspaces.workspaces, key=str.casefold)
+        if not names:
+            QMessageBox.information(
+                self, "No Workspaces", "There are no workspaces yet. Add one in Workspaces…."
+            )
+            return
+        current = names.index(self._active_workspace) if self._active_workspace in names else 0
+        name, ok = QInputDialog.getItem(
+            self,
+            "Use Group in Workspace",
+            f"Workspace to use the MCP group {group!r}:",
+            names,
+            current,
+            False,
+        )
+        if not ok or not name:
+            return
+        previous = self._settings.workspaces.workspaces[name].mcp_group
+        if previous == group:
+            QMessageBox.information(
+                self,
+                "Use Group in Workspace",
+                plain_text_html(f"Workspace {name!r} already uses {group!r}."),
+            )
+            return
+        try:
+            store_for(self._settings).update_workspace(name, {"mcp_group": group})
+        except (ConfigFileError, ConfigLockTimeoutError, KeyError, OSError) as exc:
+            QMessageBox.warning(
+                self,
+                "Use Group in Workspace",
+                plain_text_html(f"Could not save workspace {name!r}:\n\n{exc}"),
+            )
+            return
+        self.workspaces_changed = True
+        self._refresh()
+        QMessageBox.information(
+            self,
+            "Use Group in Workspace",
+            plain_text_html(
+                f"Workspace {name!r} now uses the MCP group {group!r} (was {previous!r}). "
+                "It applies from that workspace's next conversation: New Chat starts one."
+            ),
+        )
 
     def _on_add(self) -> None:
         if not self._mcp_config.servers:
@@ -746,7 +832,7 @@ class GroupsDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Group Already Exists",
-                f"{name!r} already exists — add the selected server(s) to it?",
+                plain_text_html(f"{name!r} already exists — add the selected server(s) to it?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -762,14 +848,19 @@ class GroupsDialog(QDialog):
         old = self._selected_group_name()
         if not old:
             return
-        new, ok = QInputDialog.getText(self, "Rename Group", f"Rename {old!r} to:")
-        if not ok or not new.strip():
+        new, ok = QInputDialog.getText(self, "Rename Group", f"Rename {old!r} to:", text=old)
+        if not ok or not new.strip() or new.strip() == old:
             return
-        rename_group(self._mcp_config, old, new.strip())
-        saved = self._save_mcp_config()
+        try:
+            result = rename_mcp_group(store_for(self._settings), old, new)
+        except RenameError as exc:
+            QMessageBox.warning(self, "Rename Group", plain_text_html(str(exc)))
+            return
+        if any(ref.place.startswith("workspace ") for ref in result.references):
+            self.workspaces_changed = True
         self._refresh()
-        if saved:
-            self._on_changed()
+        self._on_changed()
+        show_rename_result(self, "Rename Group", old, new.strip(), result)
 
     def _on_delete(self) -> None:
         name = self._selected_group_name()
@@ -778,7 +869,7 @@ class GroupsDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Delete Group",
-            f"Remove group {name!r} from every server that references it?",
+            plain_text_html(f"Remove group {name!r} from every server that references it?"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -843,8 +934,10 @@ class SkillsBrowserDialog(QDialog):
         folder_row.addWidget(folder_label, stretch=1)
         self._open_folder_button = QPushButton("Open Folder", self)
         self._open_folder_button.setToolTip(
-            f"Reveal {skills_dir} in the system file manager — skills are plain "
-            "Markdown files you can add, edit, or remove there directly."
+            plain_text_html(
+                f"Reveal {skills_dir} in the system file manager — skills are plain "
+                "Markdown files you can add, edit, or remove there directly."
+            )
         )
         self._open_folder_button.clicked.connect(self._on_open_folder)
         folder_row.addWidget(self._open_folder_button)
@@ -894,7 +987,7 @@ class SkillsBrowserDialog(QDialog):
             self._preview.setPlainText("")
             return
         try:
-            self._preview.setMarkdown(path.read_text(encoding="utf-8"))
+            set_markdown_without_html(self._preview, path.read_text(encoding="utf-8"))
         except OSError as exc:
             self._preview.setPlainText(f"[could not read {path}: {exc}]")
 
@@ -918,7 +1011,9 @@ class SkillsBrowserDialog(QDialog):
         name = name.strip()
         path = self._skills_dir / f"{name}.md"
         if path.exists():
-            QMessageBox.warning(self, "Already Exists", f"A skill named {name!r} already exists.")
+            QMessageBox.warning(
+                self, "Already Exists", plain_text_html(f"A skill named {name!r} already exists.")
+            )
             return
         self._skills_dir.mkdir(parents=True, exist_ok=True)
         path.write_text(_SKILL_TEMPLATE.format(name=name), encoding="utf-8")
@@ -931,7 +1026,7 @@ class SkillsBrowserDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Skills Installed",
-                "Installed: " + ", ".join(sorted(installed, key=str.casefold)),
+                plain_text_html("Installed: " + ", ".join(sorted(installed, key=str.casefold))),
             )
         else:
             QMessageBox.information(
@@ -1063,11 +1158,12 @@ class McpManagementDialog(QDialog):
         self.setWindowTitle("MCP Servers")
         remember_dialog_size(self, 900, 600)
         self._settings = settings
+        #: Whether a workspace's MCP group was changed from the Groups dialog;
+        #: the window then takes in the saved workspaces.
+        self.workspaces_changed = False
         # Starts from mcp.json as saved now: a server another AIDA window
         # added since this one started is kept by this dialog's saves.
-        self._settings.mcp, self._mcp_mtime = reload_for_editing(
-            mcp_config_path(), load_mcp_config, settings.mcp
-        )
+        store_for(settings).refresh("mcp")
         self._bridge = bridge
         self._skills_dir = skills_dir
         self._tool_rows: list[_ToolPermissionRow] = []
@@ -1086,6 +1182,7 @@ class McpManagementDialog(QDialog):
             ("Add Server…", self._on_add),
             ("Add pyIrena…", self._on_add_pyirena),
             ("Add Bernardyn…", self._on_add_bernardyn),
+            ("Rename…", self._on_rename_server),
             ("Remove…", self._on_remove),
             ("Start", self._on_start),
             ("Stop", self._on_stop),
@@ -1187,23 +1284,11 @@ class McpManagementDialog(QDialog):
     # --- rendering -----------------------------------------------------------
 
     def _save_mcp_config(self) -> bool:
-        """Saves ``self._settings.mcp``, warning (rather than silently
-        overwriting) if another AIDA window changed ``mcp.json`` since this
-        dialog opened. On conflict, the pending in-memory edit is discarded
-        and ``self._settings.mcp`` is replaced with what's actually on disk
-        — reloading is simpler and more reliable than hand-inverting
-        whatever mutation each caller just made. Returns whether the save
-        actually happened; callers should refresh their list/detail views
-        either way, since a conflict changes what's showing."""
-        result = save_or_warn_conflict(
-            self, lambda: save_mcp_config(self._settings.mcp, expected_mtime=self._mcp_mtime)
-        )
-        if result is None:
-            self._settings.mcp = load_mcp_config()
-            self._mcp_mtime = config_mtime(mcp_config_path())
-            return False
-        self._mcp_mtime = config_mtime(mcp_config_path())
-        return True
+        """Saves ``self._settings.mcp``, merged with what another AIDA window
+        saved (``save_config``). Returns whether it was saved; callers
+        refresh their list/detail views either way, since a cancelled
+        conflict puts back what the file holds."""
+        return save_config(self, self._settings, "mcp")
 
     def _configs(self) -> dict[str, McpServerConfig]:
         return self._settings.mcp.servers
@@ -1373,7 +1458,9 @@ class McpManagementDialog(QDialog):
         config = dialog.result_config()
         if config.name in self._configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A server named {config.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A server named {config.name!r} already exists."),
             )
             return
         self._settings.mcp.servers[config.name] = config
@@ -1431,8 +1518,10 @@ class McpManagementDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Already Configured",
-                f"An MCP server named {name!r} already exists. Replace its configuration "
-                "with the freshly detected one?",
+                plain_text_html(
+                    f"An MCP server named {name!r} already exists. Replace its configuration "
+                    "with the freshly detected one?"
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1455,8 +1544,10 @@ class McpManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Add pyIrena MCP Server",
-            "AIDA will add this MCP server and launch it as a subprocess when a "
-            "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?",
+            plain_text_html(
+                "AIDA will add this MCP server and launch it as a subprocess when a "
+                "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?"
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
@@ -1480,10 +1571,13 @@ class McpManagementDialog(QDialog):
         QMessageBox.information(
             self,
             "pyIrena Added",
-            f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} group."
-            f"{note}\n\nNext: set a workspace's MCP group to "
-            f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
-            "offered to the model, then use “Test Connection” here to check it starts.",
+            plain_text_html(
+                f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} group."
+                f"{note}\n\nNext: set a workspace's MCP group to "
+                f"{config.groups[0] if config.groups else 'none'!r} (Groups…, then Use in "
+                "Workspace…) so the tools are actually offered to the model, then use "
+                "“Test Connection” here to check it starts."
+            ),
         )
 
     def add_bernardyn(self) -> None:
@@ -1536,8 +1630,10 @@ class McpManagementDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Already Configured",
-                f"An MCP server named {name!r} already exists. Replace its configuration "
-                "with the freshly detected one?",
+                plain_text_html(
+                    f"An MCP server named {name!r} already exists. Replace its configuration "
+                    "with the freshly detected one?"
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1566,8 +1662,10 @@ class McpManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Add Bernardyn MCP Server",
-            "AIDA will add this MCP server and launch it as a subprocess when a "
-            "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?",
+            plain_text_html(
+                "AIDA will add this MCP server and launch it as a subprocess when a "
+                "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?"
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
@@ -1585,11 +1683,14 @@ class McpManagementDialog(QDialog):
         QMessageBox.information(
             self,
             "Bernardyn Added",
-            f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} "
-            "group(s) — five plotting tools, so it is cheap to leave enabled alongside "
-            "pyIrena's.\n\nNext: set a workspace's MCP group to "
-            f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
-            "offered to the model, then use “Test Connection” here to check it starts.",
+            plain_text_html(
+                f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} "
+                "group(s) — five plotting tools, so it is cheap to leave enabled alongside "
+                "pyIrena's.\n\nNext: set a workspace's MCP group to "
+                f"{config.groups[0] if config.groups else 'none'!r} (Groups…, then Use in "
+                "Workspace…) so the tools are actually offered to the model, then use "
+                "“Test Connection” here to check it starts."
+            ),
         )
 
     def _active_workspace(self):
@@ -1633,14 +1734,48 @@ class McpManagementDialog(QDialog):
             self._bridge.register_mcp_server(updated)
         self._refresh_server_list()
 
+    def _on_rename_server(self) -> None:
+        """Rename the selected server and every pre-approved tool and tool
+        result limit that names its tools (``aida.core.renames``). A running
+        server is started again under the new name."""
+        name = self._selected_name()
+        server = self._configs().get(name) if name else None
+        if server is None:
+            return
+        running = _status_for(name, self._bridge) == "running"
+        note = "\n\nIt is running, and will be started again under the new name." if running else ""
+        new, ok = QInputDialog.getText(
+            self, "Rename Server", f"New name for MCP server {name!r}:{note}", text=name
+        )
+        if not ok or new.strip() == name:
+            return
+        try:
+            result = rename_server(store_for(self._settings), name, new)
+        except RenameError as exc:
+            QMessageBox.warning(self, "Rename Server", plain_text_html(str(exc)))
+            return
+        new = new.strip()
+        renamed = self._settings.mcp.servers.get(new)
+        if self._bridge is not None and renamed is not None:
+            self._bridge.unregister_mcp_server(name)
+            self._bridge.register_mcp_server(renamed)
+            if running:
+                self._bridge.start_mcp_server(new)
+        self._refresh_server_list()
+        self.select_server(new)
+        show_rename_result(self, "Rename Server", name, new, result)
+
     def _on_remove(self) -> None:
         name = self._selected_name()
         if not name:
             return
+        used = server_references(store_for(self._settings), name)
         answer = QMessageBox.question(
             self,
             "Remove Server",
-            f"Remove MCP server {name!r}? This stops it if running.",
+            plain_text_html(
+                f"Remove MCP server {name!r}? This stops it if running." + used_by_text(used)
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1747,7 +1882,9 @@ class McpManagementDialog(QDialog):
         try:
             raw = json.loads(Path(path_str).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Import Failed", f"Could not read {path_str}: {exc}")
+            QMessageBox.warning(
+                self, "Import Failed", plain_text_html(f"Could not read {path_str}: {exc}")
+            )
             return
 
         result = merge_mcp_config(self._settings.mcp, raw)
@@ -1757,8 +1894,10 @@ class McpManagementDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Conflicting Servers",
-                f"{len(conflicts)} server(s) already exist and were skipped: {', '.join(conflicts)}.\n\n"
-                "Overwrite them with the imported versions instead?",
+                plain_text_html(
+                    f"{len(conflicts)} server(s) already exist and were skipped: {', '.join(conflicts)}.\n\n"
+                    "Overwrite them with the imported versions instead?"
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1773,24 +1912,24 @@ class McpManagementDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Import Complete",
-                f"Added: {', '.join(result.added) or '(none)'}\n"
-                f"Overwritten: {', '.join(result.overwritten) or '(none)'}",
+                plain_text_html(
+                    f"Added: {', '.join(result.added) or '(none)'}\n"
+                    f"Overwritten: {', '.join(result.overwritten) or '(none)'}"
+                ),
             )
 
     def _on_groups(self) -> None:
+        active = self._active_workspace()
         dialog = GroupsDialog(
-            self._settings.mcp,
+            self._settings,
             on_changed=self._refresh_server_list,
             bridge=self._bridge,
+            active_workspace=active.name if active is not None else None,
             parent=self,
         )
         dialog.exec()
-        # The groups dialog saved mcp.json itself, or reloaded it after a
-        # conflict: continue from the file, so this dialog's next save is
-        # not taken for another window's change.
-        self._settings.mcp, self._mcp_mtime = reload_for_editing(
-            mcp_config_path(), load_mcp_config, dialog.mcp_config
-        )
+        if dialog.workspaces_changed:
+            self.workspaces_changed = True
         self._refresh_server_list()
 
     def _on_skills(self) -> None:

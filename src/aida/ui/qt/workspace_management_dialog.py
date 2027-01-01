@@ -9,7 +9,7 @@ source/target folders -> tools" flow meant anything to them.
 Structural precedent: mirrors ``aida.ui.qt.mcp_management_dialog`` (list
 left; Add/Edit/Remove; form dialog; persisted the moment it happens, no
 deferred "Save" step). An edit writes only the fields the form changed, over
-workspaces.yaml as saved now (``update_workspace_config``), and Remove
+workspaces.yaml as saved now (``ConfigStore.update_workspace``), and Remove
 deletes one entry the same way, so what another AIDA window saved for any
 workspace is kept. The
 folder-list fields (``source_folders``/``command_allowlist``) use the same
@@ -34,16 +34,12 @@ import dataclasses
 from collections.abc import Callable
 from pathlib import Path
 
-from aida.config.paths import normalize_pasted_path, workspaces_config_path
+from aida.config.paths import normalize_pasted_path
 from aida.config.settings import (
     ConfigFileError,
     Settings,
-    WorkspacesConfig,
-    delete_workspace_config,
-    load_workspaces_config,
-    reload_for_editing,
-    update_workspace_config,
 )
+from aida.config.store import store_for
 from aida.core.context import list_skills
 from aida.core.proc_lock import ConfigLockTimeoutError
 from aida.mcp.groups import known_group_names
@@ -77,6 +73,8 @@ from aida.ui.qt.forms import (
 )
 from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.python_field import PythonInterpreterField
+from aida.ui.qt.read_only_commands_dialog import add_read_only_commands_to
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
 from aida.workspace.workspaces import (
@@ -248,6 +246,11 @@ class WorkspaceFormDialog(QDialog):
         )
         self._command_allowlist_edit.setMaximumHeight(80)
         scripting_form.addRow("Command allowlist:", self._command_allowlist_edit)
+        self._read_only_commands_button = QPushButton("Add Read-Only Commands…", scripting_group)
+        self._read_only_commands_button.clicked.connect(
+            lambda: add_read_only_commands_to(self._command_allowlist_edit, self)
+        )
+        scripting_form.addRow("", self._read_only_commands_button)
 
         # B5: previously hardcoded to 30s with no per-workspace override —
         # a workspace whose scripts legitimately run long (a multi-minute
@@ -348,7 +351,7 @@ class WorkspaceFormDialog(QDialog):
             answer = QMessageBox.warning(
                 self,
                 "Relaxed Mode",
-                warning,
+                plain_text_html(warning),
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             )
             if answer != QMessageBox.StandardButton.Ok:
@@ -456,10 +459,9 @@ class WorkspaceManagementDialog(QDialog):
         remember_dialog_size(self, 820, 540)
         self._settings = settings
         self._skills_dir = skills_dir
+        self._store = store_for(settings)
         # Starts from workspaces.yaml as saved now, not this window's copy.
-        self._settings.workspaces, _mtime = reload_for_editing(
-            workspaces_config_path(), load_workspaces_config, settings.workspaces
-        )
+        self._store.refresh("workspaces")
 
         outer = QHBoxLayout(self)
 
@@ -532,15 +534,15 @@ class WorkspaceManagementDialog(QDialog):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         config = dialog.result_config()
-        saved_now, _mtime = reload_for_editing(
-            workspaces_config_path(), load_workspaces_config, self._settings.workspaces
-        )
-        if config.name in self._configs() or config.name in saved_now.workspaces:
+        self._store.refresh("workspaces")  # one added elsewhere meanwhile counts too
+        if config.name in self._configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A workspace named {config.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A workspace named {config.name!r} already exists."),
             )
             return
-        self._write(lambda: update_workspace_config(config.name, if_missing=config))
+        self._write(lambda: self._store.update_workspace(config.name, if_missing=config))
 
     def _on_edit(self) -> None:
         name = self._selected_name()
@@ -561,7 +563,7 @@ class WorkspaceManagementDialog(QDialog):
         if not changes:
             return
         # A workspace another window removed meanwhile is saved again, whole.
-        self._write(lambda: update_workspace_config(name, changes, if_missing=updated))
+        self._write(lambda: self._store.update_workspace(name, changes, if_missing=updated))
 
     def _on_remove(self) -> None:
         name = self._selected_name()
@@ -570,22 +572,24 @@ class WorkspaceManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Workspace",
-            f"Remove workspace {name!r}? Its source/target folders and files are left untouched.",
+            plain_text_html(
+                f"Remove workspace {name!r}? Its source/target folders and files are left untouched."
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self._write(lambda: delete_workspace_config(name))
+        self._write(lambda: self._store.delete_workspace(name))
 
-    def _write(self, save: Callable[[], WorkspacesConfig]) -> None:
-        """Run one locked write of workspaces.yaml and show what it saved,
-        which includes what other windows saved; a failed write is shown
-        and changes nothing."""
+    def _write(self, save: Callable[[], object]) -> None:
+        """Run one locked write of workspaces.yaml through the store, then
+        show the workspaces as saved, which includes what other windows
+        saved; a failed write is shown and changes nothing."""
         try:
-            self._settings.workspaces = save()
+            save()
         except (ConfigFileError, ConfigLockTimeoutError, OSError) as exc:
-            QMessageBox.warning(self, "Could Not Save Workspaces", str(exc))
+            QMessageBox.warning(self, "Could Not Save Workspaces", plain_text_html(str(exc)))
         self._refresh_workspace_list()
 
 

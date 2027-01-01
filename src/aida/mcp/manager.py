@@ -544,6 +544,7 @@ class McpManager:
                     # approving it once should stop re-prompting for that
                     # same tool for the rest of the chat.
                     remember_scope=namespaced,
+                    arguments=dict(arguments),
                 )
             )
             if not approved:

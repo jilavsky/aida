@@ -28,17 +28,14 @@ import contextlib
 
 from keyring.errors import KeyringError
 
-from aida.config.paths import providers_config_path
 from aida.config.secrets import describe_keyring_error, set_secret
 from aida.config.settings import (
     EmbeddingProfile,
     ProviderProfile,
     Settings,
-    config_mtime,
-    load_providers_config,
-    reload_for_editing,
-    save_providers_config,
 )
+from aida.config.store import store_for
+from aida.core.renames import RenameError, profile_references, rename_profile
 from aida.ui.qt._qt import (
     QAbstractItemView,
     QCheckBox,
@@ -48,6 +45,7 @@ from aida.ui.qt._qt import (
     QDoubleSpinBox,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -59,8 +57,9 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.config_conflict import save_config, show_rename_result, used_by_text
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 PROVIDER_KINDS = ["openai_compat", "anthropic"]
@@ -146,9 +145,9 @@ class _OptionalNumberRow(QWidget):
         fill this row's entire paintable area (zero margins, stretch=1), so
         a tooltip set only on ``self`` would never actually show; apply it
         to both children too so hovering anywhere in the row works."""
-        super().setToolTip(text)
-        self._checkbox.setToolTip(text)
-        self._spin.setToolTip(text)
+        super().setToolTip(plain_text_html(text))
+        self._checkbox.setToolTip(plain_text_html(text))
+        self._spin.setToolTip(plain_text_html(text))
 
 
 # --- Add/Edit provider profile sub-dialog ------------------------------------
@@ -448,9 +447,11 @@ class ProfilesDialog(QDialog):
         remember_dialog_size(self, 780, 540)
         self._settings = settings
         # Starts from providers.yaml as saved now, not this window's copy.
-        self._settings.providers, self._providers_mtime = reload_for_editing(
-            providers_config_path(), load_providers_config, settings.providers
-        )
+        store_for(settings).refresh("providers")
+        #: Provider profiles renamed while this dialog was open, old name to
+        #: new (chains collapsed), for the window to follow in its running
+        #: chat.
+        self.renamed_profiles: dict[str, str] = {}
         self._bridge = bridge
 
         layout = QVBoxLayout(self)
@@ -469,6 +470,7 @@ class ProfilesDialog(QDialog):
         for label, handler in [
             ("Add…", self._on_add_provider),
             ("Edit…", self._on_edit_provider),
+            ("Rename…", self._on_rename_provider),
             ("Remove…", self._on_remove_provider),
             ("Test", self._on_test_provider),
         ]:
@@ -585,24 +587,10 @@ class ProfilesDialog(QDialog):
         self._provider_details_label.setText("\n".join(_provider_detail_lines(profile)))
 
     def _save_providers(self) -> bool:
-        """Saves ``self._settings.providers``, warning (rather than
-        silently overwriting) if another AIDA window changed
-        ``providers.yaml`` since this dialog opened. On conflict, the
-        pending in-memory edit is discarded and replaced with what's
-        actually on disk. Returns whether the save actually happened;
-        callers should refresh their list either way."""
-        result = save_or_warn_conflict(
-            self,
-            lambda: save_providers_config(
-                self._settings.providers, expected_mtime=self._providers_mtime
-            ),
-        )
-        if result is None:
-            self._settings.providers = load_providers_config()
-            self._providers_mtime = config_mtime(providers_config_path())
-            return False
-        self._providers_mtime = config_mtime(providers_config_path())
-        return True
+        """Saves ``self._settings.providers``, merged with what another AIDA
+        window saved (``save_config``). Returns whether it was saved;
+        callers refresh their list either way."""
+        return save_config(self, self._settings, "providers")
 
     def _store_secret(self, secret_ref: str, value: str) -> None:
         """Store a secret, warning rather than crashing on a locked/broken
@@ -612,7 +600,9 @@ class ProfilesDialog(QDialog):
         try:
             set_secret(secret_ref, value)
         except KeyringError as exc:
-            QMessageBox.warning(self, "Secret Not Stored", describe_keyring_error(exc))
+            QMessageBox.warning(
+                self, "Secret Not Stored", plain_text_html(describe_keyring_error(exc))
+            )
 
     def _on_add_provider(self) -> None:
         dialog = ProviderProfileFormDialog(parent=self)
@@ -621,7 +611,9 @@ class ProfilesDialog(QDialog):
         profile = dialog.result_profile()
         if profile.name in self._provider_configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A profile named {profile.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A profile named {profile.name!r} already exists."),
             )
             return
         if dialog.secret_value():
@@ -645,14 +637,46 @@ class ProfilesDialog(QDialog):
         self._save_providers()
         self._refresh_provider_list()
 
+    def _on_rename_provider(self) -> None:
+        """Rename the selected profile and every workspace, workflow and
+        setting that names it (``aida.core.renames.rename_profile``)."""
+        name = self._selected_provider_name()
+        if not name:
+            return
+        new, ok = QInputDialog.getText(
+            self, "Rename Profile", f"New name for provider profile {name!r}:", text=name
+        )
+        if not ok or new.strip() == name:
+            return
+        try:
+            result = rename_profile(store_for(self._settings), name, new)
+        except RenameError as exc:
+            QMessageBox.warning(self, "Rename Profile", plain_text_html(str(exc)))
+            return
+        new = new.strip()
+        for old, renamed_to in list(self.renamed_profiles.items()):
+            if renamed_to == name:
+                self.renamed_profiles[old] = new
+        self.renamed_profiles[name] = new
+        self._refresh_provider_list()
+        self._select_provider(new)
+        show_rename_result(self, "Rename Profile", name, new, result)
+
+    def _select_provider(self, name: str) -> None:
+        for row in range(self._provider_list.count()):
+            if self._provider_list.item(row).data(Qt.ItemDataRole.UserRole) == name:
+                self._provider_list.setCurrentRow(row)
+                return
+
     def _on_remove_provider(self) -> None:
         name = self._selected_provider_name()
         if not name:
             return
+        used = profile_references(store_for(self._settings), name)
         answer = QMessageBox.question(
             self,
             "Remove Profile",
-            f"Remove provider profile {name!r}? Workspaces/knowledge bases referencing it will need a new one.",
+            plain_text_html(f"Remove provider profile {name!r}?" + used_by_text(used)),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -670,9 +694,11 @@ class ProfilesDialog(QDialog):
 
     def _on_profile_validated(self, name: str, result) -> None:
         if result.ok:
-            QMessageBox.information(self, "Profile OK", f"{name}: {result.detail}")
+            QMessageBox.information(self, "Profile OK", plain_text_html(f"{name}: {result.detail}"))
         else:
-            QMessageBox.warning(self, "Profile Not Reachable", f"{name}: {result.detail}")
+            QMessageBox.warning(
+                self, "Profile Not Reachable", plain_text_html(f"{name}: {result.detail}")
+            )
 
     # --- embedding profiles ---------------------------------------------------
 
@@ -713,7 +739,9 @@ class ProfilesDialog(QDialog):
         profile = dialog.result_profile()
         if profile.name in self._embedding_configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A profile named {profile.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A profile named {profile.name!r} already exists."),
             )
             return
         if dialog.secret_value():
@@ -744,7 +772,9 @@ class ProfilesDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Profile",
-            f"Remove embedding profile {name!r}? Knowledge bases referencing it will stop being able to (re)build.",
+            plain_text_html(
+                f"Remove embedding profile {name!r}? Knowledge bases referencing it will stop being able to (re)build."
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -762,9 +792,11 @@ class ProfilesDialog(QDialog):
 
     def _on_embedding_profile_validated(self, name: str, result) -> None:
         if result.ok:
-            QMessageBox.information(self, "Profile OK", f"{name}: {result.detail}")
+            QMessageBox.information(self, "Profile OK", plain_text_html(f"{name}: {result.detail}"))
         else:
-            QMessageBox.warning(self, "Profile Not Reachable", f"{name}: {result.detail}")
+            QMessageBox.warning(
+                self, "Profile Not Reachable", plain_text_html(f"{name}: {result.detail}")
+            )
 
 
 __all__ = ["EmbeddingProfileFormDialog", "ProfilesDialog", "ProviderProfileFormDialog"]

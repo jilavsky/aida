@@ -90,6 +90,13 @@ alternative web frontend.
 
 ### Changelog
 
+- **2027-01-01** — **An allowed command's path arguments must stay inside
+  the allowed folders** (§5). The allowlist used to be checked against the
+  working folder only, so `cat *` allowed `cat ~/.ssh/config` unasked. Now
+  every argument a pattern's `*` accepted is resolved against the working
+  folder, and one outside the allowed folders is an always-confirm case,
+  asked each time and never remembered for the chat. Words a pattern spells
+  out remain the user's consent.
 - **2026-12-23** — **An allowed command runs without asking in confirm mode
   too** (§5). A command inside the allowed folders that matches the
   command allowlist used to ask in `confirm` mode like any write, so
@@ -360,7 +367,8 @@ Premise (user decision): working folders are backed up; disaster recovery is
 - **Confirm mode**: per-action confirmation for writes/deletes, for cautious users
   or sensitive folders. Allowlisted shell commands run without asking here too
   (2026-12-23; see the command allowlist below).
-- **Always confirmed regardless of mode**: any path outside allowed folders; shell
+- **Always confirmed regardless of mode**: any path outside allowed folders, also
+  when an allowlisted command names it (2027-01-01); shell
   commands not on the command allowlist; anything that sends local content to a
   network destination other than the configured LLM provider.
   *2026-11-11:* a remote MCP server (`type: http`) the user added to `mcp.json`
@@ -375,9 +383,10 @@ Premise (user decision): working folders are backed up; disaster recovery is
   runnable inside allowed folders (Phase 9). `AppConfig.command_allowlist` (global)
   and `WorkspaceConfig.command_allowlist` (per-workspace) union the same way
   `allowed_folders`/`source_folders` already do. `SafetyGuard.authorize_execute`
-  runs a command without asking, in either mode, when *both* the working
-  directory is allowed *and* the command matches the allowlist — either failing
-  is an always-confirm case, matching the rule above. *2026-12-23:* this used to
+  runs a command without asking, in either mode, when the working directory is
+  allowed, the command matches the allowlist, and no argument the pattern's `*`
+  accepted resolves outside the allowed folders (2027-01-01) — any of these
+  failing is an always-confirm case, matching the rule above. *2026-12-23:* this used to
   apply the safety mode to an allowed command, so `confirm` mode asked anyway and
   the allowlist (and **Always Allow…**) did nothing there; listing a command is
   the user's consent for it in both modes. Running a script that already

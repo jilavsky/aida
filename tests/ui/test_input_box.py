@@ -605,3 +605,13 @@ def test_set_stopping_while_idle_is_a_no_op(qapp):
 
     assert not box.is_stopping
     assert box.busy_status_text() == ""
+
+
+def test_attachment_names_are_shown_as_written(qapp, tmp_path):
+    from aida.ui.qt._qt import QLabel, Qt
+
+    path = tmp_path / "<i>notes.txt"  # not created: Windows forbids < and >
+    box = InputBox()
+    box.add_attachment(str(path))
+    labels = [label for label in box.findChildren(QLabel) if label.text() == path.name]
+    assert labels and all(label.textFormat() == Qt.TextFormat.PlainText for label in labels)

@@ -17,6 +17,7 @@ from aida.config.settings import (
     McpServerConfig,
     ProviderProfile,
     Settings,
+    load_mcp_config,
     load_settings,
 )
 from aida.core.confirmation import ConfirmAnswer
@@ -361,7 +362,8 @@ def test_groups_dialog_add_creates_a_brand_new_group_from_selected_servers(
         }
     )
     changed = []
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: changed.append(True))
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: changed.append(True))
 
     def fake_exec(self):
         self._name_edit.setText("everything")
@@ -383,7 +385,8 @@ def test_groups_dialog_add_creates_a_brand_new_group_from_selected_servers(
 def test_groups_dialog_add_cancelled_makes_no_changes(qapp, aida_home: Path, monkeypatch):
     settings = load_settings()
     settings.mcp = McpConfig(servers={"pyirena": McpServerConfig(name="pyirena", command="/x")})
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
 
     monkeypatch.setattr(_AddGroupDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
     dialog._on_add()
@@ -396,7 +399,8 @@ def test_groups_dialog_add_with_no_servers_configured_warns_instead_of_opening(
 ):
     settings = load_settings()
     settings.mcp = McpConfig(servers={})
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
 
     opened = []
     monkeypatch.setattr(_AddGroupDialog, "exec", lambda self: opened.append(True))
@@ -417,7 +421,8 @@ def test_groups_dialog_rename(qapp, aida_home: Path, monkeypatch):
         servers={"pyirena": McpServerConfig(name="pyirena", command="/x", groups=["analysis"])}
     )
     changed = []
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: changed.append(True))
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: changed.append(True))
     dialog._list.setCurrentRow(0)
 
     monkeypatch.setattr(
@@ -434,7 +439,8 @@ def test_groups_dialog_delete(qapp, aida_home: Path, monkeypatch):
     settings.mcp = McpConfig(
         servers={"pyirena": McpServerConfig(name="pyirena", command="/x", groups=["analysis"])}
     )
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
     dialog._list.setCurrentRow(0)
 
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -475,7 +481,8 @@ def test_groups_dialog_sums_tool_counts_across_running_members(qapp, aida_home: 
         }
     )
     bridge = _StubBridge(_StubMcpManager({"a": ["t1", "t2"], "b": ["t3"]}))
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, bridge=bridge)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None, bridge=bridge)
 
     text = dialog._list.item(0).text()
     assert "3 tools" in text
@@ -490,7 +497,8 @@ def test_groups_dialog_notes_partial_running_members(qapp, aida_home: Path):
         }
     )
     bridge = _StubBridge(_StubMcpManager({"a": ["t1"]}))  # b not running
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, bridge=bridge)
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None, bridge=bridge)
 
     text = dialog._list.item(0).text()
     assert "1 tool" in text
@@ -501,7 +509,8 @@ def test_groups_dialog_notes_when_nothing_is_running(qapp, aida_home: Path):
     settings = load_settings()
     settings.mcp = McpConfig(servers={"a": McpServerConfig(name="a", command="/x", groups=["g1"])})
 
-    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)  # no bridge at all
+    save_settings(settings)  # the dialog starts from the files as saved
+    dialog = GroupsDialog(settings, on_changed=lambda: None)  # no bridge at all
 
     text = dialog._list.item(0).text()
     assert "not running" in text
@@ -1148,3 +1157,249 @@ def test_dialog_keeps_a_server_another_window_saved_before_it_opened(qapp, aida_
     assert dialog._save_mcp_config()
 
     assert set(load_mcp_config().servers) == {"theirs", "mine"}
+
+
+# --- Use in Workspace… ---------------------------------------------------
+
+
+def _groups_with_workspaces(aida_home: Path):
+    from aida.config.settings import (
+        WorkspaceConfig,
+        WorkspacesConfig,
+    )
+
+    settings = load_settings()
+    settings.mcp = McpConfig(
+        servers={
+            "pyirena": McpServerConfig(name="pyirena", command="/x", groups=["analysis"]),
+            "bait": McpServerConfig(name="bait", command="/y", groups=["beamline"]),
+        }
+    )
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "saxs": WorkspaceConfig(name="saxs", mcp_group="analysis", notes="keep me"),
+            "usaxs": WorkspaceConfig(name="usaxs", mcp_group="none"),
+        }
+    )
+    save_settings(settings)  # the dialog starts from the files as saved
+    return settings
+
+
+def _select_group(dialog: GroupsDialog, name: str) -> None:
+    for row in range(dialog._list.count()):
+        if dialog._list.item(row).data(Qt.ItemDataRole.UserRole) == name:
+            dialog._list.setCurrentRow(row)
+            return
+    raise AssertionError(f"no group {name!r}")
+
+
+def test_group_rows_say_which_workspaces_use_them(qapp, aida_home: Path):
+    settings = _groups_with_workspaces(aida_home)
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
+    rows = [dialog._list.item(row).text() for row in range(dialog._list.count())]
+    assert any(row.startswith("analysis") and "used by saxs" in row for row in rows)
+    assert not any(row.startswith("beamline") and "used by" in row for row in rows)
+
+
+def test_use_in_workspace_writes_only_the_mcp_group(qapp, aida_home: Path, monkeypatch):
+    from aida.config.settings import load_workspaces_config
+    from aida.ui.qt import mcp_management_dialog
+
+    settings = _groups_with_workspaces(aida_home)
+    offered = []
+
+    def _get_item(_parent, _title, _label, items, current, _editable):
+        offered.append((list(items), current))
+        return "usaxs", True
+
+    monkeypatch.setattr(mcp_management_dialog.QInputDialog, "getItem", _get_item)
+    told = []
+    monkeypatch.setattr(
+        mcp_management_dialog.QMessageBox, "information", lambda *args: told.append(args[2])
+    )
+    dialog = GroupsDialog(settings, on_changed=lambda: None, active_workspace="usaxs")
+    _select_group(dialog, "beamline")
+    dialog._on_use_in_workspace()
+
+    assert offered == [(["saxs", "usaxs"], 1)]  # the active workspace is offered first
+    saved = load_workspaces_config(aida_home)
+    assert saved.workspaces["usaxs"].mcp_group == "beamline"
+    assert saved.workspaces["saxs"].mcp_group == "analysis"
+    assert saved.workspaces["saxs"].notes == "keep me"
+    assert dialog.workspaces_changed
+    assert dialog.workspaces.workspaces["usaxs"].mcp_group == "beamline"
+    assert "next conversation" in told[0]
+    rows = [dialog._list.item(row).text() for row in range(dialog._list.count())]
+    assert any(row.startswith("beamline") and "used by usaxs" in row for row in rows)
+
+
+def test_use_in_workspace_cancelled_or_unchanged_saves_nothing(qapp, aida_home: Path, monkeypatch):
+    from aida.ui.qt import mcp_management_dialog
+
+    settings = _groups_with_workspaces(aida_home)
+    monkeypatch.setattr(mcp_management_dialog.QInputDialog, "getItem", lambda *a: ("saxs", False))
+    monkeypatch.setattr(mcp_management_dialog.QMessageBox, "information", lambda *a: None)
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
+    _select_group(dialog, "analysis")
+    dialog._on_use_in_workspace()
+    assert not dialog.workspaces_changed
+
+    monkeypatch.setattr(mcp_management_dialog.QInputDialog, "getItem", lambda *a: ("saxs", True))
+    dialog._on_use_in_workspace()  # saxs already uses analysis
+    assert not dialog.workspaces_changed
+
+
+def test_the_groups_dialog_offers_use_in_workspace(qapp, aida_home: Path):
+    from aida.ui.qt._qt import QPushButton
+
+    settings = _groups_with_workspaces(aida_home)
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
+    labels = [button.text() for button in dialog.findChildren(QPushButton)]
+    assert "Use in Workspace…" in labels
+
+
+# --- renames (GUI usability pass, step 4) ------------------------------------
+
+
+class _Signal:
+    def connect(self, _slot):
+        pass
+
+    def disconnect(self, _slot):
+        pass
+
+
+class _RecordingBridge:
+    """Records the live-server calls a rename makes; one server running."""
+
+    mcp_server_status_changed = _Signal()
+    mcp_server_action_failed = _Signal()
+    mcp_connection_tested = _Signal()
+
+    def __init__(self, running: set[str]):
+        self.calls: list[tuple] = []
+        outer = self
+
+        class _Manager:
+            running_server_names = running
+            start_errors: dict = {}
+
+            def tool_names(self, _name):
+                return []
+
+            def recent_calls(self, *_args, **_kwargs):
+                return []
+
+        self.mcp_manager = _Manager()
+        self.session = None
+        self._outer = outer
+
+    def unregister_mcp_server(self, name):
+        self.calls.append(("unregister", name))
+
+    def register_mcp_server(self, config):
+        self.calls.append(("register", config.name))
+
+    def start_mcp_server(self, name):
+        self.calls.append(("start", name))
+
+
+def _servers_and_workspace(aida_home: Path):
+    from aida.config.settings import (
+        ScheduleEntry,
+        SchedulesConfig,
+        WorkspaceConfig,
+        WorkspacesConfig,
+    )
+
+    settings = load_settings()
+    settings.mcp = McpConfig(
+        servers={
+            "pyirena": McpServerConfig(name="pyirena", command="/x", groups=["solo"]),
+            "bait": McpServerConfig(name="bait", command="/y", groups=["ops"]),
+        }
+    )
+    settings.workspaces = WorkspacesConfig(
+        workspaces={"saxs": WorkspaceConfig(name="saxs", mcp_group="solo")}
+    )
+    settings.schedules = SchedulesConfig(
+        schedules={"n": ScheduleEntry(name="n", workflow="w", preapproved_tools=["pyirena__fit"])}
+    )
+    save_settings(settings)
+    return settings
+
+
+def test_renaming_a_running_server_starts_it_again_under_the_new_name(
+    qapp, aida_home: Path, monkeypatch
+):
+    from aida.config.settings import load_schedules_config
+
+    settings = _servers_and_workspace(aida_home)
+    bridge = _RecordingBridge(running={"pyirena"})
+    dialog = McpManagementDialog(settings, bridge, aida_home / "skills")
+    dialog.select_server("pyirena")
+    asked = []
+    monkeypatch.setattr(
+        "aida.ui.qt.mcp_management_dialog.QInputDialog.getText",
+        lambda _p, _t, label, **k: (asked.append(label), ("pyirena-mcp", True))[1],
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    dialog._on_rename_server()
+
+    assert "started again under the new name" in asked[0]
+    assert set(load_mcp_config(aida_home).servers) == {"pyirena-mcp", "bait"}
+    assert load_schedules_config(aida_home).schedules["n"].preapproved_tools == ["pyirena-mcp__fit"]
+    assert bridge.calls == [
+        ("unregister", "pyirena"),
+        ("register", "pyirena-mcp"),
+        ("start", "pyirena-mcp"),
+    ]
+    assert dialog._selected_name() == "pyirena-mcp"
+
+
+def test_renaming_a_server_onto_a_taken_name_is_refused(qapp, aida_home: Path, monkeypatch):
+    settings = _servers_and_workspace(aida_home)
+    dialog = McpManagementDialog(settings, None, aida_home / "skills")
+    dialog.select_server("pyirena")
+    monkeypatch.setattr(
+        "aida.ui.qt.mcp_management_dialog.QInputDialog.getText", lambda *a, **k: ("bait", True)
+    )
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, text, *a: warned.append(text))
+    dialog._on_rename_server()
+    assert warned and "already exists" in warned[0]
+    assert "pyirena" in load_mcp_config(aida_home).servers
+
+
+def test_removing_a_server_says_what_still_uses_it(qapp, aida_home: Path, monkeypatch):
+    settings = _servers_and_workspace(aida_home)
+    dialog = McpManagementDialog(settings, None, aida_home / "skills")
+    dialog.select_server("pyirena")
+    asked = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda _p, _t, text, *a: (asked.append(text), QMessageBox.StandardButton.No)[1],
+    )
+    dialog._on_remove()
+    assert "Still used by" in asked[0]
+    assert "schedule n (pre-approved tool pyirena__fit)" in asked[0]
+    assert "workspace saxs (MCP group solo, only this server)" in asked[0]
+
+
+def test_renaming_a_group_rewrites_the_workspaces_using_it(qapp, aida_home: Path, monkeypatch):
+    from aida.config.settings import load_workspaces_config
+
+    settings = _servers_and_workspace(aida_home)
+    dialog = GroupsDialog(settings, on_changed=lambda: None)
+    _select_group(dialog, "solo")
+    monkeypatch.setattr(
+        "aida.ui.qt.mcp_management_dialog.QInputDialog.getText",
+        lambda *a, **k: ("saxs-tools", True),
+    )
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda _p, _t, text, *a: told.append(text))
+    dialog._on_rename()
+    assert load_workspaces_config(aida_home).workspaces["saxs"].mcp_group == "saxs-tools"
+    assert dialog.workspaces_changed
+    assert "workspace saxs (MCP group)" in told[0]

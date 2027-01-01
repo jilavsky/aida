@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 
 from aida.ui.qt._qt import Qt
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.selectors import (
     MCP_PANEL_COLUMNS,
     NO_WORKSPACE_LABEL,
@@ -155,9 +156,8 @@ def test_profile_selector_sets_capability_notes_as_tooltip(qapp):
         capability_notes={"local-ollama": "small local model — prefer lean MCP groups"},
     )
     assert selector._combo.itemData(0, Qt.ItemDataRole.ToolTipRole) is None
-    assert (
-        selector._combo.itemData(1, Qt.ItemDataRole.ToolTipRole)
-        == "small local model — prefer lean MCP groups"
+    assert selector._combo.itemData(1, Qt.ItemDataRole.ToolTipRole) == plain_text_html(
+        "small local model — prefer lean MCP groups"
     )
 
 
@@ -572,23 +572,26 @@ def test_a_long_server_name_is_shortened_to_fit(qapp):
     box.resize(120, box.height())
     qapp.processEvents()
     assert "…" in box.text()
-    assert box.toolTip() == name
+    assert box.toolTip() == plain_text_html(name)
     assert box.minimumSizeHint().width() < 120
 
 
 def test_unreachable_folders_are_marked(qapp, tmp_path):
+    from tests.ui._qt_test_utils import pump_until
+
     display = FolderDisplay()
     missing = str(tmp_path / "gone")
     display.set_folders(source_folders=[str(tmp_path), missing], target_folder=missing)
     rows = [display._source_rows_layout.itemAt(i).widget() for i in range(2)]
+    # The check runs off the GUI thread; the mark follows its answer.
+    assert pump_until(qapp, lambda: rows[1].label.full_text() == "⚠ " + missing)
     assert rows[0].label.full_text() == str(tmp_path)
-    assert rows[1].label.full_text() == "⚠ " + missing
     assert "Not reachable" in rows[1].label.toolTip()
-    assert display._target_label.full_text().startswith("⚠ ")
+    assert pump_until(qapp, lambda: display._target_label.full_text().startswith("⚠ "))
 
 
 def test_a_user_placeholder_folder_is_never_marked(qapp):
-    from aida.ui.qt.selectors import folder_is_unreachable
+    from aida.ui.qt.folder_check import folder_is_unreachable
 
     assert folder_is_unreachable("/data/{user}/runs") is False
 
@@ -609,7 +612,10 @@ def test_folder_menu_opens_and_copies_the_path(qapp, tmp_path, monkeypatch):
     actions["Copy Path"].trigger()
     assert opened == [str(tmp_path)]
     assert QGuiApplication.clipboard().text() == str(tmp_path)
-    assert folder_menu(str(tmp_path / "gone"), host).actions()[0].isEnabled() is False
+    gone = str(tmp_path / "gone")
+    assert folder_menu(gone, host, unreachable=True).actions()[0].isEnabled() is False
+    # Not checked yet: offered, since the menu never asks the disk itself.
+    assert folder_menu(gone, host).actions()[0].isEnabled() is True
 
 
 def test_server_menu_offers_restart_log_and_copy_error(qapp):
@@ -642,3 +648,126 @@ def test_server_menu_offers_restart_log_and_copy_error(qapp):
     assert details[-1] == ("idle", "Log")
     running = {action.text(): action for action in panel.server_menu("ok").actions()}
     assert running["Restart"].isEnabled()
+
+
+# --- folder checks run off the GUI thread (L6) -------------------------------
+
+
+def _hanging_check(monkeypatch):
+    """Replace the disk check with one that blocks until released, like a
+    network share that has stopped answering. Returns (release, calls)."""
+    import threading
+
+    from aida.ui.qt import folder_check
+
+    release = threading.Event()
+    calls: list[str] = []
+
+    def _check(path: str) -> bool:
+        calls.append(path)
+        release.wait(timeout=10)
+        return True
+
+    monkeypatch.setattr(folder_check, "folder_is_unreachable", _check)
+    return release, calls
+
+
+def test_a_folder_that_does_not_answer_does_not_freeze_the_window(qapp, monkeypatch):
+    import time
+
+    from tests.ui._qt_test_utils import pump_until
+
+    release, _calls = _hanging_check(monkeypatch)
+    display = FolderDisplay()
+    started = time.monotonic()
+    display.set_folders(source_folders=["/Volumes/share/data"], target_folder="/Volumes/share/out")
+    assert time.monotonic() - started < 1.0
+    row = display._source_rows_layout.itemAt(0).widget()
+    assert row.label.full_text() == "/Volumes/share/data"  # unmarked until known
+
+    release.set()
+    assert pump_until(qapp, lambda: row.label.full_text().startswith("⚠ "))
+    assert pump_until(qapp, lambda: display._target_label.full_text().startswith("⚠ "))
+
+
+def test_a_hung_folder_is_checked_once_not_once_per_refresh(qapp, monkeypatch):
+    """The Folders section refreshes after every turn; a share that stopped
+    answering must tie up one thread, not one more each time."""
+    release, calls = _hanging_check(monkeypatch)
+    display = FolderDisplay()
+    try:
+        for _ in range(3):
+            display.set_folders(source_folders=["/Volumes/share/data"], target_folder=None)
+        qapp.processEvents()
+        assert calls.count("/Volumes/share/data") == 1
+    finally:
+        release.set()
+
+
+def test_the_mark_goes_away_when_the_folder_comes_back(qapp, tmp_path):
+    from tests.ui._qt_test_utils import pump_until
+
+    folder = tmp_path / "share"
+    display = FolderDisplay()
+    display.set_folders(source_folders=[str(folder)], target_folder=None)
+    row = display._source_rows_layout.itemAt(0).widget()
+    assert pump_until(qapp, lambda: row.label.full_text().startswith("⚠ "))
+
+    folder.mkdir()
+    display.set_folders(source_folders=[str(folder)], target_folder=None)
+    row = display._source_rows_layout.itemAt(0).widget()
+    assert row.label.full_text().startswith("⚠ ")  # last known, until the new answer
+    assert pump_until(
+        qapp,
+        lambda: display._source_rows_layout.itemAt(0).widget().label.full_text() == str(folder),
+    )
+
+
+def test_a_user_placeholder_folder_is_not_checked(qapp, monkeypatch):
+    release, calls = _hanging_check(monkeypatch)
+    display = FolderDisplay()
+    try:
+        display.set_folders(source_folders=["/data/{user}/runs"], target_folder=None)
+        assert calls == []
+        assert display._reachability.known("/data/{user}/runs") is False
+    finally:
+        release.set()
+
+
+def test_an_answer_after_the_panel_closed_goes_nowhere(qapp, monkeypatch):
+    """A share that answers only after the window closed must not raise in
+    the checking thread."""
+    import threading
+
+    from aida.ui.qt import folder_check
+    from aida.ui.qt.folder_check import FolderReachability
+
+    release = threading.Event()
+    done = threading.Event()
+    errors: list[BaseException] = []
+
+    def _check(path: str) -> bool:
+        release.wait(timeout=10)
+        return True
+
+    monkeypatch.setattr(folder_check, "folder_is_unreachable", _check)
+    original_hook = threading.excepthook
+    threading.excepthook = lambda args: errors.append(args.exc_value)
+    try:
+        checker = FolderReachability()
+        original = checker._check
+
+        def _check_then_signal(path: str) -> None:
+            original(path)
+            done.set()
+
+        checker._check = _check_then_signal
+        checker.request("/Volumes/share")
+        import shiboken6
+
+        shiboken6.delete(checker)  # the panel closes while the share hangs
+        release.set()
+        assert done.wait(timeout=10)
+        assert errors == []
+    finally:
+        threading.excepthook = original_hook

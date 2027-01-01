@@ -642,3 +642,40 @@ def test_cancel_stops_this_dialogs_build(qapp, aida_home: Path):
 
     assert "cancelled after 1 of 4 files" in dialog._status_label.text()
     assert dialog._cancel_button.isHidden()
+
+
+def test_removing_a_knowledge_base_another_window_changed_keeps_its_index_if_theirs_is_kept(
+    qapp, aida_home: Path, monkeypatch
+):
+    """Removal here, an edit of the same knowledge base elsewhere: keeping
+    the other window's version keeps the entry, so its index stays too."""
+    from aida.config.paths import knowledge_db_path
+    from aida.config.settings import load_knowledge_config, save_knowledge_config
+
+    settings = _settings_with_embedding_profile()
+    settings.knowledge = KnowledgeConfig(
+        knowledge_bases={
+            "usaxs-docs": KnowledgeBaseConfig(name="usaxs-docs", embedding_profile="embed-profile")
+        }
+    )
+    index_path = knowledge_db_path("usaxs-docs")
+    kb_index.connect(index_path).close()
+    save_settings(settings)
+    dialog = KnowledgeManagementDialog(settings, None)
+    dialog._kb_list.setCurrentRow(0)
+
+    other = load_knowledge_config()
+    other.knowledge_bases["usaxs-docs"].chunk_size = 500
+    save_knowledge_config(other)  # another window edited it meanwhile
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+
+    def _keep_theirs(box):
+        next(b for b in box.buttons() if b.text() == "Keep the Other Window's").click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _keep_theirs)
+    dialog._on_remove()
+
+    assert "usaxs-docs" in load_knowledge_config(aida_home).knowledge_bases
+    assert index_path.exists()

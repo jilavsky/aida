@@ -98,6 +98,7 @@ class InlineImageWidget(QFrame):
         layout.addWidget(self._image_label)
 
         caption = QLabel(Path(path).name, self)
+        caption.setTextFormat(Qt.TextFormat.PlainText)  # a file name, shown as written
         caption.setStyleSheet("color: gray; font-size: 10px;")
         layout.addWidget(caption)
 
@@ -166,6 +167,7 @@ class FileArtifactCard(QFrame):
 
         layout = QHBoxLayout(self)
         name_label = QLabel(Path(path).name, self)
+        name_label.setTextFormat(Qt.TextFormat.PlainText)  # a file name, shown as written
         layout.addWidget(name_label)
 
         open_button = QPushButton("Open", self)

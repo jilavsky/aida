@@ -13,6 +13,7 @@ same way: append a user ``Message``, iterate ``AgentLoop.run()``.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import logging
@@ -45,7 +46,7 @@ from aida.core.loop_detection import (
     LoopSign,
     ProgressMonitor,
 )
-from aida.core.tools import NativeTool
+from aida.core.tools import NativeTool, ToolResult
 from aida.providers.base import (
     UNPARSED_ARGUMENTS_KEY,
     CompletionSettings,
@@ -65,6 +66,18 @@ DEFAULT_MAX_ITERATIONS = 50
 #: it announced — see ``_run_turns``' cancel branch and
 #: ``aida.core.context.repair_tool_call_pairing``.
 CANCELLED_TOOL_RESULT = "(cancelled — this tool call was never executed)"
+
+#: Tools that Stop ends while they run, instead of waiting for them. Each
+#: runs a local process, and a cancelled run ends its whole process tree
+#: (``aida.coding.runner``), so nothing is left running and nothing is
+#: half-done on AIDA's side. Not MCP tools: cancelling a call does not stop
+#: the server's work, and an instrument write may already be under way.
+INTERRUPTIBLE_TOOLS = frozenset({"run_python_script", "run_command"})
+
+#: The result recorded for a tool call Stop ended mid-run.
+STOPPED_TOOL_RESULT = (
+    "(stopped by the user — the process was ended before it finished, and its output was not kept)"
+)
 
 #: Sent when a reply was cut off at the output token limit before it made a
 #: usable tool call. Once per turn (``MAX_LENGTH_RECOVERIES``).
@@ -286,6 +299,7 @@ class AgentLoop:
         tool_result_filter: Callable[[str, str, str], str] | None = None,
         auto_continue_on_stall: bool = True,
         loop_nudge_threshold: int = DEFAULT_LOOP_NUDGE_THRESHOLD,
+        interruptible_tools: Iterable[str] = INTERRUPTIBLE_TOOLS,
     ) -> None:
         self.provider = provider
         self.settings = settings
@@ -315,6 +329,11 @@ class AgentLoop:
         #: (``aida.core.loop_detection``). Below 2: off.
         self.loop_nudge_threshold = loop_nudge_threshold
         self._cancelled = False
+        #: Tools ``cancel()`` ends mid-run (see ``INTERRUPTIBLE_TOOLS``).
+        self.interruptible_tools = frozenset(interruptible_tools)
+        #: ``(event loop, task)`` of the interruptible tool call running now,
+        #: so ``cancel()``, called from another thread, can end it.
+        self._interruptible_call: tuple[asyncio.AbstractEventLoop, asyncio.Future] | None = None
         # Text the user typed while a turn was already running, waiting to
         # be handed to the model at the next round trip — see
         # queue_user_message. A deque because the only operations are
@@ -326,18 +345,26 @@ class AgentLoop:
         return [t.schema for t in self.tools.values()]
 
     def cancel(self) -> None:
-        """Request cancellation. Takes effect at the next checkpoint, which
-        is any of: between provider events (so a model mid-answer is cut
-        off within one token rather than streamed to the end), before the
-        next provider call, or before the next tool execution.
+        """Request cancellation. Safe to call from any thread. Takes effect
+        at the next checkpoint, which is any of: between provider events
+        (so a model mid-answer is cut off within one token rather than
+        streamed to the end), before the next provider call, or before the
+        next tool execution.
 
-        The one thing it does *not* interrupt is a tool call already in
-        flight — that await runs to completion (bounded by the tool's own
-        timeout) and cancellation is honored the moment it returns.
-        Killing it mid-call would leave an MCP server with an orphaned
-        request and a half-written file with no way to tell which.
+        A running tool in ``interruptible_tools`` (a script or command) is
+        ended at once: its task is cancelled on the loop's thread, which
+        ends the process tree, and the call is answered with
+        ``STOPPED_TOOL_RESULT``. Any other tool call already in flight runs
+        to completion (bounded by its own timeout): cutting off an MCP call
+        would leave the server's work going with no way to tell how far it
+        got, and a file write half-done.
         """
         self._cancelled = True
+        running = self._interruptible_call
+        if running is not None:
+            loop, task = running
+            with contextlib.suppress(RuntimeError):  # the loop has already closed
+                loop.call_soon_threadsafe(task.cancel)
 
     def clear_cancel(self) -> None:
         """Drop a pending cancellation request. ``ChatSession`` calls this
@@ -740,7 +767,10 @@ class AgentLoop:
                                 len(notes),
                                 "; ".join(notes),
                             )
-                        result = await tool.func(arguments)
+                        if tc.name in self.interruptible_tools:
+                            result = await self._run_interruptible(tc.name, tool, arguments)
+                        else:
+                            result = await tool.func(arguments)
                         result_content = result.content
                         is_error = result.is_error
                         result_artifacts = result.artifacts
@@ -827,6 +857,28 @@ class AgentLoop:
                 yield self._nudge(messages, "loop", loop_sign.message)
             # loop continues: provider gets called again with tool results appended
 
+    async def _run_interruptible(self, name: str, tool: NativeTool, arguments: dict) -> ToolResult:
+        """Run ``tool`` as a task ``cancel()`` can end. Ended that way, the
+        call's result is ``STOPPED_TOOL_RESULT``; the turn then stops at the
+        next checkpoint like any other cancelled turn. A cancellation of the
+        turn itself (quitting) is re-raised, not turned into a result."""
+        task = asyncio.ensure_future(tool.func(arguments))
+        self._interruptible_call = (asyncio.get_running_loop(), task)
+        if self._cancelled:
+            # Stop arrived between the check before this call and the line
+            # above, when there was no task yet for cancel() to end.
+            task.cancel()
+        try:
+            return await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
+            logger.info("tool %s stopped by the user", name)
+            return ToolResult(content=STOPPED_TOOL_RESULT, is_error=True)
+        finally:
+            self._interruptible_call = None
+
     def _nudge(self, messages: list[Message], reason: str, text: str) -> TurnNudged:
         """Append ``text`` as a user message and return the event saying so."""
         messages.append(Message(role="user", content=text))
@@ -851,6 +903,7 @@ _LEAKED_TOOL_CALL_MESSAGE = (
 __all__ = [
     "CANCELLED_TOOL_RESULT",
     "DEFAULT_MAX_ITERATIONS",
+    "INTERRUPTIBLE_TOOLS",
     "LEAKED_TOOL_CALL_NUDGE",
     "LENGTH_NUDGE",
     "MAX_LEAKED_CALL_NUDGES",
@@ -859,6 +912,7 @@ __all__ = [
     "MAX_STALL_NUDGES",
     "STALL_NUDGE",
     "STALL_NUDGE_CALL_IN_REASONING",
+    "STOPPED_TOOL_RESULT",
     "AgentLoop",
     "find_leaked_tool_call",
     "has_tool_call_markup",

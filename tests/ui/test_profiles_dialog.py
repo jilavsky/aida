@@ -476,3 +476,147 @@ def test_dialog_keeps_a_profile_another_window_saved_before_it_opened(qapp, aida
     assert dialog._save_providers()
 
     assert {"theirs", "mine"} <= set(load_providers_config().profiles)
+
+
+# --- saving while another window saves (L1) -----------------------------------
+
+
+def test_a_profile_another_window_saves_while_the_dialog_is_open_is_kept(qapp, aida_home):
+    """Before L1 the dialog refused to save once the file had changed since
+    it opened; now the two windows' edits are merged."""
+    from aida.config.settings import save_providers_config
+
+    this_window = load_settings()
+    dialog = ProfilesDialog(this_window, None)
+    other_window = load_settings()
+    other_window.providers.profiles["theirs"] = ProviderProfile(
+        name="theirs", kind="openai_compat", model="m"
+    )
+    save_providers_config(other_window.providers)  # while the dialog is open
+
+    this_window.providers.profiles["mine"] = ProviderProfile(
+        name="mine", kind="openai_compat", model="m"
+    )
+    assert dialog._save_providers()
+    assert {"theirs", "mine"} <= set(load_providers_config().profiles)
+    assert {"theirs", "mine"} <= set(this_window.providers.profiles)
+
+
+def _conflicting_model(qapp, aida_home, monkeypatch, button: str):
+    from aida.config.settings import save_providers_config
+
+    base = load_settings()
+    base.providers.profiles["p"] = ProviderProfile(name="p", kind="openai_compat", model="m0")
+    save_settings(base)
+    this_window = load_settings()
+    dialog = ProfilesDialog(this_window, None)
+    other_window = load_settings()
+    other_window.providers.profiles["p"].model = "theirs"
+    save_providers_config(other_window.providers)
+
+    asked = []
+
+    def _fake_exec(box):
+        asked.append(box.text())
+        if button == "Cancel":
+            box.button(QMessageBox.StandardButton.Cancel).click()
+        else:
+            next(b for b in box.buttons() if b.text() == button).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    this_window.providers.profiles["p"].model = "mine"
+    saved = dialog._save_providers()
+    return saved, asked, this_window
+
+
+def test_the_same_field_changed_in_both_windows_asks_and_keeps_mine(qapp, aida_home, monkeypatch):
+    saved, asked, _window = _conflicting_model(qapp, aida_home, monkeypatch, "Keep Mine")
+    assert saved
+    assert "p: model" in asked[0]
+    assert load_providers_config().profiles["p"].model == "mine"
+
+
+def test_keeping_the_other_windows_value(qapp, aida_home, monkeypatch):
+    saved, _asked, window = _conflicting_model(
+        qapp, aida_home, monkeypatch, "Keep the Other Window's"
+    )
+    assert saved
+    assert load_providers_config().profiles["p"].model == "theirs"
+    assert window.providers.profiles["p"].model == "theirs"
+
+
+def test_cancelling_a_conflict_drops_the_unsaved_edit(qapp, aida_home, monkeypatch):
+    saved, _asked, window = _conflicting_model(qapp, aida_home, monkeypatch, "Cancel")
+    assert not saved
+    assert load_providers_config().profiles["p"].model == "theirs"
+    assert window.providers.profiles["p"].model == "theirs"  # shows the file again
+
+
+# --- rename and remove (GUI usability pass, step 4) ---------------------------
+
+
+def _profile_in_a_workspace():
+    from aida.config.settings import WorkspaceConfig, WorkspacesConfig
+
+    settings = load_settings()
+    settings.providers.profiles["argo"] = ProviderProfile(
+        name="argo", kind="openai_compat", model="m"
+    )
+    settings.workspaces = WorkspacesConfig(
+        workspaces={"saxs": WorkspaceConfig(name="saxs", profile="argo")}
+    )
+    save_settings(settings)
+    return settings
+
+
+def _select(dialog, name):
+    for row in range(dialog._provider_list.count()):
+        if dialog._provider_list.item(row).text().startswith(name + " "):
+            dialog._provider_list.setCurrentRow(row)
+            return
+    raise AssertionError(name)
+
+
+def test_renaming_a_profile_rewrites_workspaces_and_records_it(qapp, aida_home, monkeypatch):
+    from aida.config.settings import load_workspaces_config
+
+    settings = _profile_in_a_workspace()
+    dialog = ProfilesDialog(settings, None)
+    _select(dialog, "argo")
+    monkeypatch.setattr(
+        "aida.ui.qt.profiles_dialog.QInputDialog.getText", lambda *a, **k: ("argo-claude", True)
+    )
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda _p, _t, text, *a: told.append(text))
+    dialog._on_rename_provider()
+
+    assert "argo-claude" in load_providers_config().profiles
+    assert "argo" not in load_providers_config().profiles
+    assert load_workspaces_config().workspaces["saxs"].profile == "argo-claude"
+    assert dialog.renamed_profiles == {"argo": "argo-claude"}
+    assert "workspace saxs (profile)" in told[0]
+    assert dialog._selected_provider_name() == "argo-claude"
+
+    # A second rename collapses the chain: the window only knows the first name.
+    _select(dialog, "argo-claude")
+    monkeypatch.setattr(
+        "aida.ui.qt.profiles_dialog.QInputDialog.getText", lambda *a, **k: ("claude", True)
+    )
+    dialog._on_rename_provider()
+    assert dialog.renamed_profiles == {"argo": "claude", "argo-claude": "claude"}
+
+
+def test_removing_a_profile_says_what_still_uses_it(qapp, aida_home, monkeypatch):
+    settings = _profile_in_a_workspace()
+    dialog = ProfilesDialog(settings, None)
+    _select(dialog, "argo")
+    asked = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda _p, _t, text, *a: (asked.append(text), QMessageBox.StandardButton.No)[1],
+    )
+    dialog._on_remove_provider()
+    assert "Still used by" in asked[0] and "workspace saxs (profile)" in asked[0]
+    assert "argo" in load_providers_config().profiles

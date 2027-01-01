@@ -95,29 +95,46 @@ class CommandAllowlist:
         return cls(patterns=[])
 
     def is_allowed(self, command: str) -> bool:
+        return self.match(command) is not None
+
+    def match(self, command: str) -> list[str] | None:
+        """The arguments of ``command`` that a trailing ``*`` accepted, or
+        ``None`` when no pattern allows it. ``[]`` for an exact match.
+
+        When several patterns allow the command, the one that names the
+        most of it wins: every word a pattern spells out was allowed by the
+        user, so only the rest needs a closer look
+        (``SafetyGuard.authorize_execute`` checks those for paths outside
+        the allowed folders).
+        """
         try:
             tokens = split_command(command)
         except ValueError:
             # Unbalanced quotes etc. — not a parseable command, so it can't
             # match a pattern; SafetyGuard treats "not allowed" as "always
             # confirm", not as an error, so this is a safe default.
-            return False
+            return None
         if not tokens:
-            return False
-        return any(self._pattern_matches(pattern, tokens) for pattern in self.patterns)
+            return None
+        best: list[str] | None = None
+        for pattern in self.patterns:
+            rest = self._pattern_rest(pattern, tokens)
+            if rest is not None and (best is None or len(rest) < len(best)):
+                best = rest
+        return best
 
     @staticmethod
-    def _pattern_matches(pattern: str, tokens: list[str]) -> bool:
+    def _pattern_rest(pattern: str, tokens: list[str]) -> list[str] | None:
         try:
             pattern_tokens = split_command(pattern)
         except ValueError:
-            return False
+            return None
         if not pattern_tokens:
-            return False
+            return None
         if pattern_tokens[-1] == _WILDCARD:
             prefix = pattern_tokens[:-1]
-            return tokens[: len(prefix)] == prefix
-        return tokens == pattern_tokens
+            return tokens[len(prefix) :] if tokens[: len(prefix)] == prefix else None
+        return [] if tokens == pattern_tokens else None
 
 
 _SUBCOMMAND_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
@@ -270,6 +287,56 @@ def wildcard_pattern_warning(pattern: str) -> str | None:
     return None
 
 
+#: Commands that only read, offered to pick from when editing the allowed
+#: commands: ``(pattern, what it does)``. None of them writes, deletes or
+#: runs another program whatever its arguments, and a path argument outside
+#: the allowed folders still asks (``SafetyGuard.authorize_execute``), so
+#: ``cat *`` cannot read ``~/.ssh`` unasked. Only real programs: ``run_command``
+#: has no shell, so Windows' ``dir`` and ``type`` (cmd built-ins) are left
+#: out.
+_READ_ONLY_COMMON = (
+    ("git status", "Show changed files in a git repository"),
+    ("git log *", "Show git history"),
+    ("git diff *", "Show changes in a git repository"),
+    ("git show *", "Show one git commit or file version"),
+    ("conda list *", "List the packages in a conda environment"),
+    ("conda env list", "List conda environments"),
+    ("pip list", "List installed Python packages"),
+    ("pip show *", "Show one installed Python package"),
+    ("python --version", "Show the Python version"),
+    ("hostname", "Show the computer's name"),
+    ("whoami", "Show the user name"),
+    ("tree *", "Show a folder tree"),
+)
+_READ_ONLY_POSIX = (
+    ("ls *", "List folders"),
+    ("pwd", "Show the current folder"),
+    ("cat *", "Show a file"),
+    ("head *", "Show the start of a file"),
+    ("tail *", "Show the end of a file"),
+    ("wc *", "Count lines, words and bytes"),
+    ("grep *", "Search inside files"),
+    ("file *", "Tell a file's type"),
+    ("stat *", "Show a file's size and dates"),
+    ("du *", "Show folder sizes"),
+    ("df *", "Show free disk space"),
+    ("diff *", "Compare two files"),
+    ("which *", "Find where a program is"),
+    ("h5ls *", "List the contents of an HDF5 file"),
+)
+_READ_ONLY_WINDOWS = (
+    ("where *", "Find where a program is"),
+    ("findstr *", "Search inside files"),
+)
+
+
+def read_only_patterns() -> list[tuple[str, str]]:
+    """Known read-only command patterns for this platform, with a short
+    description of each, for the GUI to offer."""
+    extra = _READ_ONLY_WINDOWS if os.name == "nt" else _READ_ONLY_POSIX
+    return [*extra, *_READ_ONLY_COMMON]
+
+
 def broad_pattern_warnings(patterns: list[str], already_allowed: list[str]) -> list[str]:
     """``wildcard_pattern_warning`` for each pattern in ``patterns`` that is
     not in ``already_allowed``: what a newly typed list of allowed commands
@@ -300,6 +367,7 @@ def _quote(token: str) -> str:
 __all__ = [
     "CommandAllowlist",
     "broad_pattern_warnings",
+    "read_only_patterns",
     "split_command",
     "suggest_pattern",
     "wildcard_pattern_warning",

@@ -331,7 +331,35 @@ def test_group_rename_updates_every_server(aida_home: Path):
 def test_group_rename_unknown_group(aida_home: Path, capsys):
     rc = main(["group", "rename", "does-not-exist", "x"])
     assert rc == 1
-    assert "nothing to rename" in capsys.readouterr().out
+    assert "no MCP group named 'does-not-exist'" in capsys.readouterr().out
+
+
+def test_group_rename_also_rewrites_workspaces(aida_home: Path, capsys):
+    from aida.config.settings import WorkspaceConfig, load_workspaces_config, save_workspaces_config
+
+    main(["server", "add", "pyirena", "--command", "/x", "--groups", "analysis"])
+    cfg = load_workspaces_config(aida_home)
+    cfg.workspaces["saxs"] = WorkspaceConfig(name="saxs", mcp_group="analysis")
+    save_workspaces_config(cfg, aida_home)
+    capsys.readouterr()
+    assert main(["group", "rename", "analysis", "full"]) == 0
+    assert load_workspaces_config(aida_home).workspaces["saxs"].mcp_group == "full"
+    assert "also updated: workspace saxs (MCP group)" in capsys.readouterr().out
+
+
+def test_server_rename_moves_the_server_and_its_tool_names(aida_home: Path, capsys):
+    from aida.config.settings import ScheduleEntry, load_schedules_config, save_schedules_config
+
+    main(["server", "add", "pyirena", "--command", "/x", "--groups", "analysis"])
+    cfg = load_schedules_config(aida_home)
+    cfg.schedules["n"] = ScheduleEntry(name="n", workflow="w", preapproved_tools=["pyirena__fit"])
+    save_schedules_config(cfg, aida_home)
+    assert main(["server", "rename", "pyirena", "pyirena-mcp"]) == 0
+    loaded = load_mcp_config(aida_home)
+    assert "pyirena-mcp" in loaded.servers and "pyirena" not in loaded.servers
+    assert loaded.servers["pyirena-mcp"].groups == ["analysis"]
+    assert load_schedules_config(aida_home).schedules["n"].preapproved_tools == ["pyirena-mcp__fit"]
+    assert main(["server", "rename", "pyirena-mcp", "  "]) == 1
 
 
 def test_group_delete_removes_from_every_server(aida_home: Path):

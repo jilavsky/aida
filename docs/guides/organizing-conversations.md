@@ -68,7 +68,7 @@ keep the first-line placeholder until you rename them.
 ## Find conversations
 
 ```{figure} img/organizing-conversations/organizing-conversations-01-sidebar.png
-:alt: The conversations sidebar with the user filter set to All users (circle 1) and the search box (circle 2) above a list grouped under Today, Yesterday and October 2026. Each entry shows a title, then the time, workspace and user label, for example 09:03, saxs-analysis, usaxs-team. The last entry has no user label. Resume, Delete, Rename and Clean Up buttons at the bottom.
+:alt: The conversations sidebar with the user filter set to All users (circle 1) and the search box (circle 2) above a list grouped under Today, Yesterday and October 2026. Each entry shows a title, then the time, workspace and user label, for example 09:03, saxs-analysis, usaxs-team. The first entry, the conversation open in the window, has a coloured bar at its left edge. The last entry has no user label. Resume, Delete, Rename and Clean Up buttons at the bottom.
 
 The sidebar with **All users** selected in the filter (1); the search box (2) is above the list.
 ```
@@ -94,6 +94,38 @@ The CLI equivalent is:
 aida conversations list --user "Jan Ilavsky"
 aida conversations list --all-users
 ```
+
+The conversation open in the window has a coloured bar at the left edge of
+its row, and its tooltip says "open in this window". A new conversation
+appears in the list after its first reply.
+
+(organizing-conversations-pin-archive)=
+## Pin and archive conversations
+
+Right-click a conversation (or several) to keep it in view or put it away:
+
+- **Pin to Top** lists it under **Pinned**, above **Today**, however long
+  ago it was last used. Use it for work you come back to over days or
+  weeks, such as planning a run of user visits. **Unpin** puts it back in
+  its date group.
+- **Archive** hides it from the list without deleting anything. Its
+  record, files and history stay as they were, and it can still be
+  resumed. When anything is archived, a **Show archived (N)** box appears
+  under the list. Tick it to list archived conversations in their usual
+  date group, dimmed, with **Archived** before the time. With the box
+  ticked, archiving a conversation leaves it where it is; only its look
+  changes. A search always includes archived conversations, so a
+  finished one can be found again by its title or content. **Unarchive**
+  brings it back.
+
+A conversation is either pinned or archived, not both: archiving a pinned
+one unpins it, and pinning an archived one brings it back. Like moving to
+another user, neither changes the conversation's timestamp.
+
+**Clean Up… never deletes a pinned or archived conversation**, however
+old. Deleting one yourself still works; the confirmation says it is pinned
+or archived. `aida conversations list` marks them `(pinned)` or
+`(archived)`.
 
 (organizing-conversations-fix)=
 ## Fix a mistake
@@ -123,7 +155,7 @@ different labels. Two repairs, for the two different mistakes:
 ```
 
 ```{figure} img/organizing-conversations/organizing-conversations-03-move-to-user.png
-:alt: The right-click menu of a conversation in the sidebar, with Resume, Rename, Export, Move to User and Delete, next to the Move to User submenu listing saxs-student, usaxs-team, (no user) and New user.
+:alt: The right-click menu of a conversation in the sidebar, with Resume, Rename, Export, Pin to Top, Archive, Move to User and Delete, next to the Move to User submenu listing saxs-student, usaxs-team, (no user) and New user.
 
 Right-click a conversation: **Move to User** offers the known names, **(no user)** and
 **New user…**.

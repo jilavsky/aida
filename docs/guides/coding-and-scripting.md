@@ -1,12 +1,6 @@
 (coding-and-scripting)=
 # Coding and scripting
 
-> **Status: 1.1.4.** In daily use at APS beamlines 12-ID/9-ID. Config
-> formats and CLI commands are stable: from here, a breaking change to
-> either means a new major version, and every change is dated in
-> [`CHANGELOG.md`](https://github.com/jilavsky/aida/blob/main/CHANGELOG.md). See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for what
-> is still open.
-
 **Related:** [safety-and-permissions.md](../reference/safety-and-permissions.md) · [workspaces.md](workspaces.md)
 
 (coding-and-scripting-pieces)=
@@ -98,6 +92,11 @@ killed (`Process.kill()`) and the tool result reports `TIMED OUT — process
 was killed` with `is_error=True`; stdout/stderr aren't included in that
 result — the process is killed mid-`communicate()`, so whatever it had
 already written isn't reliably recoverable at that point.
+
+**Stop** (or `Esc`) in the GUI, or Ctrl-C in `aida chat` on macOS and Linux, ends a running
+script or command the same way, without waiting for the timeout: the
+process and anything it started are killed and the call is recorded as
+stopped by you.
 
 The model can also ask for a longer timeout on an individual call, via each
 tool's `timeout` argument (for one long-running reduction script, say) —

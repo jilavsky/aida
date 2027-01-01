@@ -1,12 +1,6 @@
 (gui-overview)=
 # GUI overview
 
-> **Status: 1.1.4.** In daily use at APS beamlines 12-ID/9-ID. Config
-> formats and CLI commands are stable: from here, a breaking change to
-> either means a new major version, and every change is dated in
-> [`CHANGELOG.md`](https://github.com/jilavsky/aida/blob/main/CHANGELOG.md). See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for what
-> is still open.
-
 **Related:** [workspaces.md](../guides/workspaces.md) · [providers-and-secrets.md](../reference/providers-and-secrets.md) · [safety-and-permissions.md](../reference/safety-and-permissions.md) · [mcp-servers.md](../reference/mcp-servers.md) · [coding-and-scripting.md](../guides/coding-and-scripting.md) · [knowledge-bases.md](../guides/knowledge-bases.md)
 
 This is a map of the `aida-gui` window — what's where, and which doc covers
@@ -92,12 +86,21 @@ At the right-hand end, separated from the rest:
   neither closing it nor dragging its columns changes the first window's
   saved size, position or column widths. Both windows share one `~/.aida`:
   conversations started in one appear in the other's sidebar, and AIDA's
-  database and config files are safe to use from two copies at once. Each
-  **Configure** dialog starts from the files as saved, so it shows what the
-  other window saved, and saves only what you change in it. One exception:
-  notes, quick tasks and skills of a workspace open in both windows are
-  saved whole, so the window that saves last wins. Type a workspace's notes
-  in one window at a time.
+  database and config files are safe to use from two copies at once.
+
+  Each window takes in what the other saves within a couple of seconds:
+  workspaces (folders, safety, notes, quick tasks), providers, MCP servers,
+  knowledge bases and Settings. A **Configure** dialog starts from the
+  files as saved, and when you save, your changes are merged with
+  whatever the other window saved meanwhile, down to single fields: one
+  window can add an MCP server while the other edits a workspace, and both
+  changes stay. Quick tasks and skills added in each window are all kept.
+  Only when both windows changed the *same* field to different values
+  does AIDA ask which to keep: **Keep Mine**, **Keep the Other Window's**,
+  or **Cancel**, which drops your unsaved change. Workspace notes typed in
+  both windows at once ask the same way, since free text cannot be merged.
+  Your own window's size, columns, open sections and active user are never
+  taken from the other window.
 - **File → Open Config / Records / Scratch / Skills Folder** — opens each
   of AIDA's own folders in the system file browser, so you never have to
   hunt for them. The config, scratch and skills folders live under
@@ -232,14 +235,19 @@ not a kill switch — it takes effect at the next safe point, which is one of:
   recorded as cancelled;
 - **before the next round trip** — no further step is started.
 
-The one thing it cannot interrupt is a **tool call already in flight**. That
-call runs to completion (bounded by the server's own `timeout_seconds` — see
-[mcp-servers.md](../reference/mcp-servers.md)) and the stop lands the moment it returns;
-killing it mid-call would leave an MCP server with an orphaned request and a
-half-written file with no way to tell which. While that is what you are
-waiting on, the label says so by name — *"Stopping… 12s — waiting for
-pyirena_fit_unified"* — and the Stop button greys out, because pressing it
-again genuinely does nothing.
+A **script or command the agent is running** (`run_python_script`,
+`run_command`) is ended at once: the process and everything it started are
+killed, the call is recorded as stopped by you, and the label says
+*"ending run_python_script"*. Its output so far is not kept.
+
+Any **other tool call already in flight** is not interrupted. That call
+runs to completion (bounded by the server's own `timeout_seconds` — see
+[mcp-servers.md](../reference/mcp-servers.md)) and the stop lands the moment it returns:
+cutting off an MCP call does not stop the work the server has started (an
+instrument may already be moving), and a file write would be left
+half-done. While that is what you are waiting on, the label says so by
+name — *"Stopping… 12s — waiting for pyirena_fit_unified"* — and the Stop
+button greys out, because pressing it again genuinely does nothing.
 
 A cancelled turn leaves a valid conversation: whatever the model had already
 said is kept, every tool call it announced is answered, and you can send the

@@ -18,16 +18,12 @@ from __future__ import annotations
 
 import contextlib
 
-from aida.config.paths import schedules_path
 from aida.config.settings import (
     ScheduleEntry,
     Settings,
-    config_mtime,
     list_workflow_names,
-    load_schedules_config,
-    reload_for_editing,
-    save_schedules_config,
 )
+from aida.config.store import store_for
 from aida.core.scheduling import ScheduleConfigError, parse_schedule_timing
 from aida.persistence.store import ScheduleRunStore
 from aida.ui.qt._qt import (
@@ -50,8 +46,9 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_or_warn_conflict
+from aida.ui.qt.config_conflict import save_config
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 #: Deliberately a QComboBox choice, not a pair of QRadioButtons — every
@@ -253,7 +250,7 @@ class ScheduleFormDialog(QDialog):
         try:
             parse_schedule_timing(at=at, every=every)
         except ScheduleConfigError as exc:
-            QMessageBox.warning(self, "Invalid Timing", str(exc))
+            QMessageBox.warning(self, "Invalid Timing", plain_text_html(str(exc)))
             return
         self.accept()
 
@@ -288,9 +285,7 @@ class ScheduleManagementDialog(QDialog):
         remember_dialog_size(self, 820, 540)
         self._settings = settings
         # Starts from schedules.yaml as saved now, not this window's copy.
-        self._settings.schedules, self._schedules_mtime = reload_for_editing(
-            schedules_path(), load_schedules_config, settings.schedules
-        )
+        store_for(settings).refresh("schedules")
         self._scheduler_bridge = scheduler_bridge
         #: Names with a run currently in flight (started, not yet
         #: finished) — purely a display nicety so "Run Now" gives visible
@@ -371,24 +366,10 @@ class ScheduleManagementDialog(QDialog):
         return self._settings.schedules.schedules
 
     def _save_schedules_config(self) -> bool:
-        """Saves ``self._settings.schedules``, warning (rather than
-        silently overwriting) if another AIDA window changed
-        ``schedules.yaml`` since this dialog opened. On conflict, the
-        pending in-memory edit is discarded and replaced with what's
-        actually on disk. Returns whether the save actually happened;
+        """Saves ``self._settings.schedules``, merged with what another AIDA
+        window saved (``save_config``). Returns whether it was saved;
         ``_refresh_schedule_list()`` is always safe to call afterward."""
-        result = save_or_warn_conflict(
-            self,
-            lambda: save_schedules_config(
-                self._settings.schedules, expected_mtime=self._schedules_mtime
-            ),
-        )
-        if result is None:
-            self._settings.schedules = load_schedules_config()
-            self._schedules_mtime = config_mtime(schedules_path())
-            return False
-        self._schedules_mtime = config_mtime(schedules_path())
-        return True
+        return save_config(self, self._settings, "schedules")
 
     def _selected_name(self) -> str | None:
         item = self._schedule_list.currentItem()
@@ -450,7 +431,9 @@ class ScheduleManagementDialog(QDialog):
         entry = dialog.result_entry()
         if entry.name in self._configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A schedule named {entry.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A schedule named {entry.name!r} already exists."),
             )
             return
         self._configs()[entry.name] = entry
@@ -492,7 +475,7 @@ class ScheduleManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Schedule",
-            f"Remove schedule {name!r}? Its run history is left in place.",
+            plain_text_html(f"Remove schedule {name!r}? Its run history is left in place."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

@@ -28,10 +28,11 @@ PyPI name `aida-workbench`, import package `aida`, CLI `aida`, GUI `aida-gui`.
 | `coding/` | `run_python_script` / `run_command` tools and the subprocess runner |
 | `knowledge/rag/` | SQLite chunk index and retrieval |
 | `persistence/` | conversation database, migrations, transcript recorder |
-| `config/` | `settings.py` (all config files), `paths.py` (`~/.aida` layout), secrets |
+| `config/` | `settings.py` (all config files), `store.py` (`ConfigStore`: every GUI read and merged write of them), `paths.py` (`~/.aida` layout), secrets |
 | `documents/`, `artifacts/`, `portability/` | attachments and OCR, tool outputs, export/import bundles |
 | `cli/` | the `aida` command, `doctor` |
-| `ui/qt/` | the PySide6 GUI; `bridge.py` runs the session on a background asyncio loop |
+| `ui/` | Qt-free models the GUI drives, testable without a window: `workspace_draft.py` (the active workspace's draft, merges and saves), `conversation_library.py` (the sidebar's database actions), `attachments.py` (attached files prepared for the model) |
+| `ui/qt/` | the PySide6 GUI; `bridge.py` runs the session on a background asyncio loop; `main_window.py` with its pieces `main_window_menus.py`, `main_window_transfer.py` (export/import) and `confirmation_dialog.py` |
 
 ## Commands
 
@@ -40,11 +41,16 @@ pip install -e ".[dev,gui,docs,science]"         # or: conda env create -f envir
 ruff check . && ruff format --check .
 pytest --ignore=tests/ui                          # non-GUI suite
 QT_QPA_PLATFORM=offscreen pytest tests/ui         # GUI suite, run separately (see ci.yml)
-pip install -r docs/requirements.txt && sphinx-build -W --keep-going -b html docs docs/_build/html
+/opt/miniconda3/envs/aida/bin/sphinx-build -W --keep-going -b html docs /tmp/aida-docs
 ```
 
 The `docs` extra is the document-reading libraries (PDF, Word, ...), not the
-Sphinx toolchain; that lives only in `docs/requirements.txt`.
+Sphinx toolchain; that lives only in `docs/requirements.txt`, which
+`environment.yml` installs into the `aida` env. Build the docs with that env's
+`sphinx-build`, not a separate docs env (`conf.py` reads the installed
+`aida-workbench` version, and Read the Docs also builds with the package installed). The pins
+need Python 3.13; if `sphinx-build` is missing, run
+`/opt/miniconda3/envs/aida/bin/python -m pip install -r docs/requirements.txt`.
 
 Run the two pytest invocations separately, as CI does: combined in one
 process, Qt object churn has caused rare native crashes.

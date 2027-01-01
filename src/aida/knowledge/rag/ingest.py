@@ -90,40 +90,23 @@ class IngestResult:
     #: permission, a placeholder mount). Files indexed from them are kept
     #: as unverified, and new files in them cannot be found.
     unreadable_folders: list[str] = field(default_factory=list)
-    #: The index was emptied before this pass because it had been built
-    #: with another embedding profile, model or chunk settings; files from
-    #: sources that were unavailable this pass are no longer in it.
-    index_cleared: bool = False
+    #: The index had been built with another embedding profile, model or
+    #: chunk settings, so this pass built a new one beside it and replaced
+    #: the old index with it once it was complete.
+    index_rebuilt: bool = False
     chunk_count: int = 0
 
 
-class EmbeddingCheckFailedError(RuntimeError):
-    """A knowledge base built with other embedding or chunk settings needs
-    its index cleared, and the embedding endpoint failed the check made
-    first. The index is left as it was."""
+class IndexKeptError(RuntimeError):
+    """A knowledge base built with other embedding or chunk settings had to
+    be rebuilt, and the new index could not be completed: an embedding
+    request failed, or a source folder was missing or unreadable. The old
+    index was kept unchanged and still answers queries."""
 
 
-#: Embedded once before an index is cleared, to learn that the endpoint
-#: answers; the vector is not stored.
-_EMBEDDING_CHECK_TEXT = "AIDA knowledge base embedding check"
-
-
-async def _check_embeddings_work(
-    kb: KnowledgeBaseConfig, embeddings_provider: EmbeddingsProvider
-) -> None:
-    """Embed one short text, or raise ``EmbeddingCheckFailedError``."""
-    try:
-        vectors = await embeddings_provider.embed([_EMBEDDING_CHECK_TEXT])
-        if len(vectors) != 1 or not len(vectors[0]):
-            raise ValueError("the endpoint returned no vector")
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - any failure means "do not clear"
-        raise EmbeddingCheckFailedError(
-            f"Knowledge base {kb.name!r} was built with other embedding or chunk settings "
-            f"and has to be rebuilt, but the embedding endpoint failed a test request "
-            f"({exc}). The index was left as it was; try again when the endpoint answers."
-        ) from exc
+class _EmbeddingFailedError(Exception):
+    """A file's text was read but could not be embedded. Carries the
+    original error's message, so a skipped file reads as before."""
 
 
 def _extract_text(path: Path) -> str:
@@ -301,7 +284,12 @@ async def _ingest_file(
     if not chunks:
         kb_index.delete_source(conn, str(path))
         return 0
-    embeddings = await _embed_in_batches(embeddings_provider, [chunk.text for chunk in chunks])
+    try:
+        embeddings = await _embed_in_batches(embeddings_provider, [chunk.text for chunk in chunks])
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - re-raised, marked as an embedding failure
+        raise _EmbeddingFailedError(str(exc)) from exc
     kb_index.replace_file_chunks(
         conn,
         source_path=str(path),
@@ -367,42 +355,114 @@ async def _run_ingest(
     force: bool,
     on_progress: IngestProgress | None = None,
 ) -> IngestResult:
-    """One pass. Each file is committed on its own, so a cancelled pass
-    (``asyncio`` cancellation, the GUI's Cancel) leaves every file it
-    finished indexed and the rest as they were; the next Update carries on
-    from there. Pruning happens only at the end of a full pass.
+    """One Rebuild or Update of the index ``conn`` has open.
 
-    An index built with another embedding profile, model or chunk settings
-    is emptied first, so a cancelled or partly failed pass never leaves
-    vectors from two models side by side, and Update re-indexes every file
-    the cleared index no longer holds. It is emptied only after one test
-    text embeds; otherwise ``EmbeddingCheckFailedError`` is raised and the
-    index is left as it was.
+    An index built with the current embedding profile, model and chunk
+    settings is updated in place, file by file (``_ingest_pass``).
+
+    An index built any other way cannot take new chunks beside its old
+    ones, so a new index is built beside it (``_build_beside``) and copied
+    over it only once complete. Until then the old index is untouched and
+    keeps answering queries; a cancelled or failed build leaves it as it
+    was.
 
     Raises:
-        EmbeddingCheckFailedError: The index needs clearing and the
-            embedding endpoint does not work.
+        IndexKeptError: A new index was needed and could not be completed.
     """
-    result = IngestResult()
-    result.missing_folders = _missing_source_folders(kb.source_folders)
     fingerprint = _build_fingerprint(kb, embeddings_provider)
     if _index_matches(conn, fingerprint):
         kb_index.set_build_fingerprint(conn, fingerprint)
-    else:
-        await _check_embeddings_work(kb, embeddings_provider)
-        logger.warning(
-            "knowledge base %r was built with other embedding or chunk settings — clearing it",
-            kb.name,
+        return await _ingest_pass(
+            conn, kb, embeddings_provider, force=force, on_progress=on_progress
         )
+    return await _build_beside(conn, kb, embeddings_provider, fingerprint, on_progress=on_progress)
+
+
+async def _build_beside(
+    conn: sqlite3.Connection,
+    kb: KnowledgeBaseConfig,
+    embeddings_provider: EmbeddingsProvider,
+    fingerprint: dict[str, Any],
+    *,
+    on_progress: IngestProgress | None,
+) -> IngestResult:
+    """Build a complete new index for ``kb`` beside the one ``conn`` has
+    open, then copy it in (``kb_index.copy_index_into``).
+
+    "Complete" means every source folder was found and listed and every
+    file that was read was embedded; a file that cannot be read (a corrupt
+    PDF) is skipped, as in any pass. Anything less raises
+    ``IndexKeptError`` before the copy, as does cancellation, and the build
+    file is removed either way.
+    """
+    logger.warning(
+        "knowledge base %r was built with other embedding or chunk settings — building a "
+        "new index beside it",
+        kb.name,
+    )
+    old_sources = set(kb_index.indexed_source_mtimes(conn))
+    index_path = kb_index.database_file(conn)
+    new_conn = kb_index.open_build_target(index_path)
+    try:
+        kb_index.continue_chunk_ids(new_conn, conn)
         kb_index.clear_index(
-            conn, fingerprint=fingerprint, embedding_profile=kb.embedding_profile or ""
+            new_conn, fingerprint=fingerprint, embedding_profile=kb.embedding_profile or ""
         )
-        result.index_cleared = True
+        result = await _ingest_pass(
+            new_conn, kb, embeddings_provider, force=True, on_progress=on_progress, strict=True
+        )
+        kb_index.copy_index_into(new_conn, conn)
+    finally:
+        new_conn.close()
+        if index_path is not None:
+            kb_index.build_file_for(index_path).unlink(missing_ok=True)
+    result.index_rebuilt = True
+    result.removed_files = sorted(old_sources - set(result.added_files))
+    return result
+
+
+def _kept_error(kb: KnowledgeBaseConfig, reason: str) -> IndexKeptError:
+    return IndexKeptError(
+        f"Knowledge base {kb.name!r} was built with other embedding or chunk settings and "
+        f"has to be rebuilt, but {reason}. The old index was kept and still answers "
+        "queries; run Update again once this is fixed."
+    )
+
+
+async def _ingest_pass(
+    conn: sqlite3.Connection,
+    kb: KnowledgeBaseConfig,
+    embeddings_provider: EmbeddingsProvider,
+    *,
+    force: bool,
+    on_progress: IngestProgress | None = None,
+    strict: bool = False,
+) -> IngestResult:
+    """Index ``kb``'s files into ``conn``. Each file is committed on its
+    own, so a cancelled pass (``asyncio`` cancellation, the GUI's Cancel)
+    leaves every file it finished indexed and the rest as they were; the
+    next Update carries on from there. Pruning happens only at the end of
+    a full pass.
+
+    ``strict`` is for a new index built beside an old one: a missing or
+    unreadable source folder, or a file that cannot be embedded, raises
+    ``IndexKeptError`` instead of being reported, since the build would
+    otherwise replace the old index with one that lacks those files.
+    """
+    result = IngestResult()
+    result.missing_folders = _missing_source_folders(kb.source_folders)
+    if strict and result.missing_folders:
+        raise _kept_error(
+            kb, f"these source folders are not available: {', '.join(result.missing_folders)}"
+        )
     indexed_mtimes = kb_index.indexed_source_mtimes(conn)
     seen_paths: set[str] = set()
     to_index: list[tuple[Path, float, bool]] = []
 
     discovery = _discover_files(kb.source_folders)
+    if strict and discovery.blocked:
+        blocked = ", ".join(sorted({str(folder) for folder in discovery.blocked})[:5])
+        raise _kept_error(kb, f"these folders could not be listed: {blocked}")
     configured_roots = [_resolved_folder(folder) for folder in kb.source_folders]
     for path in discovery.files:
         key = str(path)
@@ -434,6 +494,12 @@ async def _run_ingest(
             count = await _ingest_file(
                 conn, path, mtime=mtime, kb=kb, embeddings_provider=embeddings_provider
             )
+        except _EmbeddingFailedError as exc:
+            if strict:
+                raise _kept_error(kb, f"{key} could not be embedded ({exc})") from exc
+            result.skipped_files.append(f"{key}: {exc}")
+            _report_progress(on_progress, done, total)
+            continue
         except Exception as exc:  # noqa: BLE001 - one bad file must not abort a pass over many
             # Deliberately broad, not just (OSError, UnsupportedDocumentFormatError):
             # verified a real corrupt-but-.pdf-named file raises
@@ -519,8 +585,8 @@ async def update(
 
 __all__ = [
     "EMBED_BATCH_SIZE",
-    "EmbeddingCheckFailedError",
     "INGESTIBLE_SUFFIXES",
+    "IndexKeptError",
     "IngestProgress",
     "IngestResult",
     "normalize_source_folder",

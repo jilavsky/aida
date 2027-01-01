@@ -1,12 +1,6 @@
 (mcp-servers)=
 # MCP servers
 
-> **Status: 1.1.4.** In daily use at APS beamlines 12-ID/9-ID. Config
-> formats and CLI commands are stable: from here, a breaking change to
-> either means a new major version, and every change is dated in
-> [`CHANGELOG.md`](https://github.com/jilavsky/aida/blob/main/CHANGELOG.md). See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for what
-> is still open.
-
 **Related:** [workspaces.md](../guides/workspaces.md) · [safety-and-permissions.md](safety-and-permissions.md) · [context-and-limits.md](context-and-limits.md)
 
 
@@ -168,6 +162,7 @@ subcommands:
 aida mcp server list                 # one line per configured server
 aida mcp server show pyirena-mcp     # full config for one server
 aida mcp server edit pyirena-mcp --groups pyirena-analysis,pyirena-fitting
+aida mcp server rename pyirena-mcp pyirena   # also rewrites pre-approved tool names
 aida mcp server remove pyirena-mcp   # prompts unless --yes is given
 ```
 
@@ -247,7 +242,8 @@ immediately, no separate "Save" step for most actions).
 ```
 
 1. **Server list**, with each server's live state.
-2. **Add Server…**, and the one-click **Add pyIrena…** / **Add Bernardyn…**; then **Remove…**.
+2. **Add Server…**, and the one-click **Add pyIrena…** / **Add Bernardyn…**; then **Remove…**
+   (**Rename…**, added since this picture, sits just above it).
 3. **Start / Stop / Restart**.
 4. **Test Connection**.
 5. **Import mcp.json…**, **Groups…** and **Skills…**.
@@ -269,6 +265,12 @@ immediately, no separate "Save" step for most actions).
   and checkable lists for **groups** (with an inline "add a new group" box)
   and **skills**. **Edit…** opens the same form pre-filled for the selected
   server (name isn't editable once created).
+- **Rename…** renames the selected server and every pre-approved tool
+  name (in workflows and schedules) and tool result limit that names its
+  tools (`pyirena__fit` becomes `pyirena-mcp__fit`); its groups, skills and
+  tool permissions move with it. A running server is started again under
+  the new name. **Remove…** first lists what still uses the server,
+  including workspaces whose MCP group only this server is in.
 - **Start / Stop / Restart** control the server's live subprocess for the
   current session, without restarting the whole app. Starting multiple
   servers at once (e.g. at workspace launch) launches them concurrently
@@ -305,19 +307,22 @@ immediately, no separate "Save" step for most actions).
   to be able to drop in, edit or delete yourself. **File → Open Skills
   Folder** in the main window does the same thing without opening this
   dialog first.
-- **Groups…** opens an editor listing every group name currently in use
-  and its member servers, with **Add Group…**, **Rename…**, and
-  **Delete…** — see below.
+- **Groups…** opens an editor listing every group name currently in use,
+  its member servers and the workspaces that use it, with **Add Group…**,
+  **Rename…**, **Delete…** and **Use in Workspace…** — see below.
 
 ## Groups
 
 A group is **not** a separately stored list — it's just a name that one or
 more servers happen to list in their own `groups` field. `aida mcp group
 list` (or the GUI's Groups… dialog) simply scans every configured server
-and reports which group names are referenced and by whom. Renaming or
-deleting a group (`aida mcp group rename <old> <new>` / `aida mcp group
-delete <name>`) rewrites that name in every server's `groups` list — there
-is no registry entry to update separately.
+and reports which group names are referenced and by whom. Renaming a
+group (`aida mcp group rename <old> <new>`, or **Rename…** in Groups…)
+rewrites the name in every server's `groups` list and in every workspace
+and workflow that uses the group, so they keep their tools; renaming onto
+an existing group merges the two. Deleting one (`aida mcp group delete
+<name>`) removes it from every server's `groups` list — there is no
+registry entry to update separately.
 
 Because a group is purely derived from who references it, a group with
 zero members can't be represented at all — there's nothing to "create" in
@@ -344,6 +349,13 @@ started and offered to the model for that workspace's sessions. The
 sentinel value `"none"` (the default) means no MCP servers/tools at all for
 that workspace, not a group literally named "none".
 
+To set it from the MCP dialog, select the group in **Groups…** and click
+**Use in Workspace…**, then pick the workspace (the one open in the window
+is offered first). Only the workspace's MCP group is saved; nothing else
+in it changes. It applies from that workspace's next conversation, so
+click **New Chat** to use it now. The workspace editor sets the same
+field.
+
 The rationale for grouping rather than "just turn on every configured
 server everywhere": every tool's schema is sent on every request (pyIrena's
 28 tools alone are ~5,500 tokens), which overloads a small local model's
@@ -361,6 +373,15 @@ Independent of groups, each server has two tool-level lists:
   (`relaxed` or `confirm` — see [safety-and-permissions.md](safety-and-permissions.md)).
   Useful for a tool whose risk isn't about the filesystem at all, e.g. a
   write to instrument hardware.
+
+  In `aida-gui` the confirmation names the tool and lists its arguments in
+  a table, one row each, with the values in bold, so for a PV write the PV
+  name and the value are the first things you read. Text values are shown
+  without quotes, exactly as the model sent them; numbers, `true`/`false`
+  and `null` as the server receives them. **Deny** is the default.
+  **Allow for This Chat** stops asking about that tool, with any
+  arguments, until the chat ends. The terminal (`aida chat`) still shows
+  the call on one line.
 
 CLI: `aida mcp server disable-tool <server> <tool>` / `enable-tool` /
 `confirm-tool` / `unconfirm-tool`. GUI: the Tools tab's two checkboxes per

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.tool_call_widget import ToolCallRow
 
 
@@ -122,4 +123,4 @@ def test_folder_display_long_paths_never_widen_the_panel(qapp):
     assert display.minimumSizeHint().width() < full_width
     # Marked as unreachable on a machine where the path does not exist.
     assert display._target_label.full_text().endswith(long_path)
-    assert display._target_label.toolTip().startswith(long_path)
+    assert display._target_label.toolTip().startswith(plain_text_html(long_path)[:-4])

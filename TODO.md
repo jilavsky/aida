@@ -51,28 +51,15 @@ from a development machine.
 ## 2. Open work
 
 - [ ] **Split the three largest files when next working in them**:
-      `ui/qt/main_window.py` (conversation management out of the window),
+      `ui/qt/main_window.py` (see L7 in §4 for what has moved out),
       `core/session.py` (`_start_session` into builders for folders and
       guard, knowledge bases, MCP, recorder) and `config/settings.py` (one
-      generic config loader). Review item S1;
-      `planning/completed/COMPLETED.md` §13. See also L1 and L7 in §4.
-- [ ] **Set a workspace's default MCP group from the MCP dialog.** No
-      longer blocked; the workspace editor it waited on exists.
-      (`PLAN.md` §1.5)
+      generic config loader; the six files' load and write now also run
+      through `config/store.py`'s `CONFIG_FILES`). Review item S1;
+      `planning/completed/COMPLETED.md` §13. See also L7 in §4.
 - [ ] **Comment hygiene, file by file when next touched**: a comment
       states the current invariant; the history stays in git.
       `core/session.py` and `ui/qt/bridge.py` are done. (`PLAN.md` §1.5)
-- [ ] **Pick one convention for docs status banners.** Five guides carry
-      none (`axis-camera`, `documents`, `moving-and-sharing`,
-      `organizing-conversations`, `skills`); a reader takes a missing
-      version as "maybe unmaintained".
-- [ ] **Show untrusted text as plain text in the remaining labels**:
-      figure captions in the page-test dialog, model-made conversation
-      titles, `SKILL.md` descriptions in tooltips, artifact and attachment
-      file names, and provider-test and exception messages. Also decide
-      whether the transcript's markdown should drop raw HTML
-      (`MarkdownNoHTML`), which would also drop `<sup>`/`<sub>`.
-      Continues R2 of the 1.1.4 review.
 - [ ] **Portability Tier 3, full backup and restore**: `aida.db`,
       `artifacts/` and `knowledge/` on top of the Tier 1 bundle, rewriting
       the absolute paths stored inside the database through the same
@@ -81,53 +68,26 @@ from a development machine.
 
 ## 3. GUI usability pass
 
-Steps 1–3 shipped in 1.1.4 (`planning/completed/COMPLETED.md` §17).
-Reasoning in `PLAN.md` §1.7. Do L1 (§4) first: a rename rewrites several
-files at once and needs the same locked, merged writes.
-
-### Step 4
-
-- [ ] Rename provider profiles and MCP servers, rewriting every reference.
-- [ ] Remove shows what still uses the profile or server.
+Nothing open: steps 1–3 shipped in 1.1.4 (`planning/completed/COMPLETED.md`
+§17), step 4, the renames, on 2027-01-01 (§23).
 
 ## 4. Larger improvements from the 1.1.4 review
 
 In order of value. The review itself, with R1–R14 closed, is
 `planning/completed/improvement_plan_2026-12.md`.
 
-- [ ] **L1 — One owner for the configuration files.** Every window keeps a
-      private copy of all settings, and each place that saves has its own
-      rule for merging (the cause of R1, R7 and R11). A small Qt-free
-      `ConfigStore` would do every read, locked field-level write and
-      merge, and tell the window when a file changed on disk, so open
-      windows update themselves. Combine it with the split of
-      `config/settings.py` in §2. Notes, quick tasks and skills typed in
-      two windows on one workspace are still last-save-wins until then.
-- [ ] **L2 — Build a knowledge base beside the old one.** Write a rebuild to
-      a new index file and swap it in when it is complete, so a cancelled
-      or failed rebuild leaves the old index searchable. Replaces the
-      embedding check added for R4. Must handle a chat that has the old
-      file open, which matters on Windows.
-- [ ] **L3 — Stop should stop a running script.** Stop waits for the
-      current tool to return, which can take as long as the script timeout.
-      A cancelled run now ends its process tree (R3), so this needs the
-      turn cancelled on Stop. MCP calls need a separate decision, since
-      cancelling one does not mean the server stopped.
-- [ ] **L4 — Confirmation for instrument writes.** Show an MCP call's
-      arguments as a table with one row each, instead of one line of
-      Python dict. For a PV write, the name and the value should be the
-      most visible part of the dialog.
-- [ ] **L5 — Safer allowed commands.** Ship a short set of known read-only
-      patterns to choose from, and treat a path argument outside the
-      allowed folders as a reason to ask. Closes the `cat *` gap.
-- [ ] **L6 — Check folders off the GUI thread.** The ⚠ mark calls
-      `is_dir()` in the GUI thread for every folder
-      (`selectors.folder_is_unreachable`). On a network mount that has
-      stopped answering, that can freeze the window. Not reproduced.
-- [ ] **L7 — Split `main_window.py`.** The workspace-draft logic (baseline,
-      merge, push to session, save) is the best first piece: it is
-      self-contained, and as a class without Qt it could be tested without
-      a window.
+- [ ] **Stop for MCP calls.** Stop now ends a running script or command
+      (L3) but still waits for an MCP call, since cancelling one does not
+      stop the server's work. Decide per server or per tool whether a call
+      may be abandoned (a read-only query) or must be waited for (an
+      instrument write).
+- [ ] **L7 — Split `main_window.py` further** (3,392 lines, from 4,200).
+      Moved out so far: the workspace draft, the sidebar's database
+      actions and attachment preparation (Qt-free, in `ui/`), and the
+      menu bar, the confirmation dialog and export/import (in `ui/qt/`).
+      What is left is mostly the window's own wiring; the next candidates
+      are the knowledge-base build handlers and `_build_ui`'s column
+      construction.
 
 ## 5. Topics with a document of their own
 

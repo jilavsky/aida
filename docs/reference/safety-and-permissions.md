@@ -1,12 +1,6 @@
 (safety-and-permissions)=
 # Safety and permissions
 
-> **Status: 1.1.4.** In daily use at APS beamlines 12-ID/9-ID. Config
-> formats and CLI commands are stable: from here, a breaking change to
-> either means a new major version, and every change is dated in
-> [`CHANGELOG.md`](https://github.com/jilavsky/aida/blob/main/CHANGELOG.md). See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for what
-> is still open.
-
 **Related:** [workspaces.md](../guides/workspaces.md) · [coding-and-scripting.md](../guides/coding-and-scripting.md) · [mcp-servers.md](mcp-servers.md)
 
 (safety-and-permissions-model)=
@@ -149,10 +143,12 @@ workspace is `relaxed` or `confirm`:
   globally-allowed folder, or `~/.aida/artifacts/` always asks first, even in
   a fully `relaxed` workspace.
 - **`run_command` (raw shell commands)** — a command runs without asking
-  only when both hold: its working directory is inside the allowed folders,
-  *and* the command matches the command allowlist (below). Then it runs
-  without asking in `confirm` mode too: listing a command is your consent
-  for it. If either one fails, it always asks, regardless of mode.
+  only when all of these hold: its working directory is inside the allowed
+  folders, the command matches the command allowlist (below), and no
+  argument the pattern's `*` accepted names a path outside the allowed
+  folders. Then it runs without asking in `confirm` mode too: listing a
+  command is your consent for it. If any one fails, it always asks,
+  regardless of mode.
 - **`fetch_url`** — every single call asks for confirmation, unconditionally,
   in every mode, for every workspace. There's no per-workspace toggle to turn
   this off: no folder concept applies to a URL, so this is the one place
@@ -191,6 +187,27 @@ A command that doesn't match any pattern simply isn't allowlisted — it isn't
 an error, it just means `run_command` always asks for confirmation for that
 invocation (per the always-confirm rule above).
 
+An allowed pattern covers the workspace's folders only. Every argument the
+`*` accepted is read as a path relative to the folder the command runs in:
+a plain word (`status`, `-la`, `HEAD~1`, `*.log`) stays inside and passes,
+but an absolute path, a `~` path, a `..` that climbs out, or a link that
+points outside makes the command ask, naming the path. So with `cat *`
+allowed, `cat notes.txt` runs without asking and `cat ~/.ssh/config` asks.
+The value of an option is checked too (`--file=/etc/passwd`,
+`-I/usr/include`). Words a pattern spells out are your consent: with
+`cat /etc/hosts` allowed exactly, that command runs. A path outside is asked
+about every time, never remembered for the chat; to stop it asking, add its
+folder to the workspace's folders. The check reads arguments, not the
+program's behaviour, so a search pattern that starts with `/` asks too.
+
+**Add Read-Only Commands…** (in the drop-down of the **Security** section's
+**Add** button, and under the allowed commands in the workspace editor and
+**Settings**) offers a checklist of commands that only read, whatever their
+arguments: `ls *`, `cat *`, `head *`, `tail *`, `grep *`, `wc *`, `du *`,
+`h5ls *`, `git status`, `git log *`, `git diff *`, `conda list *`,
+`pip list` and others (on Windows, `where *` and `findstr *` instead of the
+Unix tools). Ticked ones are added to the list.
+
 The allowlist is configured in two places that get unioned together:
 
 - globally, in `~/.aida/config.yaml`'s `command_allowlist` (applies to every
@@ -209,7 +226,8 @@ buttons are **Deny**, **Allow** (this once), **Allow in This Folder** (this
 and any other command in that folder, until the chat ends) and, in a
 workspace chat, **Always Allow…**. Always Allow… is not offered for a
 command outside the workspace's folders, since no pattern stops that one
-from asking.
+from asking. An allowed command that names a path outside the folders is
+asked about with that path listed, and offers only **Deny** and **Allow**.
 
 When a command asks for confirmation in a workspace chat, the dialog also
 offers **Always Allow…**. It suggests a pattern for the command
@@ -234,10 +252,10 @@ pattern: in Always Allow…, the **Security** section, the workspace editor
 and **Settings**.
 
 ```{warning}
-AIDA checks the folder a command runs in, not the files its arguments
-name. An allowed command reaches files outside the workspace folders if
-its arguments point there: with `cat *` allowed, `cat ~/.ssh/config` runs
-without asking. Keep allowed commands to fixed, known-safe invocations.
+The path check reads a command's arguments; it cannot know what a program
+does with them. A program that reads a list of files from a file, or
+follows its own configuration, can still reach outside the folders. Keep
+allowed commands to ones that only read, or to fixed, known invocations.
 ```
 
 Allowed commands changed in **Settings** (the ones allowed in every

@@ -94,6 +94,71 @@ def connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+#: Appended to an index file's name for the index built beside it when its
+#: settings changed (``aida.knowledge.rag.ingest``). Exists only while that
+#: build runs; a leftover from an interrupted build is removed by the next.
+BUILD_FILE_SUFFIX = ".building"
+
+
+def database_file(conn: sqlite3.Connection) -> Path | None:
+    """The file ``conn`` has open as its main database, or ``None`` for an
+    in-memory one."""
+    row = conn.execute("PRAGMA database_list").fetchone()
+    file = row[2] if row is not None else ""
+    return Path(file) if file else None
+
+
+def build_file_for(index_path: Path) -> Path:
+    """Where the index replacing ``index_path`` is built."""
+    return index_path.with_name(index_path.name + BUILD_FILE_SUFFIX)
+
+
+def open_build_target(index_path: Path | None) -> sqlite3.Connection:
+    """An empty index to build a replacement for ``index_path`` in: the
+    file beside it, or memory when ``index_path`` is ``None``. A leftover
+    file from an interrupted build is removed first."""
+    if index_path is None:
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        _migrate(conn)
+        return conn
+    build_path = build_file_for(index_path)
+    build_path.unlink(missing_ok=True)
+    return connect(build_path)
+
+
+def continue_chunk_ids(target: sqlite3.Connection, source: sqlite3.Connection) -> None:
+    """Make ``target``'s next chunk id follow the highest ``source`` ever
+    used, so ids are never reused when ``target`` replaces ``source``.
+
+    A chat's vector cache (``aida.knowledge.rag.retrieval.VectorCache``)
+    reloads when the row count or the highest id changes; a replacement
+    numbered from 1 again could match both and leave the chat scoring
+    against the old vectors.
+    """
+    row = source.execute(
+        "SELECT MAX(seq) FROM (SELECT seq FROM sqlite_sequence WHERE name = 'chunks' "
+        "UNION ALL SELECT MAX(id) FROM chunks)"
+    ).fetchone()
+    highest = int(row[0] or 0) if row is not None else 0
+    target.execute("DELETE FROM sqlite_sequence WHERE name = 'chunks'")
+    target.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('chunks', ?)", (highest,))
+    target.commit()
+
+
+def copy_index_into(source: sqlite3.Connection, target: sqlite3.Connection) -> None:
+    """Replace everything in ``target`` with the content of ``source``.
+
+    SQLite's backup, in one step: a single write transaction on ``target``,
+    so a reader sees the old index or the new one, never a mix. No file is
+    renamed, so it works while other connections (a running chat) have the
+    target open, also on Windows, and they see the new index afterwards.
+    """
+    source.commit()
+    target.commit()
+    source.backup(target, pages=-1)
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     apply_migrations(
         conn, _MIGRATIONS, CURRENT_SCHEMA_VERSION, database_label="Knowledge-base index"
@@ -234,18 +299,24 @@ def chunk_count(conn: sqlite3.Connection) -> int:
 
 
 __all__ = [
+    "BUILD_FILE_SUFFIX",
     "CURRENT_SCHEMA_VERSION",
     "StoredChunk",
     "all_chunks",
+    "build_file_for",
     "build_fingerprint",
     "chunk_count",
     "clear_index",
     "connect",
+    "continue_chunk_ids",
+    "copy_index_into",
+    "database_file",
     "delete_source",
     "embedding_profile_used",
     "embedding_sizes",
     "get_meta",
     "indexed_source_mtimes",
+    "open_build_target",
     "pack_embedding",
     "replace_file_chunks",
     "set_build_fingerprint",

@@ -1156,3 +1156,228 @@ already believed complete; none needed a code change.
 - **Manual smoke checklist on Windows**: Stop interrupts a long generation
   cleanly and the app stays usable, and the flagship pyIrena demo runs.
   The macOS run was done on 2026-11-23.
+
+## 19. Pinned and archived conversations (2026-12-25)
+
+Asked for from daily use: a conversation that is returned to over two or
+three weeks (planning user visits) sank down the date-grouped list, and
+the only way back was search. User labels already covered the "whose /
+which project" axis, so this adds the missing "how much do I care about
+it right now" axis, as two hand-set states rather than tags or folders.
+
+- **Storage.** Migration 9 adds `conversations.pinned_at` and
+  `archived_at`, NULL meaning "not set". A timestamp rather than a flag
+  costs nothing and leaves room to sort pins by when they were set. The
+  two are exclusive, enforced in `ConversationStore.set_pinned` /
+  `set_archived` (each clears the other). Neither touches `updated_at`,
+  the same rule as Move to User: a state change is not activity. Older
+  AIDA versions open the upgraded database with a warning and ignore the
+  columns (`migrate.apply_migrations`).
+- **Cleanup.** `list_conversations_older_than` skips both states. That
+  was the real risk: a pinned chat left alone for a month was exactly
+  what "Clean Up… older than 30 days" would have deleted. Explicit
+  delete still works and its confirmation says the chat is pinned or
+  archived.
+- **Sidebar.** The existing walk that emits a header whenever the group
+  changes now runs over two sections: Pinned, then the date groups.
+  Archived rows are listed only when "Show archived (N)" is ticked or a
+  search is typed, so a finished chat is out of the way but never
+  unreachable, and then in their own date group, dimmed, with
+  "Archived" leading the subtitle. A first version put them in an
+  Archived group at the bottom; in use, archiving with the box ticked
+  then sent the chat to the end of a long history, below the oldest
+  month, where it read as "moved and re-dated". Listing them in place
+  means archiving changes a row's look, never its position. The
+  context-menu wording follows the selection:
+  the undo form ("Unpin", "Unarchive") only when every selected chat is
+  already in that state.
+- **Open-conversation mark.** A bar at the row's left edge, painted by
+  the existing delegate from an item role and updated in place from
+  `_update_conversation_header` (called after every turn), so no list
+  rebuild per turn. A new chat was previously listed only after the
+  model titled it; the window now refreshes the list after a turn when
+  the open chat is not listed yet, which also covers auto-titling off.
+
+Considered and left out: auto-unarchiving on new activity (implicit, and
+the open mark and the dimmed Archived row already show the state); "open this chat
+in a new window" (two windows appending to one conversation would collide
+on `messages.seq` and needs a guard first).
+
+## 20. TODO batch: untrusted text, tool confirmations, MCP groups, rebuilds (2027-01-01)
+
+- **Outside text shown as written.** Qt's `AutoText` renders a string as
+  HTML when its first line holds a known tag. Every static `QMessageBox`
+  call that interpolates anything now passes its text through
+  `plain_text_html` (wrapped by script, 69 calls; byte offsets, since the
+  AST's column offsets count UTF-8 bytes), and
+  `tests/test_contract_untrusted_text.py` keeps it so. Tooltips carrying
+  outside text are wrapped the same way; tooltips of AIDA's own text are
+  not, to keep the code honest about what is untrusted. Labels holding
+  titles, paths and file names are `PlainText`.
+- **Markdown without HTML.** The transcript, the Test on a Page preview
+  and the skill preview use `MarkdownNoHTML`, which in Qt shows a tag as
+  literal text (checked: it is not removed, despite the Qt docs'
+  "discarded"). `<sup>`/`<sub>` show as tags; accepted.
+- **L4.** `ConfirmationRequest.arguments` (excluded from hash and
+  equality: values can be unhashable) carries an MCP call's arguments to
+  `ToolCallConfirmDialog`; the terminal keeps the one-line `detail`.
+- **Workspace MCP group from the MCP dialog.** Groups… → Use in
+  Workspace…, one field through `update_workspace_config`. Found on the
+  way: renaming a group leaves workspaces and workflows on the old name;
+  left for step 4 with the other reference-rewriting renames.
+- **Docs banners.** One versionless status statement on `docs/index.md`;
+  the page title already carries the release.
+- **L2, building beside.** Only an index whose settings changed needs a
+  new one: with unchanged settings a Rebuild replaces chunks file by file
+  and a failure leaves a usable index. The new index is built in
+  `<index>.building` and copied over the old one with SQLite's backup API
+  in one step, not renamed: the caller and any open chat hold the file
+  open, which a rename cannot survive on Windows, and backup makes open
+  connections see the new index without reopening. "Complete" means every
+  source folder was found and listed and every read file embedded; an
+  unreadable file is still only skipped. The R4 pre-check is gone, since
+  the first failed embedding now aborts with the old index intact. The
+  new index continues the old one's chunk ids, because a chat's
+  `VectorCache` reloads on `(row count, highest id)` and a same-size
+  rebuild numbered from 1 would have kept the old vectors.
+
+## 21. One owner for the configuration files (L1, 2027-01-01)
+
+Before: each window held a private `Settings`; dialogs re-read a file on
+opening and refused to save when its modification time had changed; the
+session column wrote single fields; notes, quick tasks and skills were
+written whole, so the last save won (R1, R7, R11). Nothing told a window
+that another had saved.
+
+`aida.config.store.ConfigStore` now does every read and write of the six
+files for a window:
+
+- **Baseline = the file as last read or written**, kept per file with a
+  signature (`mtime_ns`, size; the size catches two writes in one tick).
+  What the in-memory copy holds beyond the baseline is this side's
+  unsaved edit. That distinction is what everything else rests on; an
+  earlier version took the baseline from memory, and in-memory-only
+  values were then taken for unchanged and overwritten by the file.
+- **`save(key)` is a three-way merge** (`merge3`) of baseline, this copy
+  and the file now, under the file's lock: dataclasses field by field,
+  mappings key by key with a `MISSING` marker (which must survive
+  `deepcopy`, or removed entries come back), lists by additions and
+  removals. Only a leaf changed differently on both sides is a conflict;
+  the GUI asks Keep Mine / Keep the Other Window's / Cancel, and Cancel
+  reverts the copy to the file. A refused save changes nothing in
+  memory, so the edit asked about is still there.
+- **`update_workspace` / `update_app` / `delete_workspace`** are the
+  field-level writes, reimplemented inside the store so the "changed
+  elsewhere?" check happens under the same lock as the write. What an
+  update just wrote is taken from the file (`adopt`), even where the copy
+  differed.
+- **`reload_changed()`** takes in files changed elsewhere, merging this
+  side's unsaved edits, and keeps `WINDOW_STATE_FIELDS` (geometry, last
+  workspace and profile, active user, collapsed sections, splitter) from
+  this window. Every operation that took in others' changes reports them
+  through `on_external_change`.
+- **Finding the store**: a `Settings` object carries the store that owns
+  it (`store_for`), so dialogs opened from a window, from onboarding or
+  from another dialog all use the window's store without a new
+  constructor argument. A weak registry was tried first; the private
+  store of a dialog was then collected between calls and the next one
+  captured the dialog's in-place edit as its baseline.
+
+In the window: a 2-second poll (a stat of six files, paused while a modal
+dialog is open, stopped on close) feeds the same redraws the editors
+already use (`_reload_workspace_after_editor`, the profile selector, the
+MCP and knowledge panels, and `_apply_app_settings_to_session`, now
+shared with Settings → OK). Quick tasks and skills merge with
+`merge_list_edits`, which now returns a side's list unchanged, order
+included, when only that side changed it. Notes cannot be merged as text:
+a pending notes edit is saved before changes are taken in, against the
+notes this window loaded, so a concurrent edit is asked about; the notes
+box is only rewritten when its text differs, so typing is not disturbed
+by unrelated fields. Dialogs lost `reload_for_editing` and their mtime
+bookkeeping; the workflow editor keeps `save_or_warn_conflict`, since
+each workflow is a separate file outside the six. The CLI still loads and
+saves directly: its load-to-save window is a single command.
+
+Not done here: splitting `config/settings.py` (TODO §2).
+
+## 22. First pieces out of `main_window.py` (L7, 2027-01-01)
+
+Two parts of the window that hold logic rather than widgets moved into
+Qt-free classes in `aida.ui`, the package's place for models the GUI
+drives (the layering contract forbids Qt outside `aida.ui.qt`; these
+import none):
+
+- **`WorkspaceDraft`** (`ui/workspace_draft.py`): the active workspace's
+  `draft` and `baseline`, and every merge and save of it — one panel's
+  fields, Save to Workspace with its conflict question, taking in a save
+  made elsewhere, Always Allow…, and the notes, quick-task and skill
+  merges. Questions are callbacks, so the window decides how to ask.
+  `SessionUpdates.between` names which parts of the running chat a change
+  reaches. The window's `_current_workspace_config`/`_workspace_baseline`
+  became `workspace_draft.draft`/`.baseline`; `_write_workspace` is the
+  one place write failures reach the status bar.
+- **`ConversationLibrary`** (`ui/conversation_library.py`): the sidebar's
+  database actions (listing with the merged user names, search, rename
+  with the manual-title lock, pin, archive, move to user, delete, delete
+  if empty, clean up).
+
+The window went from 4,200 to 4,010 lines; the point was less the count
+than that this logic now has tests without a window
+(`tests/test_workspace_draft.py`, `tests/test_conversation_library.py`).
+The GUI suite passed unchanged after the move, which was the check that
+behaviour did not shift.
+
+## 23. Renames that rewrite every reference (GUI usability pass, step 4, 2027-01-01)
+
+`aida.core.renames` (in core, since it needs both `aida.config` and the
+MCP tool-name prefix from `aida.mcp.manager`) renames a provider profile,
+an MCP server or an MCP group, and finds what names one for Remove.
+
+The reference map, worked out from the config classes rather than from
+PLAN.md's sketch (whose "skill bindings" turned out to hold skill names,
+not server names):
+
+- profile: workspace and workflow `profile`, `ocr_profile`, and
+  `last_profile_name` (checked in the file as well as in memory: another
+  window may have saved it);
+- server: pre-approved tools in workflows and schedules and the keys of
+  `tool_result_char_caps`, all by `tool_name_prefix`; nothing to rewrite
+  when the old and new names sanitize to the same prefix;
+- group: the servers' `groups`, workspace and workflow `mcp_group`; a rename
+  onto an existing group merges, `none` is refused.
+
+Each file is written through the `ConfigStore` with `prefer="mine"`, the
+definition first, then the references; workflows with `save_workflow`. A
+file that cannot be written goes into `RenameResult.failed`, and the rest
+still happens, so the GUI and CLI can say what still uses the old name.
+Conversations keep their recorded names (history). Embedding profiles are
+deliberately not renamable: the index's recorded profile feeds the L2
+settings check, and a rename would rebuild every index using it.
+
+In the GUI: Rename… in Providers and in MCP Servers, Groups… → Rename…
+through the same function, and Remove… listing references
+(`server_references` includes workspaces whose group only this server is
+in). A running server is unregistered, registered under the new name and
+started again; the running chat follows a renamed profile
+(`ProfilesDialog.renamed_profiles`, chains collapsed). The CLI's
+`aida mcp group rename` uses the same function and `aida mcp server
+rename` is new.
+
+Found on the way: after `update_app` wrote a window-state field
+(`last_profile_name`), the store's window-state override put back this
+window's old value in memory. The override now runs before the
+just-written fields are adopted.
+
+Second round (same day): attachment preparation moved to
+`ui/attachments.py` (Qt-free, `prepare_message` returns a NamedTuple so the
+send path's four-value unpacking is kept and tested without a stub); the
+menu bar to `ui/qt/main_window_menus.py` (`build_menu_bar(window)`, the
+column constants imported inside the function because `main_window`
+imports the module); the confirmation dialog to
+`ui/qt/confirmation_dialog.py` (`ask_confirmation` takes the workspace name
+and an `always_allow` callback; `MainWindow._ask_confirmation` stays as the
+seam tests patch); export/import to `ui/qt/main_window_transfer.py`. Import
+Setup now takes in the rewritten files through `ConfigStore.reload_changed`
+instead of swapping `Settings` attributes by hand, so the window keeps its
+own state (active user, geometry) and the usual redraws run. The window is
+at 3,392 lines.

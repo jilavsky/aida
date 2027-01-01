@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.skills_panel import SkillData, SkillsPanel
 
 
@@ -34,7 +35,7 @@ def test_ticking_a_skill_emits_the_checked_set(qapp):
 def test_tooltip_and_unsaved_marker(qapp):
     panel = SkillsPanel()
     panel.set_skills([SkillData("review", tooltip="Referee report")], [])
-    assert panel._checkboxes["review"].toolTip() == "Referee report"
+    assert panel._checkboxes["review"].toolTip() == plain_text_html("Referee report")
     panel.set_unsaved(True)
     assert panel._save_button.text() == "Save to Workspace *"
     panel.set_unsaved(False)

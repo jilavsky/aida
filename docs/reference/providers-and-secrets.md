@@ -1,12 +1,6 @@
 (providers-and-secrets)=
 # Providers and secrets
 
-> **Status: 1.1.4.** In daily use at APS beamlines 12-ID/9-ID. Config
-> formats and CLI commands are stable: from here, a breaking change to
-> either means a new major version, and every change is dated in
-> [`CHANGELOG.md`](https://github.com/jilavsky/aida/blob/main/CHANGELOG.md). See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for what
-> is still open.
-
 **Related:** [installation.md](../getting-started/installation.md) · [workspaces.md](../guides/workspaces.md) · [knowledge-bases.md](../guides/knowledge-bases.md) · [context-and-limits.md](context-and-limits.md)
 
 A **provider profile** tells AIDA how to reach one LLM endpoint: a name, a
@@ -216,6 +210,17 @@ Profiles and Embedding Profiles — and each supports **Add**, **Edit**,
 `providers.yaml`. "Test" performs the same live reachability check `aida
 doctor` does, for the one profile you are editing.
 
+**Rename…** (Provider Profiles tab) renames a profile and every place that
+names it: the workspaces and workflows that use it, the page conversion
+profile in Settings, and the profile AIDA starts with next time. A chat
+that is running on it keeps running under the new name. Afterwards AIDA
+lists what it updated; a file it could not write is named, as it still
+uses the old name. Conversations keep the name they were recorded with.
+Embedding profiles have no Rename: a knowledge base's index records the
+profile it was built with, and a new name there would rebuild it.
+**Remove…** lists the workspaces, workflows and settings that still use
+the profile before it asks.
+
 ```{figure} img/providers-and-secrets/providers-and-secrets-01-providers-dialog.png
 :alt: The Providers dialog. Two tabs, Provider Profiles and Embedding Profiles; on the left the list with claude-direct and local-ollama, under it the Add, Edit, Remove and Test buttons; on the right the Details box for claude-direct showing kind anthropic, model, secret_ref claude-direct and supports_vision True. Numbered circles mark the parts described in the legend.
 
@@ -225,7 +230,8 @@ The Providers dialog with two profiles.
 1. **Provider Profiles / Embedding Profiles** tabs: the `profiles:` and `embedding_profiles:`
    halves of `providers.yaml`.
 2. **Profile list**; the selected profile's fields are shown under **Details**.
-3. **Add… / Edit… / Remove…**.
+3. **Add… / Edit… / Remove…** (the Provider Profiles tab also has
+   **Rename…**; not in this picture).
 4. **Test**: the live reachability check.
 
 ```{figure} img/providers-and-secrets/providers-and-secrets-02-profile-form.png

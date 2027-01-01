@@ -160,3 +160,21 @@ def test_file_artifact_card_open_in_code_editor_emits_path(qapp, tmp_path: Path)
     card.open_in_code_editor_requested.connect(emitted.append)
     card._editor_button.click()
     assert emitted == [str(path)]
+
+
+def test_artifact_file_names_are_shown_as_written(qapp, tmp_path: Path):
+    """A file name is outside text: markup in it must not render."""
+    from aida.ui.qt._qt import QLabel, Qt
+
+    # Not created on disk: Windows does not allow < and > in file names,
+    # and neither widget needs the file to show its name.
+    name = "<b>result.png"
+    image = tmp_path / name
+    widgets = (
+        InlineImageWidget(path=str(image), artifact_id="a1", mime_type="image/png"),
+        FileArtifactCard(path=str(image), artifact_id="a2", mime_type="image/png"),
+    )
+    for widget in widgets:
+        labels = [label for label in widget.findChildren(QLabel) if label.text() == name]
+        assert labels, type(widget).__name__
+        assert all(label.textFormat() == Qt.TextFormat.PlainText for label in labels)

@@ -29,9 +29,10 @@ Both reach the user in the exact interface they're already looking at.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 
 class ConfirmationDenied(Exception):
@@ -87,10 +88,19 @@ class ConfirmationRequest:
     #: in, so a dialog can show the command and the folder apart.
     cwd: str | None = None
     #: Why it asks: ``"outside_folders"`` (the folder is not an allowed
-    #: one) or ``"not_allowed"`` (the command matches no allowed pattern).
-    #: A dialog offers to add an allowed pattern only for the second,
-    #: since a pattern never stops the first from asking.
+    #: one), ``"not_allowed"`` (the command matches no allowed pattern) or
+    #: ``"path_outside"`` (it is allowed, but names a path outside the
+    #: allowed folders). A dialog offers to add an allowed pattern only for
+    #: ``"not_allowed"``, since a pattern never stops the others asking.
     reason: str | None = None
+    #: For ``reason="path_outside"``: the paths outside the allowed folders.
+    outside_paths: tuple[str, ...] = ()
+    #: For an MCP ``"tool_call"``: the arguments the call would send, so a
+    #: dialog can show one row per argument instead of one line of Python
+    #: dict. ``detail`` still holds the one-line form, for the terminal and
+    #: for callers that do not read this. Left out of hashing and equality:
+    #: the values can be unhashable, and no caller compares requests.
+    arguments: Mapping[str, Any] | None = field(default=None, hash=False, compare=False)
 
 
 ConfirmCallback = Callable[[ConfirmationRequest], Awaitable[bool]]

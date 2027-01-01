@@ -23,6 +23,7 @@ from aida.ui.qt._qt import (
     Signal,
 )
 from aida.ui.qt.elided_label import ElidedLabel
+from aida.ui.qt.rich_text import plain_text_html
 
 
 class KnowledgePanel(QGroupBox):
@@ -91,12 +92,14 @@ class KnowledgePanel(QGroupBox):
             self._grid.addWidget(count_label, row, 1)
             update = QToolButton(self)
             update.setText("Update")
-            update.setToolTip(f"Index new and changed files in {name}, and drop deleted ones.")
+            update.setToolTip(
+                plain_text_html(f"Index new and changed files in {name}, and drop deleted ones.")
+            )
             update.clicked.connect(lambda _c=False, n=name: self.update_requested.emit(n))
             self._grid.addWidget(update, row, 2)
             rebuild = QToolButton(self)
             rebuild.setText("Rebuild")
-            rebuild.setToolTip(f"Re-index every file in {name} from scratch.")
+            rebuild.setToolTip(plain_text_html(f"Re-index every file in {name} from scratch."))
             rebuild.clicked.connect(lambda _c=False, n=name: self.rebuild_requested.emit(n))
             self._grid.addWidget(rebuild, row, 3)
             self._buttons += [update, rebuild]

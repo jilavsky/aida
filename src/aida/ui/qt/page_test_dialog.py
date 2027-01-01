@@ -11,6 +11,8 @@ only displays a ``PageTestResult``.
 
 from __future__ import annotations
 
+import html
+
 from aida.documents.ocr.common import IMAGE_PLACEHOLDER_RE
 from aida.documents.ocr.standalone import PageTestResult
 from aida.ui.qt._qt import (
@@ -30,6 +32,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.rich_text import set_markdown_without_html
 
 #: Width the page image is scaled to; it scrolls vertically.
 PAGE_IMAGE_WIDTH_PX = 560
@@ -104,13 +107,18 @@ class PageTestDialog(QDialog):
         self.resize(1150, 780)
         layout = QVBoxLayout(self)
 
+        # Every label below shows text from the document or the converting
+        # model, so each is plain text: a caption holding markup must read
+        # as written, not reshape the dialog.
         self._summary_label = QLabel(summary_text(result), self)
+        self._summary_label.setTextFormat(Qt.TextFormat.PlainText)
         self._summary_label.setWordWrap(True)
         self._summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._summary_label)
         notes = [n for n in result.conversion.notes if result.markdown]
         if notes:
             notes_label = QLabel("\n".join(notes), self)
+            notes_label.setTextFormat(Qt.TextFormat.PlainText)
             notes_label.setWordWrap(True)
             layout.addWidget(notes_label)
 
@@ -141,7 +149,7 @@ class PageTestDialog(QDialog):
             if figure.placeholder and not image.isNull():
                 images[figure.placeholder] = _scaled(image)
         self._preview = _PreviewBrowser(images, self._tabs)
-        self._preview.setMarkdown(preview_markdown(result.markdown))
+        set_markdown_without_html(self._preview, preview_markdown(result.markdown))
         self._tabs.addTab(self._preview, "Preview")
         self._tabs.addTab(self._figures_tab(result), f"Figures ({len(result.figures)})")
         splitter.addWidget(self._tabs)
@@ -161,16 +169,21 @@ class PageTestDialog(QDialog):
         content = QWidget()
         column = QVBoxLayout(content)
         self._figures_note = QLabel(figures_note(result), content)
+        self._figures_note.setTextFormat(Qt.TextFormat.PlainText)
         self._figures_note.setWordWrap(True)
         column.addWidget(self._figures_note)
         for figure in result.figures:
             entry = figure.entry
             paired = f", placeholder {figure.placeholder}" if figure.placeholder else ""
             header = QLabel(
-                f"<b>{entry.label}</b> — {entry.file} (caption confidence: "
-                f"{entry.confidence}{paired})",
+                f"<b>{html.escape(str(entry.label), quote=False)}</b> — "
+                + html.escape(
+                    f"{entry.file} (caption confidence: {entry.confidence}{paired})",
+                    quote=False,
+                ),
                 content,
             )
+            header.setTextFormat(Qt.TextFormat.RichText)
             column.addWidget(header)
             picture = QLabel(content)
             image = QImage.fromData(figure.image)
@@ -181,6 +194,7 @@ class PageTestDialog(QDialog):
             column.addWidget(picture)
             if entry.caption:
                 caption = QLabel(entry.caption, content)
+                caption.setTextFormat(Qt.TextFormat.PlainText)
                 caption.setWordWrap(True)
                 caption.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 column.addWidget(caption)

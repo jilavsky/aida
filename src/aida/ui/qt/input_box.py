@@ -81,7 +81,9 @@ class _AttachmentChip(QWidget):
         self.path = path
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 0, 4, 0)
-        layout.addWidget(QLabel(Path(path).name, self))
+        name_label = QLabel(Path(path).name, self)
+        name_label.setTextFormat(Qt.TextFormat.PlainText)  # a file name, shown as written
+        layout.addWidget(name_label)
         remove_button = QPushButton("×", self)
         remove_button.setFixedWidth(20)
         remove_button.clicked.connect(lambda: self.remove_requested.emit(self.path))
