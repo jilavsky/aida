@@ -32,6 +32,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
+from aida.ui.qt.rich_text import set_markdown_without_html
 
 #: Width the page image is scaled to; it scrolls vertically.
 PAGE_IMAGE_WIDTH_PX = 560
@@ -148,7 +149,7 @@ class PageTestDialog(QDialog):
             if figure.placeholder and not image.isNull():
                 images[figure.placeholder] = _scaled(image)
         self._preview = _PreviewBrowser(images, self._tabs)
-        self._preview.setMarkdown(preview_markdown(result.markdown))
+        set_markdown_without_html(self._preview, preview_markdown(result.markdown))
         self._tabs.addTab(self._preview, "Preview")
         self._tabs.addTab(self._figures_tab(result), f"Figures ({len(result.figures)})")
         splitter.addWidget(self._tabs)

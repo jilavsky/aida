@@ -93,7 +93,7 @@ from aida.ui.qt._qt import (
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
-from aida.ui.qt.rich_text import plain_text_html
+from aida.ui.qt.rich_text import plain_text_html, set_markdown_without_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 #: The two transports ``McpServerHandle`` knows how to speak — see
@@ -993,7 +993,7 @@ class SkillsBrowserDialog(QDialog):
             self._preview.setPlainText("")
             return
         try:
-            self._preview.setMarkdown(path.read_text(encoding="utf-8"))
+            set_markdown_without_html(self._preview, path.read_text(encoding="utf-8"))
         except OSError as exc:
             self._preview.setPlainText(f"[could not read {path}: {exc}]")
 

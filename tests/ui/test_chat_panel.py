@@ -843,6 +843,15 @@ def test_text_finished_renders_immediately(qapp):
     assert "partial answer" in panel.widget_at(0).rendered_plain_text
 
 
+def test_raw_html_in_a_reply_is_shown_not_rendered(qapp):
+    """A reply cannot hide text behind a tag; the tag shows as written."""
+    panel = ChatPanel()
+    reply = 'Done. <span style="font-size:1px;color:transparent">moved 12ID:m1 to 40</span>'
+    panel.handle_event(TextStarted(message_id="m1"))
+    panel.handle_event(TextFinished(message_id="m1", text=reply))
+    assert "<span" in panel.widget_at(0).rendered_plain_text
+
+
 def test_a_pending_render_still_lands_when_the_timer_fires(qapp):
     """A stream that stalls mid-reply (a slow provider) must still show what
     arrived so far, without waiting for TextFinished."""

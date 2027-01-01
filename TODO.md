@@ -59,11 +59,6 @@ from a development machine.
 - [ ] **Comment hygiene, file by file when next touched**: a comment
       states the current invariant; the history stays in git.
       `core/session.py` and `ui/qt/bridge.py` are done. (`PLAN.md` §1.5)
-- [ ] **Decide whether the transcript's Markdown should drop raw HTML**
-      (`MarkdownNoHTML` in `chat_panel.py`). It would stop a reply from
-      hiding or restyling text, and would also drop `<sup>`/`<sub>`.
-      The labels, tooltips and message boxes are done (R2 of the 1.1.4
-      review).
 - [ ] **Portability Tier 3, full backup and restore**: `aida.db`,
       `artifacts/` and `knowledge/` on top of the Tier 1 bundle, rewriting
       the absolute paths stored inside the database through the same

@@ -40,6 +40,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.artifact_widgets import FileArtifactCard, InlineImageWidget
 from aida.ui.qt.retrieval_widget import RetrievalRow
+from aida.ui.qt.rich_text import set_markdown_without_html
 from aida.ui.qt.tool_call_group import DEFAULT_TOOL_CALL_DISPLAY, ToolCallGroup
 from aida.ui.qt.tool_call_widget import ToolCallRow
 
@@ -317,7 +318,9 @@ class MessageBubble(QFrame):
 
     def _render_now(self) -> None:
         self._render_timer.stop()
-        self._view.setMarkdown(self._raw_text)
+        # Raw HTML in a reply shows as text: rendered, a tag could hide or
+        # restyle what the reply says.
+        set_markdown_without_html(self._view, self._raw_text)
         _unwrap_preformatted_blocks(self._view.document())
         self._update_open_in_editor_visibility()
 

@@ -28,6 +28,7 @@ decision revised), unrelated to what shipped when. Entries below link to
 ### Security
 
 - **Text from outside AIDA is shown as written, never as HTML,** in every message box that includes an error, a server or provider reply, a file name or a configured name, in tooltips (conversation titles, paths, skill descriptions, MCP start failures, portability import problems, provider notes), and in the chat header, attachment and artifact names, and the Test on a Page dialog. Qt renders such text as HTML when it contains a tag, so a crafted caption, file name or error message could hide or restyle what a dialog says. 1.1.4 fixed this for confirmations; a new test keeps every message box that interpolates text on the safe path.
+- **Raw HTML in chat replies is shown as text, not rendered.** Markdown still renders (headings, lists, tables, code, images), but an HTML tag in a reply, in the Test on a Page preview or in a skill preview now shows as the tag itself, so a reply cannot hide or restyle part of what it says. One visible change: `<sup>`/`<sub>` appear as tags rather than as superscript and subscript.
 
 ## [1.1.4] - 2026-12-23
 
