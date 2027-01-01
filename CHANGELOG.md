@@ -27,6 +27,7 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ### Changed
 
+- **Stop ends a running script or command at once.** Pressing Stop (or `Esc`, or Ctrl-C in `aida chat` on macOS and Linux) while the agent runs `run_python_script` or `run_command` now kills the process and everything it started, records the call as stopped by you and ends the turn, instead of waiting until the script finished or hit its timeout. Other tool calls, MCP calls in particular, are still waited for, since cutting one off does not stop the server's work. See [Stopping a turn](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/getting-started/gui-overview.html#stopping-a-turn).
 - **A knowledge base whose settings changed is rebuilt beside the old index.** When the embedding profile, model, chunk size or overlap changed, Update or Rebuild now builds a complete new index next to the old one and replaces it in one step at the end. A cancelled build, an embedding endpoint that stops answering, or a missing source folder leaves the old index unchanged and searchable, where before the index was emptied first and a failure left it half-built. Open chats keep searching the old index during the build and use the new one afterwards; this also works on Windows, where the index file is open. See [Building the index](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/knowledge-bases.html#knowledge-bases-build).
 
 ### Security

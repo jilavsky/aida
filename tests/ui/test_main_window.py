@@ -4991,6 +4991,31 @@ def test_stop_names_the_tool_call_it_is_waiting_on(
         window.close()
 
 
+def test_stop_says_it_is_ending_a_running_script(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """A script or command is ended at once, so the label does not say it
+    is waiting for it."""
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        monkeypatch.setattr(window.bridge, "cancel", lambda: None)
+        window._on_turn_started()
+        window._on_event_received(
+            ToolCallStarted(call_id="c1", tool_name="run_python_script", arguments={})
+        )
+
+        window.input_box.cancel_requested.emit()
+
+        status = window.input_box.busy_status_text()
+        assert "ending run_python_script" in status
+        assert "waiting for" not in status
+    finally:
+        window.close()
+
+
 def test_stop_after_the_tool_finished_does_not_name_a_stale_tool(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
 ):

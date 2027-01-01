@@ -51,6 +51,7 @@ from aida.config.settings import (
     update_workspace_config,
 )
 from aida.config.users import resolve_active_user, resolve_workspace_for_user
+from aida.core.agent import INTERRUPTIBLE_TOOLS
 from aida.core.confirmation import REMEMBERABLE_ACTIONS, ConfirmAnswer
 from aida.core.context import SkillInfo, list_skills
 from aida.core.cost import estimate_cost_usd
@@ -1387,10 +1388,8 @@ class MainWindow(QMainWindow):
                 int((event.delay_seconds + 10) * 1000),
             )
         elif isinstance(event, ToolCallStarted):
-            # Which tool is in flight, for the "Stopping… waiting for X"
-            # label — cancellation is honored between provider events and
-            # between tool calls, but never *during* one, so a running
-            # tool is the only thing that can hold a stop up for long.
+            # Which tool is in flight, for the "Stopping…" label: a script
+            # or command is ended at once, any other tool is waited for.
             self._running_tool_name = event.tool_name
         elif isinstance(event, ToolCallFinished):
             self._running_tool_name = None
@@ -1399,18 +1398,21 @@ class MainWindow(QMainWindow):
     def _on_cancel_requested(self) -> None:
         """Stop, from the button or from Esc.
 
-        ``ChatBridge.cancel`` only sets a cooperative flag, so the turn
-        ends at the next checkpoint rather than the instant this runs —
-        which is why the acknowledgement matters: without it, pressing
+        The turn ends at the next checkpoint rather than the instant this
+        runs, which is why the acknowledgement matters: without it, pressing
         Stop produced no visible change at all and looked broken (user
-        report, 2026-10). ``AgentLoop`` now also checks that flag between
-        provider events, so a model mid-answer stops within a token; an
-        in-flight tool call is the remaining wait, and that is exactly
-        what the label names.
+        report, 2026-10). A model mid-answer stops within a token, and a
+        running script or command is ended at once
+        (``AgentLoop.cancel``); another tool call in flight (an MCP call,
+        a file write) is the remaining wait, and the label names it.
         """
         self.bridge.cancel()
         tool = self._running_tool_name
-        self.input_box.set_stopping(f"waiting for {tool}" if tool else "")
+        if tool in INTERRUPTIBLE_TOOLS:
+            detail = f"ending {tool}"
+        else:
+            detail = f"waiting for {tool}" if tool else ""
+        self.input_box.set_stopping(detail)
         self.stop_action.setEnabled(False)
 
     def _on_turn_started(self) -> None:

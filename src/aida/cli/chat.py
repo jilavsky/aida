@@ -198,7 +198,10 @@ def _cancel_turn_on_sigint(session: ChatSession) -> Iterator[None]:
     loop = asyncio.get_running_loop()
 
     def _request_cancel() -> None:
-        print("\n[cancelling — finishing the step in flight...]", flush=True)
+        print(
+            "\n[cancelling — ending a running script, or finishing the step in flight...]",
+            flush=True,
+        )
         session.cancel()
 
     try:

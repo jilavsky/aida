@@ -226,14 +226,19 @@ not a kill switch — it takes effect at the next safe point, which is one of:
   recorded as cancelled;
 - **before the next round trip** — no further step is started.
 
-The one thing it cannot interrupt is a **tool call already in flight**. That
-call runs to completion (bounded by the server's own `timeout_seconds` — see
-[mcp-servers.md](../reference/mcp-servers.md)) and the stop lands the moment it returns;
-killing it mid-call would leave an MCP server with an orphaned request and a
-half-written file with no way to tell which. While that is what you are
-waiting on, the label says so by name — *"Stopping… 12s — waiting for
-pyirena_fit_unified"* — and the Stop button greys out, because pressing it
-again genuinely does nothing.
+A **script or command the agent is running** (`run_python_script`,
+`run_command`) is ended at once: the process and everything it started are
+killed, the call is recorded as stopped by you, and the label says
+*"ending run_python_script"*. Its output so far is not kept.
+
+Any **other tool call already in flight** is not interrupted. That call
+runs to completion (bounded by the server's own `timeout_seconds` — see
+[mcp-servers.md](../reference/mcp-servers.md)) and the stop lands the moment it returns:
+cutting off an MCP call does not stop the work the server has started (an
+instrument may already be moving), and a file write would be left
+half-done. While that is what you are waiting on, the label says so by
+name — *"Stopping… 12s — waiting for pyirena_fit_unified"* — and the Stop
+button greys out, because pressing it again genuinely does nothing.
 
 A cancelled turn leaves a valid conversation: whatever the model had already
 said is kept, every tool call it announced is answered, and you can send the

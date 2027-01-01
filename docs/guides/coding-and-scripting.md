@@ -93,6 +93,11 @@ was killed` with `is_error=True`; stdout/stderr aren't included in that
 result — the process is killed mid-`communicate()`, so whatever it had
 already written isn't reliably recoverable at that point.
 
+**Stop** (or `Esc`) in the GUI, or Ctrl-C in `aida chat` on macOS and Linux, ends a running
+script or command the same way, without waiting for the timeout: the
+process and anything it started are killed and the call is recorded as
+stopped by you.
+
 The model can also ask for a longer timeout on an individual call, via each
 tool's `timeout` argument (for one long-running reduction script, say) —
 but that request is **capped at the workspace's `script_timeout_seconds`**,

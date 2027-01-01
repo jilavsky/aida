@@ -93,11 +93,11 @@ In order of value. The review itself, with R1–R14 closed, is
       windows update themselves. Combine it with the split of
       `config/settings.py` in §2. Notes, quick tasks and skills typed in
       two windows on one workspace are still last-save-wins until then.
-- [ ] **L3 — Stop should stop a running script.** Stop waits for the
-      current tool to return, which can take as long as the script timeout.
-      A cancelled run now ends its process tree (R3), so this needs the
-      turn cancelled on Stop. MCP calls need a separate decision, since
-      cancelling one does not mean the server stopped.
+- [ ] **Stop for MCP calls.** Stop now ends a running script or command
+      (L3) but still waits for an MCP call, since cancelling one does not
+      stop the server's work. Decide per server or per tool whether a call
+      may be abandoned (a read-only query) or must be waited for (an
+      instrument write).
 - [ ] **L5 — Safer allowed commands.** Ship a short set of known read-only
       patterns to choose from, and treat a path argument outside the
       allowed folders as a reason to ask. Closes the `cat *` gap.
