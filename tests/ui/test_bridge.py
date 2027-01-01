@@ -702,3 +702,41 @@ def test_a_build_cancelled_before_it_starts_reports_and_frees_its_place(
     assert pump_until(qapp, lambda: cancelled == [("notes", 0, 0)], timeout=3)
     assert state["started"] == 0
     assert ChatBridge.knowledge_build_running("notes") is False
+
+
+# --- calls Stop left running ----------------------------------------------------
+
+
+def test_the_session_reports_calls_left_running_through_the_bridge(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.core.tools import ToolResult
+
+    monkeypatch.setattr(
+        "aida.core.session.build_provider",
+        lambda profile: MockProvider([MockTurn(text="hi")]),
+    )
+    bridge = ChatBridge(loop_thread)
+    ready: list[bool] = []
+    bridge.session_ready.connect(lambda: ready.append(True))
+    bridge.start(_settings_with_profile(), profile_name="mock-profile")
+    assert pump_until(qapp, lambda: ready)
+    assert bridge.session.loop.on_detached == bridge._on_tool_detached
+
+    started: list[str] = []
+    finished: list[tuple] = []
+    bridge.detached_call_started.connect(started.append)
+    bridge.detached_call_finished.connect(lambda *args: finished.append(args))
+
+    async def detach_one() -> None:
+        future = asyncio.get_running_loop().create_future()
+        bridge._on_tool_detached("papers__search", "c1", future)
+        future.set_result(ToolResult(content="12 papers\nmore lines"))
+        await asyncio.sleep(0)
+
+    asyncio.run_coroutine_threadsafe(detach_one(), loop_thread.loop).result(5)
+    assert pump_until(qapp, lambda: finished)
+    assert started == ["papers__search"]
+    assert finished == [("papers__search", True, "12 papers")]
+    assert bridge._detached_tasks == set()
+    bridge.shutdown()

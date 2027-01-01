@@ -48,7 +48,7 @@ from aida.config.settings import (
 )
 from aida.config.store import ConfigStore
 from aida.config.users import resolve_active_user, resolve_workspace_for_user
-from aida.core.agent import INTERRUPTIBLE_TOOLS
+from aida.core.agent import stop_policy_of
 from aida.core.confirmation import ConfirmAnswer
 from aida.core.context import SkillInfo, list_skills
 from aida.core.cost import estimate_cost_usd
@@ -60,6 +60,8 @@ from aida.core.events import (
     ToolCallStarted,
 )
 from aida.core.proc_lock import ConfigLockTimeoutError
+from aida.core.tools import STOP_DETACH, STOP_END
+from aida.mcp.manager import tool_name_prefix
 from aida.persistence.store import TITLE_MANUAL, ArtifactRecord, ConversationStore
 from aida.ui.attachments import (
     SCANNED_ATTACHMENT_MARKER,
@@ -287,6 +289,9 @@ class MainWindow(QMainWindow):
         #: MCP servers with a start or restart in flight, from the click (or
         #: ``mcp_server_starting``) until ``mcp_server_start_finished``.
         self._mcp_starting: set[str] = set()
+        #: Tool calls Stop left running in the background, by tool name
+        #: (``_on_detached_call_started``); their servers show as busy.
+        self._detached_calls: dict[str, int] = {}
         #: MCP servers a starting session is still waiting for, and since
         #: when; the status bar counts the seconds (_show_startup_wait).
         self._mcp_startup_waiting: list[str] = []
@@ -904,6 +909,10 @@ class MainWindow(QMainWindow):
         # the receiver correct by construction.
         self.bridge.session_ready.connect(self._on_session_ready)
         self.bridge.startup_mcp_waiting.connect(self._on_startup_mcp_waiting)
+        self.bridge.detached_call_started.connect(self._on_detached_call_started)
+        self.bridge.detached_call_finished.connect(self._on_detached_call_finished)
+        # Calls a previous bridge left running were cancelled with it.
+        self._detached_calls: dict[str, int] = {}
         self.bridge.kb_ingest_finished.connect(self._on_kb_ingest_finished)
         self.bridge.kb_ingest_failed.connect(self._on_kb_ingest_failed)
         self.bridge.kb_ingest_progress.connect(self._on_kb_ingest_progress)
@@ -996,6 +1005,35 @@ class MainWindow(QMainWindow):
             self._running_tool_name = None
         self.chat_panel.handle_event(event)
 
+    def _on_detached_call_started(self, tool_name: str) -> None:
+        """Stop left an MCP call running; its server shows as busy until it
+        ends, so the next command is not sent to an instrument unaware."""
+        self._detached_calls[tool_name] = self._detached_calls.get(tool_name, 0) + 1
+        self.statusBar().showMessage(
+            f"Left {tool_name} running in the background after Stop; how it ends will show here.",
+            10000,
+        )
+        self._refresh_mcp_panel()
+
+    def _on_detached_call_finished(self, tool_name: str, ok: bool, outcome: str) -> None:
+        count = self._detached_calls.get(tool_name, 0) - 1
+        if count > 0:
+            self._detached_calls[tool_name] = count
+        else:
+            self._detached_calls.pop(tool_name, None)
+        verb = "finished" if ok else "failed"
+        detail = f": {outcome}" if outcome else ""
+        self.statusBar().showMessage(f"{tool_name} {verb} after Stop{detail}", 15000)
+        self._refresh_mcp_panel()
+
+    def _servers_with_detached_calls(self, server_names: list[str]) -> list[str]:
+        """The servers one of whose calls Stop left running."""
+        return [
+            name
+            for name in server_names
+            if any(tool.startswith(tool_name_prefix(name)) for tool in self._detached_calls)
+        ]
+
     def _on_cancel_requested(self) -> None:
         """Stop, from the button or from Esc.
 
@@ -1004,15 +1042,22 @@ class MainWindow(QMainWindow):
         Stop produced no visible change at all and looked broken (user
         report, 2026-10). A model mid-answer stops within a token, and a
         running script or command is ended at once
-        (``AgentLoop.cancel``); another tool call in flight (an MCP call,
-        a file write) is the remaining wait, and the label names it.
+        (``AgentLoop.cancel``); most MCP calls are left running in the
+        background and reported when they finish; an instrument action or a
+        file write is the remaining wait, and the label names it.
         """
         self.bridge.cancel()
         tool = self._running_tool_name
-        if tool in INTERRUPTIBLE_TOOLS:
+        session = self.bridge.session
+        policy = stop_policy_of(tool, session.tools.get(tool) if session and tool else None)
+        if not tool:
+            detail = ""
+        elif policy == STOP_END:
             detail = f"ending {tool}"
+        elif policy == STOP_DETACH:
+            detail = f"leaving {tool} running in the background"
         else:
-            detail = f"waiting for {tool}" if tool else ""
+            detail = f"waiting for {tool}"
         self.input_box.set_stopping(detail)
         self.stop_action.setEnabled(False)
 
@@ -2070,6 +2115,7 @@ class MainWindow(QMainWindow):
             group_name=group_name,
             starting=sorted(self._mcp_starting | set(self._mcp_startup_waiting)),
             failed=failed,
+            busy=self._servers_with_detached_calls(all_server_names),
         )
         self._refresh_section_summaries()
 

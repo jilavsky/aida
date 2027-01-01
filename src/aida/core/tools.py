@@ -73,10 +73,28 @@ def wrap_tool_errors(*expected: type[BaseException]) -> Callable[[ToolFunc], Too
 
 @dataclass
 class NativeTool:
-    """A tool schema (offered to the model) paired with its implementation."""
+    """A tool schema (offered to the model) paired with its implementation.
+
+    ``stop_policy`` is what Stop does while a call to it is running
+    (``aida.core.agent``): ``STOP_WAIT`` waits for it to finish,
+    ``STOP_END`` cancels it (a script or command: its process tree ends),
+    ``STOP_DETACH`` ends the turn and leaves the call running in the
+    background, reporting its outcome when it arrives. ``None`` lets the
+    agent loop decide from the tool's name.
+    """
 
     schema: ToolSchema
     func: ToolFunc
+    stop_policy: str | None = None
+
+
+#: Stop waits for the call to finish (an action whose outcome matters).
+STOP_WAIT = "wait"
+#: Stop cancels the call (a local process, ended with everything it started).
+STOP_END = "end"
+#: Stop ends the turn and leaves the call running, reporting it when done.
+STOP_DETACH = "detach"
+STOP_POLICIES = (STOP_WAIT, STOP_END, STOP_DETACH)
 
 
 async def _get_current_time(_arguments: dict[str, Any]) -> ToolResult:

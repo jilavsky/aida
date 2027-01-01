@@ -1208,6 +1208,7 @@ _KNOWN_SERVER_KEYS = {
     "disabled_tools",
     "confirm_tools",
     "timeout_seconds",
+    "wait_on_stop",
 }
 
 #: The two transports ``McpServerHandle`` knows how to speak. "stdio" is the
@@ -1299,6 +1300,12 @@ class McpServerConfig:
     #: ``script_timeout_seconds`` already gives ``run_python_script``/
     #: ``run_command``, just missing for MCP until now.
     timeout_seconds: float | None = None
+    #: Whether Stop waits for this server's calls to finish (an instrument,
+    #: where a call is an action), instead of leaving them running in the
+    #: background while the turn ends (``aida.core.agent``). Tools in
+    #: ``confirm_tools`` are always waited for. False for every server saved
+    #: before this existed.
+    wait_on_stop: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -1320,6 +1327,9 @@ class McpServerConfig:
             timeout_seconds=_coerce_optional_positive_number(
                 source, "timeout_seconds", data.get("timeout_seconds")
             ),
+            wait_on_stop=_coerce_bool(
+                source, "wait_on_stop", data.get("wait_on_stop"), default=False
+            ),
             extra=extra,
         )
 
@@ -1337,6 +1347,7 @@ class McpServerConfig:
             "disabled_tools": self.disabled_tools,
             "confirm_tools": self.confirm_tools,
             "timeout_seconds": self.timeout_seconds,
+            "wait_on_stop": self.wait_on_stop,
         }
 
 

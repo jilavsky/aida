@@ -66,6 +66,7 @@ def test_include_staff_adds_the_write_capable_server():
     assert staff.args == ["--policy", "usaxs-staff"]
     assert staff.groups == ["instrument-staff"]
     assert staff.confirm_tools == ["epics_pv_put"]
+    assert staff.wait_on_stop is True  # writes move hardware: Stop waits
 
 
 def test_env_vars_applied_to_both_configs():

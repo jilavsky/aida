@@ -168,6 +168,9 @@ def matilda_server_config(
         groups=list(groups),
         skills=list(skills),
         confirm_tools=list(confirm_tools),
+        # Re-reductions write data and instrument checks talk to EPICS:
+        # Stop waits for a call to finish instead of leaving it running.
+        wait_on_stop=True,
     )
 
 

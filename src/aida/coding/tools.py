@@ -22,7 +22,7 @@ from aida.artifacts.base import new_artifact_id
 from aida.coding.runner import RunResult, _BoundedCapture, run_subprocess
 from aida.coding.runner import run_python_script as _run_python_script
 from aida.config.settings import WorkspaceConfig
-from aida.core.tools import NativeTool, ToolResult, wrap_tool_errors
+from aida.core.tools import STOP_END, NativeTool, ToolResult, wrap_tool_errors
 from aida.providers.base import ToolSchema
 from aida.workspace.command_allowlist import shell_syntax_problem, split_command
 from aida.workspace.safety import ConfirmationDenied, SafetyGuard
@@ -258,6 +258,7 @@ def default_coding_tools(
                 },
             ),
             func=run_python_script,
+            stop_policy=STOP_END,
         ),
         NativeTool(
             schema=ToolSchema(
@@ -292,6 +293,7 @@ def default_coding_tools(
                 },
             ),
             func=run_command,
+            stop_policy=STOP_END,
         ),
     ]
     return {t.schema.name: t for t in tools}

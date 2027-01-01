@@ -237,6 +237,15 @@ concrete asks for it.
 
 ### 2.2 Transport and integration
 
+- **A stop tool per server** (2027-01-01, not built). Stop leaves most MCP
+  calls running and waits for instrument actions (`wait_on_stop`,
+  `confirm_tools`); neither halts hardware, since the MCP client does not
+  tell the server it stopped waiting and a server may ignore that anyway.
+  A server could name a tool (a motor or scan stop) that AIDA calls when
+  Stop is pressed during that server's call. It needs the server to offer
+  one, and is only worth doing once an instrument server does; until then
+  the instrument's own controls are the emergency stop, as the docs say.
+
 - **MCP tool-count scaling** (pyIrena-mcp's ~110 tools). A real session on
   `usaxscontrol` hit the ANL Argo gateway's 128-tool cap with a combined
   count of 137 — `array_above_max_length`, a proxy-side limit invisible

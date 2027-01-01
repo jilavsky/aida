@@ -674,6 +674,12 @@ class McpQuickPanel(QGroupBox):
         self._starting_label.setEnabled(False)  # greyed: a status, not a control
         self._starting_label.setVisible(False)
         self._layout.addWidget(self._starting_label)
+        #: Servers one of whose calls Stop left running (``busy``).
+        self._busy_label = QLabel("", self)
+        self._busy_label.setWordWrap(True)
+        self._busy_label.setEnabled(False)  # greyed: a status, not a control
+        self._busy_label.setVisible(False)
+        self._layout.addWidget(self._busy_label)
         # A start can take up to the server's startup timeout (30 s by
         # default). Without a visible state the box looks refused, so a
         # starting server shows "starting… N s", ticking once a second.
@@ -696,6 +702,7 @@ class McpQuickPanel(QGroupBox):
         group_name: str | None,
         starting: list[str] | None = None,
         failed: dict[str, str] | None = None,
+        busy: list[str] | None = None,
     ) -> None:
         """``enabled`` is which servers are *actually running right now*
         (``aida.mcp.manager.McpManager.running_server_names``), not merely
@@ -711,7 +718,8 @@ class McpQuickPanel(QGroupBox):
         ``starting`` servers are shown ticked, disabled and labelled with
         the seconds spent starting (on a line below the grid); ``failed``
         maps a server to its last start error, shown in red with the error
-        as the tooltip."""
+        as the tooltip. ``busy`` servers are still finishing a call that Stop
+        left running, named on a line below the grid and in their tooltip."""
         self._group_label.setText(f"Group: {group_name or '(none)'}")
         while self._grid.count():
             item = self._grid.takeAt(0)
@@ -722,6 +730,11 @@ class McpQuickPanel(QGroupBox):
 
         enabled_set = set(enabled)
         starting_set = set(starting or []) - enabled_set
+        busy_set = set(busy or [])
+        self._busy_label.setText(
+            "Finishing after Stop: " + ", ".join(sorted(busy_set)) if busy_set else ""
+        )
+        self._busy_label.setVisible(bool(busy_set))
         failed = failed or {}
         self._running = enabled_set
         self._failed = {name: error for name, error in failed.items() if name not in enabled_set}
@@ -750,6 +763,13 @@ class McpQuickPanel(QGroupBox):
                 checkbox.setStyleSheet(f"color: {failed_server_color(self)};")
                 checkbox.setToolTip(
                     plain_text_html(f"Last start failed — tick to try again.\n\n{failed[name]}")
+                )
+            if name in busy_set:
+                checkbox.setToolTip(
+                    plain_text_html(
+                        f"{name} is still finishing a call that Stop left running; "
+                        "its outcome shows in the status bar when it ends."
+                    )
                 )
             if not checkbox.toolTip():
                 checkbox.setToolTip(plain_text_html(name))

@@ -179,6 +179,9 @@ def epics_mcp_server_configs(
             env=dict(env),
             groups=["instrument-staff"],
             confirm_tools=list(STAFF_CONFIRM_TOOLS),
+            # Writes move hardware: Stop waits for a call to finish rather
+            # than leaving the beamline in a state nobody saw.
+            wait_on_stop=True,
         )
     return configs
 

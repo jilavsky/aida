@@ -1403,3 +1403,44 @@ def test_renaming_a_group_rewrites_the_workspaces_using_it(qapp, aida_home: Path
     assert load_workspaces_config(aida_home).workspaces["saxs"].mcp_group == "saxs-tools"
     assert dialog.workspaces_changed
     assert "workspace saxs (MCP group)" in told[0]
+
+
+# --- Wait on Stop ----------------------------------------------------------------
+
+
+def test_the_server_form_sets_wait_on_stop(qapp, aida_home: Path):
+    form = ServerFormDialog(mcp_config=McpConfig(), skills_dir=aida_home / "skills")
+    assert form._wait_on_stop_check.isChecked() is False
+    form._name_edit.setText("epics")
+    form._command_edit.setText("/x")
+    form._wait_on_stop_check.setChecked(True)
+    assert form.result_config().wait_on_stop is True
+
+    server = McpServerConfig(name="epics", command="/x", wait_on_stop=True)
+    edited = ServerFormDialog(
+        mcp_config=McpConfig(servers={"epics": server}),
+        server=server,
+        skills_dir=aida_home / "skills",
+    )
+    assert edited._wait_on_stop_check.isChecked() is True
+
+
+def test_saving_tool_permissions_keeps_the_other_server_settings(
+    qapp, aida_home: Path, monkeypatch
+):
+    """Saving the Tools tab used to rebuild the server from a field list
+    that left out the timeout; it now changes only the two tool lists."""
+    settings = load_settings()
+    settings.mcp = McpConfig(
+        servers={
+            "epics": McpServerConfig(
+                name="epics", command="/x", timeout_seconds=120, wait_on_stop=True
+            )
+        }
+    )
+    save_settings(settings)
+    dialog = McpManagementDialog(settings, None, aida_home / "skills")
+    dialog.select_server("epics")
+    dialog._on_save_tool_permissions()
+    saved = load_mcp_config(aida_home).servers["epics"]
+    assert saved.timeout_seconds == 120 and saved.wait_on_stop is True

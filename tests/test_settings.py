@@ -1416,3 +1416,26 @@ def test_delete_workspace_config_keeps_the_other_saved_workspaces(aida_home: Pat
     assert set(load_workspaces_config().workspaces) == {"w2"}
     delete_workspace_config("missing")  # no error
     assert set(load_workspaces_config().workspaces) == {"w2"}
+
+
+# --- per-server wait_on_stop ------------------------------------------------------
+
+
+def test_mcp_server_wait_on_stop_defaults_to_false_and_round_trips():
+    from aida.config.settings import McpServerConfig
+
+    assert McpServerConfig.from_dict("x", {"command": "c"}).wait_on_stop is False
+    server = McpServerConfig.from_dict("x", {"command": "c", "wait_on_stop": True})
+    assert server.wait_on_stop is True
+    assert server.to_dict()["wait_on_stop"] is True
+    assert "wait_on_stop" not in server.extra
+    assert McpServerConfig.from_dict("x", server.to_dict()) == server
+
+
+def test_a_bad_wait_on_stop_value_falls_back_to_false(caplog):
+    from aida.config.settings import McpServerConfig
+
+    assert (
+        McpServerConfig.from_dict("x", {"command": "c", "wait_on_stop": "maybe"}).wait_on_stop
+        is False
+    )

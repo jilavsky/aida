@@ -46,7 +46,14 @@ from aida.core.loop_detection import (
     LoopSign,
     ProgressMonitor,
 )
-from aida.core.tools import NativeTool, ToolResult
+from aida.core.tools import (
+    STOP_DETACH,
+    STOP_END,
+    STOP_POLICIES,
+    STOP_WAIT,
+    NativeTool,
+    ToolResult,
+)
 from aida.providers.base import (
     UNPARSED_ARGUMENTS_KEY,
     CompletionSettings,
@@ -78,6 +85,26 @@ INTERRUPTIBLE_TOOLS = frozenset({"run_python_script", "run_command"})
 STOPPED_TOOL_RESULT = (
     "(stopped by the user — the process was ended before it finished, and its output was not kept)"
 )
+
+#: The result recorded for a call Stop left running in the background
+#: (``STOP_DETACH``): the server goes on with it, so the model must not
+#: assume it did not happen.
+DETACHED_TOOL_RESULT = (
+    "(stopped by the user — AIDA stopped waiting, but the server may still be carrying out "
+    "this call, and its result was not received. Check before relying on it or repeating it.)"
+)
+
+
+def stop_policy_of(
+    tool_name: str, tool: NativeTool | None, interruptible: Iterable[str] = INTERRUPTIBLE_TOOLS
+) -> str:
+    """What Stop does to a running call of ``tool``: the tool's own
+    ``stop_policy`` when it has one, else ``STOP_END`` for the tools in
+    ``interruptible`` and ``STOP_WAIT`` for every other."""
+    if tool is not None and tool.stop_policy in STOP_POLICIES:
+        return tool.stop_policy
+    return STOP_END if tool_name in frozenset(interruptible) else STOP_WAIT
+
 
 #: Sent when a reply was cut off at the output token limit before it made a
 #: usable tool call. Once per turn (``MAX_LENGTH_RECOVERIES``).
@@ -331,9 +358,14 @@ class AgentLoop:
         self._cancelled = False
         #: Tools ``cancel()`` ends mid-run (see ``INTERRUPTIBLE_TOOLS``).
         self.interruptible_tools = frozenset(interruptible_tools)
-        #: ``(event loop, task)`` of the interruptible tool call running now,
-        #: so ``cancel()``, called from another thread, can end it.
-        self._interruptible_call: tuple[asyncio.AbstractEventLoop, asyncio.Future] | None = None
+        #: ``(event loop, stop event)`` of the tool call Stop can end or
+        #: detach, while it runs, so ``cancel()`` (from another thread) can
+        #: wake the turn waiting on it.
+        self._stoppable_call: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+        #: Called with ``(tool name, call id, task)`` when Stop leaves a call
+        #: running (``STOP_DETACH``); the task completes later with the
+        #: call's result. Without a hook the outcome is only logged.
+        self.on_detached: Callable[[str, str, asyncio.Future], None] | None = None
         # Text the user typed while a turn was already running, waiting to
         # be handed to the model at the next round trip — see
         # queue_user_message. A deque because the only operations are
@@ -351,20 +383,20 @@ class AgentLoop:
         streamed to the end), before the next provider call, or before the
         next tool execution.
 
-        A running tool in ``interruptible_tools`` (a script or command) is
-        ended at once: its task is cancelled on the loop's thread, which
-        ends the process tree, and the call is answered with
-        ``STOPPED_TOOL_RESULT``. Any other tool call already in flight runs
-        to completion (bounded by its own timeout): cutting off an MCP call
-        would leave the server's work going with no way to tell how far it
-        got, and a file write half-done.
+        A tool call already in flight gets its ``stop_policy_of``:
+        ``STOP_END`` (a script or command) is cancelled at once, which ends
+        its process tree, and answered with ``STOPPED_TOOL_RESULT``;
+        ``STOP_DETACH`` (most MCP calls) is left running and answered with
+        ``DETACHED_TOOL_RESULT``, its outcome going to ``on_detached``;
+        ``STOP_WAIT`` (an instrument action, a file write) runs to
+        completion, bounded by its own timeout.
         """
         self._cancelled = True
-        running = self._interruptible_call
+        running = self._stoppable_call
         if running is not None:
-            loop, task = running
+            loop, stop = running
             with contextlib.suppress(RuntimeError):  # the loop has already closed
-                loop.call_soon_threadsafe(task.cancel)
+                loop.call_soon_threadsafe(stop.set)
 
     def clear_cancel(self) -> None:
         """Drop a pending cancellation request. ``ChatSession`` calls this
@@ -767,10 +799,13 @@ class AgentLoop:
                                 len(notes),
                                 "; ".join(notes),
                             )
-                        if tc.name in self.interruptible_tools:
-                            result = await self._run_interruptible(tc.name, tool, arguments)
-                        else:
+                        policy = stop_policy_of(tc.name, tool, self.interruptible_tools)
+                        if policy == STOP_WAIT:
                             result = await tool.func(arguments)
+                        else:
+                            result = await self._run_stoppable(
+                                tc.name, tc.id, tool, arguments, policy
+                            )
                         result_content = result.content
                         is_error = result.is_error
                         result_artifacts = result.artifacts
@@ -857,27 +892,63 @@ class AgentLoop:
                 yield self._nudge(messages, "loop", loop_sign.message)
             # loop continues: provider gets called again with tool results appended
 
-    async def _run_interruptible(self, name: str, tool: NativeTool, arguments: dict) -> ToolResult:
-        """Run ``tool`` as a task ``cancel()`` can end. Ended that way, the
-        call's result is ``STOPPED_TOOL_RESULT``; the turn then stops at the
-        next checkpoint like any other cancelled turn. A cancellation of the
-        turn itself (quitting) is re-raised, not turned into a result."""
+    async def _run_stoppable(
+        self, name: str, call_id: str, tool: NativeTool, arguments: dict, policy: str
+    ) -> ToolResult:
+        """Run ``tool`` so that Stop (``cancel()``) can act on it while it
+        runs: ``STOP_END`` cancels it, ``STOP_DETACH`` leaves it running
+        and hands it to ``on_detached``. Either way the turn then stops at
+        the next checkpoint like any other cancelled turn. A cancellation of
+        the turn itself (quitting) cancels the call too and is re-raised.
+        A call that finishes before Stop takes effect keeps its result."""
         task = asyncio.ensure_future(tool.func(arguments))
-        self._interruptible_call = (asyncio.get_running_loop(), task)
+        stop = asyncio.Event()
+        self._stoppable_call = (asyncio.get_running_loop(), stop)
         if self._cancelled:
             # Stop arrived between the check before this call and the line
-            # above, when there was no task yet for cancel() to end.
-            task.cancel()
+            # above, when there was nothing yet for cancel() to wake.
+            stop.set()
+        waiter = asyncio.ensure_future(stop.wait())
         try:
-            return await task
-        except asyncio.CancelledError:
-            current = asyncio.current_task()
-            if current is not None and current.cancelling():
+            try:
+                await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            except asyncio.CancelledError:
+                task.cancel()
                 raise
+            if task.done():
+                return task.result()  # a tool's exception is reported by the caller
+            if policy == STOP_DETACH:
+                logger.info("tool %s left running in the background after Stop", name)
+                self._hand_over_detached(name, call_id, task)
+                return ToolResult(content=DETACHED_TOOL_RESULT, is_error=True)
+            task.cancel()
+            await asyncio.wait({task})
+            if not task.cancelled():
+                return task.result()
             logger.info("tool %s stopped by the user", name)
             return ToolResult(content=STOPPED_TOOL_RESULT, is_error=True)
         finally:
-            self._interruptible_call = None
+            waiter.cancel()
+            self._stoppable_call = None
+
+    def _hand_over_detached(self, name: str, call_id: str, task: asyncio.Future) -> None:
+        """Give a call left running to ``on_detached``; without a hook, log
+        its outcome when it arrives (and so retrieve any exception)."""
+
+        def log_outcome(done: asyncio.Future) -> None:
+            if done.cancelled():
+                logger.info("detached tool %s was cancelled", name)
+            elif done.exception() is not None:
+                logger.info("detached tool %s failed: %s", name, done.exception())
+            else:
+                logger.info("detached tool %s finished", name)
+
+        task.add_done_callback(log_outcome)
+        if self.on_detached is not None:
+            try:
+                self.on_detached(name, call_id, task)
+            except Exception:  # a reporting hook must never break the turn
+                logger.exception("on_detached hook failed")
 
     def _nudge(self, messages: list[Message], reason: str, text: str) -> TurnNudged:
         """Append ``text`` as a user message and return the event saying so."""
@@ -902,6 +973,7 @@ _LEAKED_TOOL_CALL_MESSAGE = (
 
 __all__ = [
     "CANCELLED_TOOL_RESULT",
+    "DETACHED_TOOL_RESULT",
     "DEFAULT_MAX_ITERATIONS",
     "INTERRUPTIBLE_TOOLS",
     "LEAKED_TOOL_CALL_NUDGE",
@@ -913,6 +985,7 @@ __all__ = [
     "STALL_NUDGE",
     "STALL_NUDGE_CALL_IN_REASONING",
     "STOPPED_TOOL_RESULT",
+    "stop_policy_of",
     "AgentLoop",
     "find_leaked_tool_call",
     "has_tool_call_markup",

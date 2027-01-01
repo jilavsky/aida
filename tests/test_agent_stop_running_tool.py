@@ -13,12 +13,14 @@ import pytest
 
 from aida.core.agent import (
     CANCELLED_TOOL_RESULT,
+    DETACHED_TOOL_RESULT,
     INTERRUPTIBLE_TOOLS,
     STOPPED_TOOL_RESULT,
     AgentLoop,
+    stop_policy_of,
 )
 from aida.core.events import AgentError, ToolCallFinished, ToolCallStarted
-from aida.core.tools import NativeTool, ToolResult
+from aida.core.tools import STOP_DETACH, STOP_END, STOP_WAIT, NativeTool, ToolResult
 from aida.providers.base import CompletionSettings, Message, ToolSchema
 from aida.providers.mock import MockProvider, MockToolCall, MockTurn
 
@@ -113,13 +115,13 @@ async def test_a_stop_just_before_the_script_starts_still_ends_it():
     loop = _loop({}, [])
     loop._cancelled = True
     started = time.monotonic()
-    result = await loop._run_interruptible(
-        "run_command", _tool("run_command", script), {"command": "x"}
+    result = await loop._run_stoppable(
+        "run_command", "c1", _tool("run_command", script), {"command": "x"}, STOP_END
     )
     assert result.content == STOPPED_TOOL_RESULT and result.is_error
     assert time.monotonic() - started < 2
     assert ran_to_end == []
-    assert loop._interruptible_call is None
+    assert loop._stoppable_call is None
 
 
 @pytest.mark.asyncio
@@ -193,3 +195,111 @@ async def test_stop_ends_the_script_process(tmp_path: Path):
     while _pid_alive(pid) and time.monotonic() < deadline:
         await asyncio.sleep(0.05)
     assert not _pid_alive(pid)
+
+
+# --- MCP calls: detached on Stop, unless they are actions ------------------------
+
+
+def _policy_tool(name: str, func, policy: str) -> NativeTool:
+    return NativeTool(
+        schema=ToolSchema(name=name, description="", parameters={"type": "object"}),
+        func=func,
+        stop_policy=policy,
+    )
+
+
+@pytest.mark.asyncio
+async def test_stop_detaches_a_running_mcp_call_and_its_outcome_arrives_later():
+    """The turn ends at once; the call goes on in the background, and its
+    result reaches the hook when it finishes."""
+    release = asyncio.Event()
+
+    async def slow_search(_args):
+        await release.wait()
+        return ToolResult(content="12 papers")
+
+    tool = _policy_tool("papers__search", slow_search, STOP_DETACH)
+    loop = _loop({"papers__search": tool}, ["papers__search"])
+    detached: list[tuple[str, str, asyncio.Future]] = []
+    loop.on_detached = lambda name, call_id, task: detached.append((name, call_id, task))
+    threading.Timer(0.2, loop.cancel).start()
+
+    started = time.monotonic()
+    events = await _run(loop, [Message(role="user", content="search")])
+    assert time.monotonic() - started < 5
+    finished = [e for e in events if isinstance(e, ToolCallFinished)]
+    assert [(e.call_id, e.result) for e in finished] == [("call_0", DETACHED_TOOL_RESULT)]
+    assert isinstance(events[-1], AgentError) and events[-1].message == "cancelled"
+
+    assert [(n, c) for n, c, _t in detached] == [("papers__search", "call_0")]
+    task = detached[0][2]
+    assert not task.done()  # still running after the turn ended
+    release.set()
+    result = await asyncio.wait_for(task, timeout=5)
+    assert result.content == "12 papers"
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_action_is_still_waited_for():
+    async def move_motor(_args):
+        await asyncio.sleep(0.4)
+        return ToolResult(content="moved to 40")
+
+    tool = _policy_tool("epics__put", move_motor, STOP_WAIT)
+    loop = _loop({"epics__put": tool}, ["epics__put"])
+    threading.Timer(0.1, loop.cancel).start()
+    events = await _run(loop, [Message(role="user", content="move")])
+    finished = [e for e in events if isinstance(e, ToolCallFinished)]
+    assert [e.result for e in finished] == ["moved to 40"]
+
+
+@pytest.mark.asyncio
+async def test_a_detached_call_without_a_hook_is_only_logged(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="aida.agent")
+    release = asyncio.Event()
+
+    async def slow(_args):
+        await release.wait()
+        raise RuntimeError("server error")
+
+    loop = _loop({"s__t": _policy_tool("s__t", slow, STOP_DETACH)}, ["s__t"])
+    threading.Timer(0.1, loop.cancel).start()
+    await _run(loop, [Message(role="user", content="go")])
+    release.set()
+    await asyncio.sleep(0.05)
+    assert "detached tool s__t failed: server error" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_quitting_during_a_detachable_call_cancels_it():
+    running = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def slow(_args):
+        running.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return ToolResult(content="x")
+
+    loop = _loop({"s__t": _policy_tool("s__t", slow, STOP_DETACH)}, ["s__t"])
+    task = asyncio.ensure_future(_run(loop, [Message(role="user", content="go")]))
+    await asyncio.wait_for(running.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.wait_for(cancelled.wait(), timeout=5)
+
+
+def test_stop_policy_comes_from_the_tool_or_its_name():
+    async def noop(_args):
+        return ToolResult(content="")
+
+    assert stop_policy_of("x__y", _policy_tool("x__y", noop, STOP_DETACH)) == STOP_DETACH
+    assert stop_policy_of("run_command", _tool("run_command", noop)) == STOP_END
+    assert stop_policy_of("write_file", _tool("write_file", noop)) == STOP_WAIT
+    assert stop_policy_of("missing", None) == STOP_WAIT

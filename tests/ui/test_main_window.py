@@ -6188,3 +6188,67 @@ def test_an_imported_setup_is_taken_in_and_the_window_keeps_its_own_state(
         assert reports == [True]
     finally:
         window.close()
+
+
+# --- MCP calls detached on Stop -----------------------------------------------
+
+
+def test_stop_says_it_leaves_a_detachable_mcp_call_running(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.core.tools import STOP_DETACH, NativeTool, ToolResult
+    from aida.providers.base import ToolSchema
+
+    settings = _settings_with_profile()
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        assert pump_until(qapp, lambda: window.bridge.session is not None)
+
+        async def _noop(_args):
+            return ToolResult(content="")
+
+        window.bridge.session.tools["papers__search"] = NativeTool(
+            schema=ToolSchema(name="papers__search", description="", parameters={}),
+            func=_noop,
+            stop_policy=STOP_DETACH,
+        )
+        monkeypatch.setattr(window.bridge, "cancel", lambda: None)
+        window._on_turn_started()
+        window._on_event_received(
+            ToolCallStarted(call_id="c1", tool_name="papers__search", arguments={})
+        )
+        window.input_box.cancel_requested.emit()
+        assert "leaving papers__search running in the background" in (
+            window.input_box.busy_status_text()
+        )
+    finally:
+        window.close()
+
+
+def test_a_detached_call_marks_its_server_busy_until_it_ends(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    settings = _settings_with_profile()
+    settings.mcp.servers["papers"] = McpServerConfig(name="papers", command="unused")
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+    try:
+        window._on_detached_call_started("papers__search")
+        assert "papers" in window.mcp_panel._busy_label.text()
+        assert not window.mcp_panel._busy_label.isHidden()
+        assert "running in the background" in window.statusBar().currentMessage()
+
+        window._on_detached_call_finished("papers__search", True, "12 papers found")
+        assert window.mcp_panel._busy_label.isHidden()
+        assert window.statusBar().currentMessage() == (
+            "papers__search finished after Stop: 12 papers found"
+        )
+        window._on_detached_call_started("papers__search")
+        window._on_detached_call_finished("papers__search", False, "connection lost")
+        assert "failed after Stop: connection lost" in window.statusBar().currentMessage()
+    finally:
+        window.close()
