@@ -1,12 +1,6 @@
 (pyirena)=
 # pyIrena and AIDA
 
-> **Status: 1.1.4.** In daily use at APS beamlines 12-ID/9-ID. Config
-> formats and CLI commands are stable: from here, a breaking change to
-> either means a new major version, and every change is dated in
-> [`CHANGELOG.md`](https://github.com/jilavsky/aida/blob/main/CHANGELOG.md). See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for what
-> is still open.
-
 **Related:** [installation.md](../getting-started/installation.md) · [mcp-servers.md](../reference/mcp-servers.md) · [bernardyn.md](bernardyn.md) · [workspaces.md](workspaces.md) · [context-and-limits.md](../reference/context-and-limits.md)
 
 [pyIrena](https://github.com/jilavsky/pyirena) is the small-angle scattering

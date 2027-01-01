@@ -1,12 +1,6 @@
 (safety-and-permissions)=
 # Safety and permissions
 
-> **Status: 1.1.4.** In daily use at APS beamlines 12-ID/9-ID. Config
-> formats and CLI commands are stable: from here, a breaking change to
-> either means a new major version, and every change is dated in
-> [`CHANGELOG.md`](https://github.com/jilavsky/aida/blob/main/CHANGELOG.md). See [`TODO.md`](https://github.com/jilavsky/aida/blob/main/TODO.md) for what
-> is still open.
-
 **Related:** [workspaces.md](../guides/workspaces.md) · [coding-and-scripting.md](../guides/coding-and-scripting.md) · [mcp-servers.md](mcp-servers.md)
 
 (safety-and-permissions-model)=
