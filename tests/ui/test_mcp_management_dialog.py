@@ -1035,6 +1035,9 @@ def test_the_buttons_are_grouped_in_two_columns(qapp, aida_home):
     qapp.processEvents()
     start, stop = buttons["Start"].geometry(), buttons["Stop"].geometry()
     assert start.top() == stop.top() and start.left() < stop.left()  # same row
+    restart = buttons["Restart"].geometry()
+    assert restart.top() - start.bottom() - 1 >= 4
+    assert buttons["Restart"].testAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
     dialog.close()
 
 

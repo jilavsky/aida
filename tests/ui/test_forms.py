@@ -1,12 +1,13 @@
-"""``form_layout()``: every form's fields stretch with the window."""
+"""``form_layout()``: every form's fields stretch with the window;
+``button_grid()``: stacked rows of buttons do not overlap."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from aida.ui.qt._qt import QFormLayout, QWidget
-from aida.ui.qt.forms import form_layout
+from aida.ui.qt._qt import QFormLayout, QPushButton, Qt, QWidget
+from aida.ui.qt.forms import button_grid, form_layout
 
 QT_PACKAGE = Path(__file__).resolve().parents[2] / "src" / "aida" / "ui" / "qt"
 
@@ -34,6 +35,22 @@ def test_no_module_constructs_qformlayout_directly() -> None:
         if path.name != "forms.py" and re.search(r"\bQFormLayout\(", path.read_text("utf-8"))
     ]
     assert offenders == []
+
+
+def test_button_grid_lays_buttons_out_by_their_widget_rect(qapp) -> None:
+    """The macOS style reports a push button smaller than the widget the
+    raised-button stylesheet paints, so stacked rows overlapped. Offscreen
+    tests run under Fusion and cannot show it; the attribute is the fix."""
+    parent = QWidget()
+    buttons = [QPushButton(text, parent) for text in ("A", "B", "C", "D", "E")]
+    grid = button_grid(buttons)
+    parent.setLayout(grid)
+    for button in buttons:
+        assert button.testAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+    positions = [grid.getItemPosition(grid.indexOf(b))[:2] for b in buttons]
+    assert positions == [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0)]
+    assert grid.verticalSpacing() >= 4
+    assert grid.columnStretch(0) == grid.columnStretch(1) == 1
 
 
 def test_python_browse_start_defaults_to_aidas_own_python_folder() -> None:

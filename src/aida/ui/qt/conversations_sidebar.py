@@ -23,7 +23,6 @@ from aida.ui.qt._qt import (
     QDialogButtonBox,
     QFont,
     QFontMetrics,
-    QGridLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -46,7 +45,7 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
-from aida.ui.qt.forms import form_layout
+from aida.ui.qt.forms import button_grid, form_layout
 from aida.ui.qt.rich_text import plain_text_html
 
 ALL_USERS_LABEL = "All users"
@@ -563,35 +562,25 @@ class ConversationsSidebar(QWidget):
         # MIN_SIDEBAR_WIDTH — the labels clip there, so every button also
         # carries a tooltip, and each action already has a right-click menu
         # entry that never clips at all.
-        buttons = QGridLayout()
-        # Explicit spacing: the style's default let the two rows touch on
-        # macOS, where a push button draws past its layout rectangle.
-        buttons.setVerticalSpacing(8)
-        buttons.setHorizontalSpacing(6)
-        buttons.setContentsMargins(0, 4, 0, 0)
         self._resume_button = QPushButton("Resume", self)
         self._resume_button.clicked.connect(self._on_resume_clicked)
-        buttons.addWidget(self._resume_button, 0, 0)
-
         self._delete_button = QPushButton("Delete…", self)
         self._delete_button.clicked.connect(self._on_delete_clicked)
-        buttons.addWidget(self._delete_button, 0, 1)
-
         self._rename_button = QPushButton("Rename…", self)
         self._rename_button.clicked.connect(self._on_rename_clicked)
-        buttons.addWidget(self._rename_button, 1, 0)
-
         self._cleanup_button = QPushButton("Clean Up…", self)
         self._cleanup_button.clicked.connect(self._on_cleanup_clicked)
-        buttons.addWidget(self._cleanup_button, 1, 1)
-        for button in (
+        row_buttons = (
             self._resume_button,
             self._delete_button,
             self._rename_button,
             self._cleanup_button,
-        ):
+        )
+        for button in row_buttons:
             button.setToolTip(button.text())
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        buttons = button_grid(row_buttons)
+        buttons.setContentsMargins(0, 4, 0, 0)
         layout.addLayout(buttons)
 
     def set_conversations(

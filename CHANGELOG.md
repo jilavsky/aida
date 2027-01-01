@@ -40,7 +40,7 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ### Fixed
 
-- **The two rows of buttons under the conversation list no longer touch** on macOS; the rows are 8 px apart.
+- **Rows of buttons no longer overlap on macOS**, under the conversation list and in MCP Servers. The macOS style reports a button smaller than the raised button drawn, and the rows were spaced by that smaller size.
 - **A network share that stops answering no longer freezes the window.** The Folders section checked each folder on the GUI thread after every reply, to mark unreachable ones with ⚠; a hung share could block that check for a long time. The checks now run in the background, one at a time per folder, and the ⚠ follows their answers. See [Workspaces](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/workspaces.html).
 
 ### Security

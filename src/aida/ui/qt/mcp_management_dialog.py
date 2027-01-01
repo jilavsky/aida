@@ -73,7 +73,6 @@ from aida.ui.qt._qt import (
     QDialogButtonBox,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -94,7 +93,7 @@ from aida.ui.qt._qt import (
     QWidget,
 )
 from aida.ui.qt.config_conflict import save_config, show_rename_result, used_by_text
-from aida.ui.qt.forms import form_layout
+from aida.ui.qt.forms import button_grid, form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
 from aida.ui.qt.rich_text import plain_text_html, set_markdown_without_html
 from aida.ui.qt.window_state import remember_dialog_size
@@ -1232,16 +1231,12 @@ class McpManagementDialog(QDialog):
             font.setBold(True)
             heading.setFont(font)
             left.addWidget(heading)
-            grid = QGridLayout()
-            grid.setHorizontalSpacing(6)
-            grid.setVerticalSpacing(4)
-            for position, (label, handler) in enumerate(actions):
+            buttons = []
+            for label, handler in actions:
                 button = QPushButton(label, self)
                 button.clicked.connect(handler)
-                grid.addWidget(button, position // 2, position % 2)
-            grid.setColumnStretch(0, 1)
-            grid.setColumnStretch(1, 1)
-            left.addLayout(grid)
+                buttons.append(button)
+            left.addLayout(button_grid(buttons))
         outer.addLayout(left, stretch=1)
 
         right = QVBoxLayout()
