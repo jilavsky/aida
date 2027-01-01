@@ -551,3 +551,72 @@ def test_cancelling_a_conflict_drops_the_unsaved_edit(qapp, aida_home, monkeypat
     assert not saved
     assert load_providers_config().profiles["p"].model == "theirs"
     assert window.providers.profiles["p"].model == "theirs"  # shows the file again
+
+
+# --- rename and remove (GUI usability pass, step 4) ---------------------------
+
+
+def _profile_in_a_workspace():
+    from aida.config.settings import WorkspaceConfig, WorkspacesConfig
+
+    settings = load_settings()
+    settings.providers.profiles["argo"] = ProviderProfile(
+        name="argo", kind="openai_compat", model="m"
+    )
+    settings.workspaces = WorkspacesConfig(
+        workspaces={"saxs": WorkspaceConfig(name="saxs", profile="argo")}
+    )
+    save_settings(settings)
+    return settings
+
+
+def _select(dialog, name):
+    for row in range(dialog._provider_list.count()):
+        if dialog._provider_list.item(row).text().startswith(name + " "):
+            dialog._provider_list.setCurrentRow(row)
+            return
+    raise AssertionError(name)
+
+
+def test_renaming_a_profile_rewrites_workspaces_and_records_it(qapp, aida_home, monkeypatch):
+    from aida.config.settings import load_workspaces_config
+
+    settings = _profile_in_a_workspace()
+    dialog = ProfilesDialog(settings, None)
+    _select(dialog, "argo")
+    monkeypatch.setattr(
+        "aida.ui.qt.profiles_dialog.QInputDialog.getText", lambda *a, **k: ("argo-claude", True)
+    )
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda _p, _t, text, *a: told.append(text))
+    dialog._on_rename_provider()
+
+    assert "argo-claude" in load_providers_config().profiles
+    assert "argo" not in load_providers_config().profiles
+    assert load_workspaces_config().workspaces["saxs"].profile == "argo-claude"
+    assert dialog.renamed_profiles == {"argo": "argo-claude"}
+    assert "workspace saxs (profile)" in told[0]
+    assert dialog._selected_provider_name() == "argo-claude"
+
+    # A second rename collapses the chain: the window only knows the first name.
+    _select(dialog, "argo-claude")
+    monkeypatch.setattr(
+        "aida.ui.qt.profiles_dialog.QInputDialog.getText", lambda *a, **k: ("claude", True)
+    )
+    dialog._on_rename_provider()
+    assert dialog.renamed_profiles == {"argo": "claude", "argo-claude": "claude"}
+
+
+def test_removing_a_profile_says_what_still_uses_it(qapp, aida_home, monkeypatch):
+    settings = _profile_in_a_workspace()
+    dialog = ProfilesDialog(settings, None)
+    _select(dialog, "argo")
+    asked = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda _p, _t, text, *a: (asked.append(text), QMessageBox.StandardButton.No)[1],
+    )
+    dialog._on_remove_provider()
+    assert "Still used by" in asked[0] and "workspace saxs (profile)" in asked[0]
+    assert "argo" in load_providers_config().profiles

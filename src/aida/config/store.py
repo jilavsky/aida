@@ -505,12 +505,14 @@ class ConfigStore:
             view = copy.deepcopy(config)
         else:
             view, _ = merge3(old_baseline, getattr(self.settings, key), config, prefer="mine")
-        if adopt is not None:
-            adopt(view, config)
         if key == "app":
             current = self.settings.app
             for name in WINDOW_STATE_FIELDS:
                 setattr(view, name, copy.deepcopy(getattr(current, name)))
+        # After the window's own state: a field this side just wrote is its
+        # own value, window state included.
+        if adopt is not None:
+            adopt(view, config)
         setattr(self.settings, key, view)
 
     def _report(self, keys: set[str]) -> None:

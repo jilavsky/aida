@@ -47,6 +47,7 @@ from aida.config.settings import (
 from aida.config.store import store_for
 from aida.core.context import list_skills
 from aida.core.proc_lock import ConfigLockTimeoutError
+from aida.core.renames import RenameError, rename_mcp_group, rename_server, server_references
 from aida.mcp.bernardyn_setup import DEFAULT_SERVER_NAME as BERNARDYN_SERVER_NAME
 from aida.mcp.bernardyn_setup import (
     bernardyn_server_config,
@@ -54,7 +55,7 @@ from aida.mcp.bernardyn_setup import (
     find_bernardyn_mcp,
 )
 from aida.mcp.config_io import merge_mcp_config
-from aida.mcp.groups import add_group, delete_group, known_group_names, rename_group, resolve_group
+from aida.mcp.groups import add_group, delete_group, known_group_names, resolve_group
 from aida.mcp.manager import ConnectionTestResult
 from aida.mcp.pyirena_setup import DEFAULT_SERVER_NAME as PYIRENA_SERVER_NAME
 from aida.mcp.pyirena_setup import find_pyirena_mcp, pyirena_server_config, pyirena_version
@@ -87,7 +88,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_config
+from aida.ui.qt.config_conflict import save_config, show_rename_result, used_by_text
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.profiles_dialog import _OptionalNumberRow
 from aida.ui.qt.rich_text import plain_text_html, set_markdown_without_html
@@ -847,14 +848,19 @@ class GroupsDialog(QDialog):
         old = self._selected_group_name()
         if not old:
             return
-        new, ok = QInputDialog.getText(self, "Rename Group", f"Rename {old!r} to:")
-        if not ok or not new.strip():
+        new, ok = QInputDialog.getText(self, "Rename Group", f"Rename {old!r} to:", text=old)
+        if not ok or not new.strip() or new.strip() == old:
             return
-        rename_group(self._mcp_config, old, new.strip())
-        saved = self._save_mcp_config()
+        try:
+            result = rename_mcp_group(store_for(self._settings), old, new)
+        except RenameError as exc:
+            QMessageBox.warning(self, "Rename Group", plain_text_html(str(exc)))
+            return
+        if any(ref.place.startswith("workspace ") for ref in result.references):
+            self.workspaces_changed = True
         self._refresh()
-        if saved:
-            self._on_changed()
+        self._on_changed()
+        show_rename_result(self, "Rename Group", old, new.strip(), result)
 
     def _on_delete(self) -> None:
         name = self._selected_group_name()
@@ -1176,6 +1182,7 @@ class McpManagementDialog(QDialog):
             ("Add Server…", self._on_add),
             ("Add pyIrena…", self._on_add_pyirena),
             ("Add Bernardyn…", self._on_add_bernardyn),
+            ("Rename…", self._on_rename_server),
             ("Remove…", self._on_remove),
             ("Start", self._on_start),
             ("Stop", self._on_stop),
@@ -1727,14 +1734,48 @@ class McpManagementDialog(QDialog):
             self._bridge.register_mcp_server(updated)
         self._refresh_server_list()
 
+    def _on_rename_server(self) -> None:
+        """Rename the selected server and every pre-approved tool and tool
+        result limit that names its tools (``aida.core.renames``). A running
+        server is started again under the new name."""
+        name = self._selected_name()
+        server = self._configs().get(name) if name else None
+        if server is None:
+            return
+        running = _status_for(name, self._bridge) == "running"
+        note = "\n\nIt is running, and will be started again under the new name." if running else ""
+        new, ok = QInputDialog.getText(
+            self, "Rename Server", f"New name for MCP server {name!r}:{note}", text=name
+        )
+        if not ok or new.strip() == name:
+            return
+        try:
+            result = rename_server(store_for(self._settings), name, new)
+        except RenameError as exc:
+            QMessageBox.warning(self, "Rename Server", plain_text_html(str(exc)))
+            return
+        new = new.strip()
+        renamed = self._settings.mcp.servers.get(new)
+        if self._bridge is not None and renamed is not None:
+            self._bridge.unregister_mcp_server(name)
+            self._bridge.register_mcp_server(renamed)
+            if running:
+                self._bridge.start_mcp_server(new)
+        self._refresh_server_list()
+        self.select_server(new)
+        show_rename_result(self, "Rename Server", name, new, result)
+
     def _on_remove(self) -> None:
         name = self._selected_name()
         if not name:
             return
+        used = server_references(store_for(self._settings), name)
         answer = QMessageBox.question(
             self,
             "Remove Server",
-            plain_text_html(f"Remove MCP server {name!r}? This stops it if running."),
+            plain_text_html(
+                f"Remove MCP server {name!r}? This stops it if running." + used_by_text(used)
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

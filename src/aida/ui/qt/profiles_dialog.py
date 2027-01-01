@@ -35,6 +35,7 @@ from aida.config.settings import (
     Settings,
 )
 from aida.config.store import store_for
+from aida.core.renames import RenameError, profile_references, rename_profile
 from aida.ui.qt._qt import (
     QAbstractItemView,
     QCheckBox,
@@ -44,6 +45,7 @@ from aida.ui.qt._qt import (
     QDoubleSpinBox,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -55,7 +57,7 @@ from aida.ui.qt._qt import (
     QVBoxLayout,
     QWidget,
 )
-from aida.ui.qt.config_conflict import save_config
+from aida.ui.qt.config_conflict import save_config, show_rename_result, used_by_text
 from aida.ui.qt.forms import form_layout
 from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
@@ -446,6 +448,10 @@ class ProfilesDialog(QDialog):
         self._settings = settings
         # Starts from providers.yaml as saved now, not this window's copy.
         store_for(settings).refresh("providers")
+        #: Provider profiles renamed while this dialog was open, old name to
+        #: new (chains collapsed), for the window to follow in its running
+        #: chat.
+        self.renamed_profiles: dict[str, str] = {}
         self._bridge = bridge
 
         layout = QVBoxLayout(self)
@@ -464,6 +470,7 @@ class ProfilesDialog(QDialog):
         for label, handler in [
             ("Add…", self._on_add_provider),
             ("Edit…", self._on_edit_provider),
+            ("Rename…", self._on_rename_provider),
             ("Remove…", self._on_remove_provider),
             ("Test", self._on_test_provider),
         ]:
@@ -630,16 +637,46 @@ class ProfilesDialog(QDialog):
         self._save_providers()
         self._refresh_provider_list()
 
+    def _on_rename_provider(self) -> None:
+        """Rename the selected profile and every workspace, workflow and
+        setting that names it (``aida.core.renames.rename_profile``)."""
+        name = self._selected_provider_name()
+        if not name:
+            return
+        new, ok = QInputDialog.getText(
+            self, "Rename Profile", f"New name for provider profile {name!r}:", text=name
+        )
+        if not ok or new.strip() == name:
+            return
+        try:
+            result = rename_profile(store_for(self._settings), name, new)
+        except RenameError as exc:
+            QMessageBox.warning(self, "Rename Profile", plain_text_html(str(exc)))
+            return
+        new = new.strip()
+        for old, renamed_to in list(self.renamed_profiles.items()):
+            if renamed_to == name:
+                self.renamed_profiles[old] = new
+        self.renamed_profiles[name] = new
+        self._refresh_provider_list()
+        self._select_provider(new)
+        show_rename_result(self, "Rename Profile", name, new, result)
+
+    def _select_provider(self, name: str) -> None:
+        for row in range(self._provider_list.count()):
+            if self._provider_list.item(row).data(Qt.ItemDataRole.UserRole) == name:
+                self._provider_list.setCurrentRow(row)
+                return
+
     def _on_remove_provider(self) -> None:
         name = self._selected_provider_name()
         if not name:
             return
+        used = profile_references(store_for(self._settings), name)
         answer = QMessageBox.question(
             self,
             "Remove Profile",
-            plain_text_html(
-                f"Remove provider profile {name!r}? Workspaces/knowledge bases referencing it will need a new one."
-            ),
+            plain_text_html(f"Remove provider profile {name!r}?" + used_by_text(used)),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

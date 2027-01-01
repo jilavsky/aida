@@ -3625,9 +3625,18 @@ class MainWindow(QMainWindow):
         exists, but Add/Edit/Remove never depended on one."""
         dialog = ProfilesDialog(self.settings, self.bridge, self)
         dialog.exec()
+        # The running chat keeps its provider; only the name it goes by
+        # follows a rename, so the toolbar and the header show the new one.
+        session = self.bridge.session
+        if session is not None and session.profile_name in dialog.renamed_profiles:
+            session.profile_name = dialog.renamed_profiles[session.profile_name]
         # A profile may have been added/removed/renamed — every selector
         # and dependent dialog that lists profile names needs to see it.
         self._refresh_profile_selector()
+        self._update_conversation_header()
+        if dialog.renamed_profiles:
+            # A workspace's profile may have been rewritten.
+            self._reload_workspace_after_editor()
 
     # --- workspaces (U1) ------------------------------------------------------
 

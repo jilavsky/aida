@@ -162,6 +162,7 @@ subcommands:
 aida mcp server list                 # one line per configured server
 aida mcp server show pyirena-mcp     # full config for one server
 aida mcp server edit pyirena-mcp --groups pyirena-analysis,pyirena-fitting
+aida mcp server rename pyirena-mcp pyirena   # also rewrites pre-approved tool names
 aida mcp server remove pyirena-mcp   # prompts unless --yes is given
 ```
 
@@ -241,7 +242,8 @@ immediately, no separate "Save" step for most actions).
 ```
 
 1. **Server list**, with each server's live state.
-2. **Add Server…**, and the one-click **Add pyIrena…** / **Add Bernardyn…**; then **Remove…**.
+2. **Add Server…**, and the one-click **Add pyIrena…** / **Add Bernardyn…**; then **Remove…**
+   (**Rename…**, added since this picture, sits just above it).
 3. **Start / Stop / Restart**.
 4. **Test Connection**.
 5. **Import mcp.json…**, **Groups…** and **Skills…**.
@@ -263,6 +265,12 @@ immediately, no separate "Save" step for most actions).
   and checkable lists for **groups** (with an inline "add a new group" box)
   and **skills**. **Edit…** opens the same form pre-filled for the selected
   server (name isn't editable once created).
+- **Rename…** renames the selected server and every pre-approved tool
+  name (in workflows and schedules) and tool result limit that names its
+  tools (`pyirena__fit` becomes `pyirena-mcp__fit`); its groups, skills and
+  tool permissions move with it. A running server is started again under
+  the new name. **Remove…** first lists what still uses the server,
+  including workspaces whose MCP group only this server is in.
 - **Start / Stop / Restart** control the server's live subprocess for the
   current session, without restarting the whole app. Starting multiple
   servers at once (e.g. at workspace launch) launches them concurrently
@@ -308,10 +316,13 @@ immediately, no separate "Save" step for most actions).
 A group is **not** a separately stored list — it's just a name that one or
 more servers happen to list in their own `groups` field. `aida mcp group
 list` (or the GUI's Groups… dialog) simply scans every configured server
-and reports which group names are referenced and by whom. Renaming or
-deleting a group (`aida mcp group rename <old> <new>` / `aida mcp group
-delete <name>`) rewrites that name in every server's `groups` list — there
-is no registry entry to update separately.
+and reports which group names are referenced and by whom. Renaming a
+group (`aida mcp group rename <old> <new>`, or **Rename…** in Groups…)
+rewrites the name in every server's `groups` list and in every workspace
+and workflow that uses the group, so they keep their tools; renaming onto
+an existing group merges the two. Deleting one (`aida mcp group delete
+<name>`) removes it from every server's `groups` list — there is no
+registry entry to update separately.
 
 Because a group is purely derived from who references it, a group with
 zero members can't be represented at all — there's nothing to "create" in
@@ -344,10 +355,6 @@ is offered first). Only the workspace's MCP group is saved; nothing else
 in it changes. It applies from that workspace's next conversation, so
 click **New Chat** to use it now. The workspace editor sets the same
 field.
-
-Renaming a group does not yet change a workspace or workflow that uses
-the old name; the Groups… list shows which workspaces use each group, so
-set those again with **Use in Workspace…** after a rename.
 
 The rationale for grouping rather than "just turn on every configured
 server everywhere": every tool's schema is sent on every request (pyIrena's

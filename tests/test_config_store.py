@@ -290,3 +290,11 @@ def test_a_whole_file_save_makes_the_copy_what_was_written(tmp_path: Path):
     b.settings.workspaces.workspaces["w1"].notes = "B"
     b.save("workspaces", prefer="theirs")
     assert b.settings.workspaces.workspaces["w1"].notes == "A"
+
+
+def test_writing_a_window_state_field_keeps_the_written_value(tmp_path: Path):
+    """Window state is kept from memory on reloads, but a field this window
+    just wrote is its own value."""
+    a, _b = _two_windows(tmp_path)
+    a.update_app({"last_profile_name": "argo"})
+    assert a.settings.app.last_profile_name == "argo"

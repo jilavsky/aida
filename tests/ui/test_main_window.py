@@ -6158,3 +6158,31 @@ def test_global_allowed_commands_saved_elsewhere_reach_this_window(
         assert pushed == [["git status"]]
     finally:
         window.close()
+
+
+def test_the_running_chat_follows_a_rename_of_its_profile(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.store import store_for
+    from aida.core.renames import rename_profile
+    from aida.ui.qt.profiles_dialog import ProfilesDialog
+
+    settings = _settings_with_profile()
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+
+    def fake_exec(dialog):
+        rename_profile(store_for(dialog._settings), "mock-profile", "mock-renamed")
+        dialog.renamed_profiles["mock-profile"] = "mock-renamed"
+        return 0
+
+    monkeypatch.setattr(ProfilesDialog, "exec", fake_exec)
+    try:
+        assert pump_until(qapp, lambda: window.bridge.session is not None)
+        window.open_profiles_dialog()
+        assert window.bridge.session.profile_name == "mock-renamed"
+        assert "mock-renamed" in window.settings.providers.profiles
+    finally:
+        window.close()

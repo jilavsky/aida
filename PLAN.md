@@ -180,7 +180,8 @@ Steps 1–3 shipped in 1.1.4. The evaluation, decisions and what was built
 are in `planning/completed/COMPLETED.md` §17. What remains is step 4 (working list in
 `TODO.md` §3):
 
-- **Real rename** for provider profiles and MCP servers, not
+- **Done 2027-01-01** (`aida.core.renames`, `COMPLETED.md` §23).
+  **Real rename** for provider profiles and MCP servers, not
   duplicate-and-delete. Users asked for it (decided 2026-12-22). A rename
   must find and rewrite every reference: provider profile names in
   workspaces (`profile`), in workflows and in the saved last selection;

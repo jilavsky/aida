@@ -68,19 +68,8 @@ from a development machine.
 
 ## 3. GUI usability pass
 
-Steps 1–3 shipped in 1.1.4 (`planning/completed/COMPLETED.md` §17).
-Reasoning in `PLAN.md` §1.7. L1 is done: a rename rewrites several files
-at once, through `ConfigStore` (`config/store.py`), one locked, merged
-write per file.
-
-### Step 4
-
-- [ ] Rename provider profiles and MCP servers, rewriting every reference.
-- [ ] Renaming an MCP group also rewrites `mcp_group` in workspaces and
-      workflows. Today it changes only the servers' `groups` lists, so a
-      workspace on the old name is left with no tools (the Groups… list
-      now shows which workspaces use each group).
-- [ ] Remove shows what still uses the profile or server.
+Nothing open: steps 1–3 shipped in 1.1.4 (`planning/completed/COMPLETED.md`
+§17), step 4, the renames, on 2027-01-01 (§23).
 
 ## 4. Larger improvements from the 1.1.4 review
 

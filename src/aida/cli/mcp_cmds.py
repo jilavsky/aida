@@ -57,7 +57,7 @@ from aida.mcp.epics_mcp_setup import (
     find_epics_mcp_examples_dir,
     install_epics_mcp_policies,
 )
-from aida.mcp.groups import add_group, delete_group, known_group_names, rename_group, resolve_group
+from aida.mcp.groups import add_group, delete_group, known_group_names, resolve_group
 from aida.mcp.manager import McpManager
 from aida.mcp.matilda_setup import (
     DEFAULT_GROUPS as MATILDA_GROUPS,
@@ -314,15 +314,41 @@ def cmd_group_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_rename_result(old: str, new: str, result) -> int:
+    print(f"Renamed {old!r} -> {new.strip()!r}.")
+    for ref in result.references:
+        print(f"  also updated: {ref}")
+    for failure in result.failed:
+        print(f"  NOT updated (still uses {old!r}): {failure}")
+    return 1 if result.failed else 0
+
+
 def cmd_group_rename(args: argparse.Namespace) -> int:
-    settings = load_settings()
-    updated = rename_group(settings.mcp, args.old, args.new)
-    if updated == 0:
-        print(f"Group {args.old!r} isn't referenced by any server — nothing to rename.")
+    """Rename a group on every server, and in every workspace and workflow
+    that uses it (``aida.core.renames.rename_mcp_group``)."""
+    from aida.config.store import ConfigStore
+    from aida.core.renames import RenameError, rename_mcp_group
+
+    try:
+        result = rename_mcp_group(ConfigStore(), args.old, args.new)
+    except RenameError as exc:
+        print(str(exc))
         return 1
-    save_mcp_config(settings.mcp)
-    print(f"Renamed group {args.old!r} -> {args.new!r} on {updated} server(s).")
-    return 0
+    return _print_rename_result(args.old, args.new, result)
+
+
+def cmd_server_rename(args: argparse.Namespace) -> int:
+    """Rename a server, and every pre-approved tool and tool result limit
+    that names its tools (``aida.core.renames.rename_server``)."""
+    from aida.config.store import ConfigStore
+    from aida.core.renames import RenameError, rename_server
+
+    try:
+        result = rename_server(ConfigStore(), args.old, args.new)
+    except RenameError as exc:
+        print(str(exc))
+        return 1
+    return _print_rename_result(args.old, args.new, result)
 
 
 def cmd_group_delete(args: argparse.Namespace) -> int:
@@ -960,6 +986,11 @@ def _build_parser() -> argparse.ArgumentParser:
     edit.add_argument("name")
     _add_server_field_args(edit, defaults=False)
 
+    server_rename = server_sub.add_parser(
+        "rename", help="Rename a server and the pre-approved tools that name it"
+    )
+    server_rename.add_argument("old")
+    server_rename.add_argument("new")
     remove = server_sub.add_parser("remove", help="Remove a server")
     remove.add_argument("name")
     remove.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
@@ -990,7 +1021,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--servers", required=True, help="Comma-separated names of existing servers to add"
     )
     rename = group_sub.add_parser(
-        "rename", help="Rename a group across every server that references it"
+        "rename", help="Rename a group on every server, workspace and workflow that uses it"
     )
     rename.add_argument("old")
     rename.add_argument("new")
@@ -1212,6 +1243,7 @@ _SERVER_HANDLERS = {
     "add": cmd_server_add,
     "edit": cmd_server_edit,
     "remove": cmd_server_remove,
+    "rename": cmd_server_rename,
     "disable-tool": cmd_server_disable_tool,
     "enable-tool": cmd_server_enable_tool,
     "confirm-tool": cmd_server_confirm_tool,

@@ -1326,3 +1326,44 @@ than that this logic now has tests without a window
 (`tests/test_workspace_draft.py`, `tests/test_conversation_library.py`).
 The GUI suite passed unchanged after the move, which was the check that
 behaviour did not shift.
+
+## 23. Renames that rewrite every reference (GUI usability pass, step 4, 2027-01-01)
+
+`aida.core.renames` (in core, since it needs both `aida.config` and the
+MCP tool-name prefix from `aida.mcp.manager`) renames a provider profile,
+an MCP server or an MCP group, and finds what names one for Remove.
+
+The reference map, worked out from the config classes rather than from
+PLAN.md's sketch (whose "skill bindings" turned out to hold skill names,
+not server names):
+
+- profile: workspace and workflow `profile`, `ocr_profile`, and
+  `last_profile_name` (checked in the file as well as in memory: another
+  window may have saved it);
+- server: pre-approved tools in workflows and schedules and the keys of
+  `tool_result_char_caps`, all by `tool_name_prefix`; nothing to rewrite
+  when the old and new names sanitize to the same prefix;
+- group: the servers' `groups`, workspace and workflow `mcp_group`; a rename
+  onto an existing group merges, `none` is refused.
+
+Each file is written through the `ConfigStore` with `prefer="mine"`, the
+definition first, then the references; workflows with `save_workflow`. A
+file that cannot be written goes into `RenameResult.failed`, and the rest
+still happens, so the GUI and CLI can say what still uses the old name.
+Conversations keep their recorded names (history). Embedding profiles are
+deliberately not renamable: the index's recorded profile feeds the L2
+settings check, and a rename would rebuild every index using it.
+
+In the GUI: Rename… in Providers and in MCP Servers, Groups… → Rename…
+through the same function, and Remove… listing references
+(`server_references` includes workspaces whose group only this server is
+in). A running server is unregistered, registered under the new name and
+started again; the running chat follows a renamed profile
+(`ProfilesDialog.renamed_profiles`, chains collapsed). The CLI's
+`aida mcp group rename` uses the same function and `aida mcp server
+rename` is new.
+
+Found on the way: after `update_app` wrote a window-state field
+(`last_profile_name`), the store's window-state override put back this
+window's old value in memory. The override now runs before the
+just-written fields are adopted.

@@ -88,3 +88,37 @@ def _ask_which_to_keep(parent: QWidget, conflicts: list[str]) -> str | None:
     if clicked is theirs:
         return "theirs"
     return None
+
+
+def used_by_text(references: list) -> str:
+    """For a Remove question: what still names the thing, or ``""``."""
+    if not references:
+        return ""
+    shown = [f"  {ref}" for ref in references[:12]]
+    if len(references) > 12:
+        shown.append(f"  … and {len(references) - 12} more")
+    return "\n\nStill used by:\n" + "\n".join(shown) + "\n\nThey will need another one."
+
+
+def show_rename_result(parent: QWidget, title: str, old: str, new: str, result) -> None:
+    """After a rename (``aida.core.renames.RenameResult``): a warning naming
+    any file that could not be updated, else a note of the references that
+    were, when there were any."""
+    if result.failed:
+        QMessageBox.warning(
+            parent,
+            title,
+            plain_text_html(
+                f"Renamed {old!r} to {new!r}, but these could not be updated and still use "
+                "the old name:\n\n" + "\n".join(f"  {line}" for line in result.failed)
+            ),
+        )
+    elif result.references:
+        shown = [f"  {ref}" for ref in result.references[:12]]
+        if len(result.references) > 12:
+            shown.append(f"  … and {len(result.references) - 12} more")
+        QMessageBox.information(
+            parent,
+            title,
+            plain_text_html(f"Renamed {old!r} to {new!r}. Also updated:\n\n" + "\n".join(shown)),
+        )
