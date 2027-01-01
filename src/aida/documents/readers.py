@@ -23,7 +23,7 @@ typed ``Artifact`` types (PLAN.md hard rule 3) rather than one giant
 drop or "Attach…" image) is described in text (via ``describe_for_model``,
 as every artifact type is) *and*, when the active profile has
 ``supports_vision: true``, has its actual pixels attached as vision input —
-see ``aida.ui.qt.main_window._augment_with_attachments`` and
+see ``aida.ui.attachments.prepare_message`` and
 ``aida.providers.vision``. ``aida.providers.base.Message.content`` itself
 stays plain ``str`` throughout the provider layer; the image travels
 alongside it on ``Message.images`` rather than being folded into content.

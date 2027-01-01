@@ -1367,3 +1367,17 @@ Found on the way: after `update_app` wrote a window-state field
 (`last_profile_name`), the store's window-state override put back this
 window's old value in memory. The override now runs before the
 just-written fields are adopted.
+
+Second round (same day): attachment preparation moved to
+`ui/attachments.py` (Qt-free, `prepare_message` returns a NamedTuple so the
+send path's four-value unpacking is kept and tested without a stub); the
+menu bar to `ui/qt/main_window_menus.py` (`build_menu_bar(window)`, the
+column constants imported inside the function because `main_window`
+imports the module); the confirmation dialog to
+`ui/qt/confirmation_dialog.py` (`ask_confirmation` takes the workspace name
+and an `always_allow` callback; `MainWindow._ask_confirmation` stays as the
+seam tests patch); export/import to `ui/qt/main_window_transfer.py`. Import
+Setup now takes in the rewritten files through `ConfigStore.reload_changed`
+instead of swapping `Settings` attributes by hand, so the window keeps its
+own state (active user, geometry) and the usual redraws run. The window is
+at 3,392 lines.

@@ -81,11 +81,13 @@ In order of value. The review itself, with R1–R14 closed, is
       stop the server's work. Decide per server or per tool whether a call
       may be abandoned (a read-only query) or must be waited for (an
       instrument write).
-- [ ] **L7 — Split `main_window.py` further** (4,010 lines). Done: the
-      workspace draft (`ui/workspace_draft.py`) and the sidebar's database
-      actions (`ui/conversation_library.py`), both Qt-free and tested
-      without a window. Next candidates: the config-change redraws and the
-      knowledge-base build handlers.
+- [ ] **L7 — Split `main_window.py` further** (3,392 lines, from 4,200).
+      Moved out so far: the workspace draft, the sidebar's database
+      actions and attachment preparation (Qt-free, in `ui/`), and the
+      menu bar, the confirmation dialog and export/import (in `ui/qt/`).
+      What is left is mostly the window's own wiring; the next candidates
+      are the knowledge-base build handlers and `_build_ui`'s column
+      construction.
 
 ## 5. Topics with a document of their own
 

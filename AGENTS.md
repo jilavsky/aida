@@ -31,8 +31,8 @@ PyPI name `aida-workbench`, import package `aida`, CLI `aida`, GUI `aida-gui`.
 | `config/` | `settings.py` (all config files), `store.py` (`ConfigStore`: every GUI read and merged write of them), `paths.py` (`~/.aida` layout), secrets |
 | `documents/`, `artifacts/`, `portability/` | attachments and OCR, tool outputs, export/import bundles |
 | `cli/` | the `aida` command, `doctor` |
-| `ui/` | Qt-free models the GUI drives, testable without a window: `workspace_draft.py` (the active workspace's draft, merges and saves), `conversation_library.py` (the sidebar's database actions) |
-| `ui/qt/` | the PySide6 GUI; `bridge.py` runs the session on a background asyncio loop |
+| `ui/` | Qt-free models the GUI drives, testable without a window: `workspace_draft.py` (the active workspace's draft, merges and saves), `conversation_library.py` (the sidebar's database actions), `attachments.py` (attached files prepared for the model) |
+| `ui/qt/` | the PySide6 GUI; `bridge.py` runs the session on a background asyncio loop; `main_window.py` with its pieces `main_window_menus.py`, `main_window_transfer.py` (export/import) and `confirmation_dialog.py` |
 
 ## Commands
 

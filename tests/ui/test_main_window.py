@@ -11,7 +11,6 @@ silently skipped.
 
 from __future__ import annotations
 
-import logging
 import sys
 import time
 from pathlib import Path
@@ -1176,7 +1175,9 @@ def test_attaching_a_scanned_pdf_tells_the_agent_to_read_it_with_read_file(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
     )
     try:
-        block, ok = window._read_attachment_for_model(str(pdf))
+        from aida.ui.attachments import read_attachment_for_model
+
+        block, ok = read_attachment_for_model(str(pdf))
         assert ok
         assert "call read_file on the saved copy" in block
         hint = window._scanned_attachment_hint(["scan.pdf"])
@@ -2028,7 +2029,7 @@ def test_send_with_attachment_includes_file_content_in_the_message(
 def test_send_with_large_attachment_is_not_truncated_below_the_interactive_cap(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
 ):
-    """Regression test: _read_attachment_for_model used to hand
+    """Regression test: read_attachment_for_model used to hand
     read_document()'s text through describe_for_model() with its own
     separate, much smaller 4,000-char default, silently re-truncating any
     attached document (e.g. a real PDF paper) far below what read_document
@@ -3764,45 +3765,6 @@ def test_a_new_chat_is_listed_and_marked_after_its_first_turn(
         assert window.sidebar._current_id == conv
     finally:
         window.close()
-
-
-def test_augment_with_attachments_arity_matches_its_caller(tmp_path: Path):
-    """A tuple-arity mismatch between this method and `_on_send_requested`
-    is invisible to ruff and to every non-GUI test, and the symptom was
-    ugly: the ValueError was swallowed by the send path's own broad
-    `except`, which then tried to pop a QMessageBox — so a plain chat turn
-    with *no* attachments failed, and in a test it hung the suite instead of
-    reporting anything.
-
-    Both branches are exercised, because the one that shipped broken was
-    the early return for "nothing attached" — the common case, and the one
-    a test about attachments would never have covered.
-
-    No MainWindow is constructed: the method only reaches `self._logger`
-    and `self._read_attachment_for_model`, so a stub carrying those two is
-    enough. Qt classes define their own `__new__`, so `object.__new__` on a
-    QMainWindow subclass is rejected outright — and building a real window
-    just to check a return arity would be slow and fragile for no gain.
-    """
-
-    class _Stub:
-        _logger = logging.getLogger("test")
-        _read_attachment_for_model = MainWindow._read_attachment_for_model
-
-    stub = _Stub()
-
-    empty = MainWindow._augment_with_attachments(stub, "hello", [])
-    assert len(empty) == 4
-    assert empty == ("hello", [], [], {})
-
-    attachment = tmp_path / "notes.txt"
-    attachment.write_text("file body", encoding="utf-8")
-    with_one = MainWindow._augment_with_attachments(stub, "hello", [str(attachment)])
-    assert len(with_one) == 4
-    text, failures, images, texts = with_one
-    assert "file body" in text
-    assert failures == []
-    assert texts[str(attachment)], "the extracted text must travel with the path"
 
 
 def test_active_profile_supports_vision_reads_the_running_sessions_profile():
@@ -6184,5 +6146,45 @@ def test_the_running_chat_follows_a_rename_of_its_profile(
         window.open_profiles_dialog()
         assert window.bridge.session.profile_name == "mock-renamed"
         assert "mock-renamed" in window.settings.providers.profiles
+    finally:
+        window.close()
+
+
+def test_an_imported_setup_is_taken_in_and_the_window_keeps_its_own_state(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import (
+        ProviderProfile,
+        load_app_config,
+        load_providers_config,
+        save_app_config,
+        save_providers_config,
+    )
+    from aida.ui.qt.portability_dialog import BundleReportDialog
+
+    settings = _settings_with_profile()
+    settings.app.active_user = "Jan"
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
+    )
+
+    def fake_import(_parent):
+        providers = load_providers_config()
+        providers.profiles["imported"] = ProviderProfile(name="imported", model="m")
+        save_providers_config(providers)
+        app = load_app_config()
+        app.active_user = "someone-else"
+        save_app_config(app)
+        return "imported 1 profile"
+
+    reports = []
+    monkeypatch.setattr("aida.ui.qt.main_window.import_setup", fake_import)
+    monkeypatch.setattr(BundleReportDialog, "exec", lambda self: reports.append(True))
+    try:
+        window._on_import_setup()
+        assert "imported" in window.settings.providers.profiles
+        assert window.settings.app.active_user == "Jan"
+        assert reports == [True]
     finally:
         window.close()
