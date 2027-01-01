@@ -251,12 +251,22 @@ class ConfigStore:
             settings = load_settings(base_dir)
             known = True
         self.settings = settings
-        self._baselines: dict[str, Any] = {
-            key: copy.deepcopy(getattr(settings, key)) for key in CONFIG_FILES
-        }
-        self._signatures: dict[str, tuple[int, int] | None | str] = {
-            key: (_signature(self.path(key)) if known else "unknown") for key in CONFIG_FILES
-        }
+        self._baselines: dict[str, Any] = {}
+        self._signatures: dict[str, tuple[int, int] | None | str] = {}
+        for key in CONFIG_FILES:
+            # The baseline is the file, not ``settings``: whatever the copy
+            # in memory holds beyond it counts as this side's unsaved edit.
+            self._baselines[key] = copy.deepcopy(getattr(settings, key))
+            self._signatures[key] = "unknown"
+            if not known:
+                continue
+            signature = _signature(self.path(key))
+            try:
+                self._baselines[key] = CONFIG_FILES[key].load(base_dir)
+            except (ConfigFileError, OSError) as exc:
+                _logger.warning("could not read %s: %s", self.path(key), exc)
+                continue
+            self._signatures[key] = signature
         #: Called with the keys of files whose changes made elsewhere an
         #: operation has just taken in (a reload, or a save that merged
         #: them). The GUI redraws what shows them.
@@ -328,7 +338,8 @@ class ConfigStore:
                 return None
             return merged
 
-        written = self._locked_write(key, merge)
+        # What was written is this side's copy now: the save was of it.
+        written = self._locked_write(key, merge, replace_view=True)
         return SaveResult(saved=written, conflicts=conflicts)
 
     def update_workspace(
@@ -366,7 +377,10 @@ class ConfigStore:
                 mutate(workspace)
             return cfg
 
-        self._locked_write("workspaces", apply)
+        def adopt(view: Any, saved: Any) -> None:
+            view.workspaces[name] = copy.deepcopy(saved.workspaces[name])
+
+        self._locked_write("workspaces", apply, adopt=adopt)
         return copy.deepcopy(self.settings.workspaces.workspaces[name])
 
     def delete_workspace(self, name: str) -> None:
@@ -404,12 +418,23 @@ class ConfigStore:
                 mutate(cfg)
             return cfg
 
-        self._locked_write("app", apply)
+        def adopt(view: Any, saved: Any) -> None:
+            for name in [*changes, *dict_entries]:
+                setattr(view, name, copy.deepcopy(getattr(saved, name)))
+
+        self._locked_write("app", apply, adopt=adopt)
         return copy.deepcopy(self._baselines["app"])
 
     # --- internals -----------------------------------------------------------
 
-    def _locked_write(self, key: str, build: Callable[[Any], Any | None]) -> bool:
+    def _locked_write(
+        self,
+        key: str,
+        build: Callable[[Any], Any | None],
+        *,
+        replace_view: bool = False,
+        adopt: Callable[[Any, Any], None] | None = None,
+    ) -> bool:
         """Under the file's lock: read it, let ``build`` make the new
         config from it, write it, take it in. Returns whether anything was
         written. When ``build`` returns None nothing changes at all, not
@@ -423,16 +448,38 @@ class ConfigStore:
             if new is None:
                 return False
             _replace_file_text(path, CONFIG_FILES[key].dump(new.to_dict()))
-            self._take(key, new, _signature(path))
+            self._take(key, new, _signature(path), replace_view=replace_view, adopt=adopt)
         if external:
             self._report({key})
         return True
 
-    def _take(self, key: str, config: Any, signature: tuple[int, int] | None) -> None:
-        """Make ``config`` the file's baseline and this process's copy."""
+    def _take(
+        self,
+        key: str,
+        config: Any,
+        signature: tuple[int, int] | None,
+        *,
+        replace_view: bool = False,
+        adopt: Callable[[Any, Any], None] | None = None,
+    ) -> None:
+        """Make ``config`` (the file as it is now) the baseline, and bring
+        this process's copy up to date with it.
+
+        The copy keeps what it holds beyond the old baseline, as unsaved
+        edits of this side (``merge3``, this side preferred); with
+        ``replace_view`` (after ``save`` wrote it) it becomes ``config``.
+        ``adopt(copy, config)`` then takes from ``config`` what a write just
+        saved, which is this side's edit even where the copy differs.
+        """
+        old_baseline = self._baselines[key]
         self._baselines[key] = copy.deepcopy(config)
         self._signatures[key] = signature
-        view = copy.deepcopy(config)
+        if replace_view:
+            view = copy.deepcopy(config)
+        else:
+            view, _ = merge3(old_baseline, getattr(self.settings, key), config, prefer="mine")
+        if adopt is not None:
+            adopt(view, config)
         if key == "app":
             current = self.settings.app
             for name in WINDOW_STATE_FIELDS:

@@ -47,9 +47,8 @@ from aida.config.settings import (
     merge_list_edits,
     merge_workspace_fields,
     save_workflow,
-    update_app_config,
-    update_workspace_config,
 )
+from aida.config.store import ConfigStore
 from aida.config.users import resolve_active_user, resolve_workspace_for_user
 from aida.core.agent import INTERRUPTIBLE_TOOLS
 from aida.core.confirmation import REMEMBERABLE_ACTIONS, ConfirmAnswer
@@ -181,6 +180,20 @@ def _panel_field_labels(field_names: list[str]) -> str:
 def _panel_fields_differ(a: WorkspaceConfig, b: WorkspaceConfig) -> bool:
     return any(getattr(a, name) != getattr(b, name) for name in PANEL_WORKSPACE_FIELDS)
 
+
+#: How often the window looks for config files another AIDA window saved.
+#: Only a stat() of six small files; a dialog open in this window pauses it.
+CONFIG_POLL_INTERVAL_MS = 2000
+
+#: How the status bar names each config file when its changes are taken in.
+_CONFIG_FILE_LABELS = {
+    "app": "settings",
+    "providers": "providers",
+    "workspaces": "workspaces",
+    "mcp": "MCP servers",
+    "knowledge": "knowledge bases",
+    "schedules": "schedules",
+}
 
 #: Text colour of the status-bar badge shown while relaxed mode is on: an
 #: orange that reads on light and dark backgrounds.
@@ -393,9 +406,22 @@ class MainWindow(QMainWindow):
         self._dialog_size_timer.setInterval(0)
         self._dialog_size_timer.timeout.connect(self._flush_dialog_sizes)
         dialog_sizes.attach(lambda: self.settings.app.dialog_sizes, self._on_dialog_size_recorded)
+        #: Every read and write of the config files goes through this
+        #: (``aida.config.store``): saves merge with what other AIDA windows
+        #: saved, and their changes are taken in while this window is open.
+        self.config_store = ConfigStore(self.settings)
+        self.config_store.on_external_change = self._on_config_changed_elsewhere
+        self._pending_config_changes: set[str] = set()
+        #: Set once the window starts closing: no more redraws for config
+        #: changes, since the chat loop they reach may already be gone.
+        self._closing = False
+        self._config_poll_timer = QTimer(self)
+        self._config_poll_timer.setInterval(CONFIG_POLL_INTERVAL_MS)
+        self._config_poll_timer.timeout.connect(self._poll_config_files)
 
         self._build_ui()
         self._wire_ui_signals()
+        self._config_poll_timer.start()
 
         # Only runs between turn_started and turn_finished — see
         # USAGE_REFRESH_INTERVAL_MS and _on_usage_refresh_tick. Idle totals
@@ -1710,7 +1736,7 @@ class MainWindow(QMainWindow):
         failed write is logged: it is bookkeeping, not the user's work."""
         changes = {name: getattr(self.settings.app, name) for name in names}
         try:
-            update_app_config(changes)
+            self.config_store.update_app(changes)
         except (ConfigFileError, ConfigLockTimeoutError, OSError) as exc:
             self._logger.warning("could not save %s to config.yaml: %s", ", ".join(names), exc)
 
@@ -1725,7 +1751,7 @@ class MainWindow(QMainWindow):
             return
         pending, self._pending_dialog_sizes = self._pending_dialog_sizes, {}
         try:
-            update_app_config(dict_entries={"dialog_sizes": pending})
+            self.config_store.update_app(dict_entries={"dialog_sizes": pending})
         except (ConfigFileError, ConfigLockTimeoutError, OSError) as exc:
             self._logger.warning("could not save dialog sizes to config.yaml: %s", exc)
 
@@ -2847,17 +2873,25 @@ class MainWindow(QMainWindow):
         return self.folder_display.has_unsaved_changes or self.security_panel.has_unsaved_changes
 
     def _save_workspace_fields(
-        self, changes: dict, *, mutate=None, create_if_missing: bool = True
+        self,
+        changes: dict,
+        *,
+        mutate=None,
+        create_if_missing: bool = True,
+        also_takes: tuple[str, ...] = (),
     ) -> bool:
         """Save these fields of the active workspace to workspaces.yaml, over
-        what the file holds now (``update_workspace_config``), and update
-        the saved copy in ``self.settings`` and this window's copy to match.
+        what the file holds now (``ConfigStore.update_workspace``), and
+        update this window's copy to match.
 
         Only the given fields are written: unsaved edits in other panels
         stay unsaved, and what the workspace editor or another window saved
-        is kept. ``create_if_missing`` saves a workspace not yet in the file
-        from its saved copy in ``self.settings``. Returns False, with a
-        status-bar message, when nothing was written.
+        is kept. ``mutate`` edits the workspace as saved now (a merge);
+        ``also_takes`` names the fields it writes, so this window's copy
+        takes the saved value of those too. ``create_if_missing`` saves a
+        workspace not yet in the file from its saved copy in
+        ``self.settings``. Returns False, with a status-bar message, when
+        nothing was written.
         """
         draft = self._current_workspace_config
         if draft is None:
@@ -2870,7 +2904,7 @@ class MainWindow(QMainWindow):
             )
             return False
         try:
-            on_disk = update_workspace_config(
+            written = self.config_store.update_workspace(
                 name,
                 changes,
                 if_missing=saved if create_if_missing else None,
@@ -2882,9 +2916,7 @@ class MainWindow(QMainWindow):
             self._logger.warning("could not save workspace %s: %s", name, exc)
             self.statusBar().showMessage(f"Could not save workspace {name}: {exc}", 10000)
             return False
-        written = on_disk.workspaces[name]
-        self.settings.workspaces.workspaces[name] = written
-        for field_name in changes:
+        for field_name in dict.fromkeys([*changes, *also_takes]):
             setattr(draft, field_name, copy.deepcopy(getattr(written, field_name)))
             if field_name in PANEL_WORKSPACE_FIELDS and self._workspace_baseline is not None:
                 setattr(
@@ -3309,14 +3341,23 @@ class MainWindow(QMainWindow):
         if self._current_workspace_config is None:
             self.statusBar().showMessage("No active workspace to save skills to", 5000)
             return
-        if not self._save_workspace_fields({"skills": self.skills_panel.checked_skills()}):
+        base = list(self._current_workspace_config.skills)
+        mine = self.skills_panel.checked_skills()
+
+        def merge_skills(saved) -> None:
+            saved.skills = merge_list_edits(base, mine, saved.skills)
+
+        if not self._save_workspace_fields({}, mutate=merge_skills, also_takes=("skills",)):
             return
         self.skills_panel.set_unsaved(False)
-        self.statusBar().showMessage(
+        kept = [name for name in self._current_workspace_config.skills if name not in mine]
+        message = (
             f"Saved skills to workspace {self._current_workspace_config.name} — "
-            "future chats in it start with them too",
-            5000,
+            "future chats in it start with them too"
         )
+        if kept:
+            message += f"; kept {', '.join(kept)}, added in another window"
+        self.statusBar().showMessage(message, 8000)
 
     # --- quick tasks (B14) ---------------------------------------------------
 
@@ -3373,13 +3414,21 @@ class MainWindow(QMainWindow):
             )
             self._logger.warning("quick task edit discarded: no active workspace")
             return
-        if not self._save_workspace_fields(
-            {"quick_tasks": [QuickTask(name=t.name, text=t.text) for t in tasks]}
-        ):
+        # Merged with the list as saved now: tasks another window added or
+        # removed since this one loaded them stay added or removed.
+        base = list(self._current_workspace_config.quick_tasks)
+        mine = [QuickTask(name=t.name, text=t.text) for t in tasks]
+
+        def merge_tasks(saved) -> None:
+            saved.quick_tasks = merge_list_edits(base, mine, saved.quick_tasks)
+
+        if not self._save_workspace_fields({}, mutate=merge_tasks, also_takes=("quick_tasks",)):
             return
+        if self._current_workspace_config.quick_tasks != mine:
+            self._refresh_quick_tasks_panel()
         self._logger.info(
             "saved %d quick task(s) to workspace %s",
-            len(tasks),
+            len(self._current_workspace_config.quick_tasks),
             self._current_workspace_config.name,
         )
 
@@ -3392,10 +3441,11 @@ class MainWindow(QMainWindow):
         flushes any pending save for the *outgoing* workspace first, so
         switching workspaces mid-sentence can't write one workspace's notes
         into another."""
-        if self._current_workspace_config is not None:
-            self.notes_panel.set_notes(self._current_workspace_config.notes)
-        else:
-            self.notes_panel.set_notes("")
+        text = self._current_workspace_config.notes if self._current_workspace_config else ""
+        # Only when it differs: resetting identical text would move the
+        # cursor of someone typing whenever another field was taken in.
+        if self.notes_panel.notes() != text:
+            self.notes_panel.set_notes(text)
         self.notes_panel.setEnabled(self._current_workspace_config is not None)
 
     def _on_notes_changed(self, text: str) -> None:
@@ -3408,13 +3458,51 @@ class MainWindow(QMainWindow):
             )
             self._logger.warning("workspace notes edit discarded: no active workspace")
             return
-        if not self._save_workspace_fields({"notes": text}):
+        base = self._current_workspace_config.notes
+        elsewhere: list[str] = []
+
+        def merge_notes(saved) -> None:
+            # Notes are free text, so a change made here and one made in
+            # another window since this one loaded the notes cannot both be
+            # kept automatically; the saved text is left for the question.
+            if saved.notes in (base, text):
+                saved.notes = text
+            else:
+                elsewhere.append(saved.notes)
+
+        if not self._save_workspace_fields({}, mutate=merge_notes):
             return
+        if elsewhere and not self._resolve_notes_conflict(text, elsewhere[0]):
+            return
+        self._current_workspace_config.notes = text
         self._logger.info(
             "saved %d chars of notes to workspace %s",
             len(text),
             self._current_workspace_config.name,
         )
+
+    def _resolve_notes_conflict(self, mine: str, theirs: str) -> bool:
+        """The notes were changed here and in another window. Ask which to
+        keep; True when this window's text was saved."""
+        name = self._current_workspace_config.name
+        box = QMessageBox(self)
+        box.setWindowTitle("Notes Changed in Another Window")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setTextFormat(Qt.TextFormat.PlainText)  # holds a workspace name
+        box.setText(
+            f"The notes of workspace {name} were also changed in another AIDA window. "
+            "Which do you want to keep?"
+        )
+        box.setDetailedText(f"Notes saved in the other window:\n\n{theirs}")
+        keep_mine = box.addButton("Keep Mine", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Use the Other Window's", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(keep_mine)
+        box.exec()
+        if box.clickedButton() is keep_mine:
+            return self._save_workspace_fields({"notes": mine})
+        self._current_workspace_config.notes = theirs
+        self.notes_panel.set_notes(theirs)
+        return False
 
     # --- column widths --------------------------------------------------------
 
@@ -3974,33 +4062,71 @@ class MainWindow(QMainWindow):
         # effect immediately, same as the font size above, instead of only
         # applying on the next launch.
         configure_logging(self.settings.app.log_level)
-        # Bug report: "Give user control on number of iterations." Patched
-        # directly onto the *running* AgentLoop too — not just saved for the
-        # next session start — same "takes effect immediately" treatment as
-        # font size/log level above.
-        if self.bridge.session is not None:
-            self.bridge.session.loop.max_iterations = self.settings.app.max_agent_iterations
-            self.bridge.session.loop.auto_continue_on_stall = (
-                self.settings.app.auto_continue_on_stall
-            )
-            self.bridge.session.loop.loop_nudge_threshold = self.settings.app.loop_nudge_threshold
-        # Bug report (2026-11): a folder added to the global allowed list
-        # still prompted in the open chat — the guard's roots were fixed at
-        # session start. Same "takes effect immediately" treatment; the
-        # session ignores an unchanged list.
-        self.bridge.update_global_allowed_folders(self.settings.app.allowed_folders)
-        # The global allowed commands, likewise, and the Security panel's
-        # read-only "Also allowed in every workspace" line.
-        self.bridge.update_global_command_allowlist(self.settings.app.command_allowlist)
-        self.security_panel.set_global_allowlist(list(self.settings.app.command_allowlist))
-        # Same "takes effect immediately" treatment: the scheduler reads
-        # its quiet period from this live object every tick, so a changed
-        # value applies to the very next one rather than at next launch.
-        self.scheduler_bridge.activity.quiet_period_seconds = (
-            self.settings.app.scheduler_quiet_period_seconds
-        )
+        self._apply_app_settings_to_session()
         if relaxed_warning:
             QMessageBox.warning(self, "Relaxed Mode", plain_text_html(relaxed_warning))
+
+    def _apply_app_settings_to_session(self) -> None:
+        """Make the running chat and the panels follow ``self.settings.app``:
+        after Settings → OK, and when another window saved config.yaml. All
+        of these take effect at once rather than at the next launch."""
+        app = self.settings.app
+        if self.bridge.session is not None:
+            self.bridge.session.loop.max_iterations = app.max_agent_iterations
+            self.bridge.session.loop.auto_continue_on_stall = app.auto_continue_on_stall
+            self.bridge.session.loop.loop_nudge_threshold = app.loop_nudge_threshold
+        # The guard's roots and allowed commands were fixed at session start
+        # (bug report, 2026-11); the session ignores an unchanged list.
+        self.bridge.update_global_allowed_folders(app.allowed_folders)
+        self.bridge.update_global_command_allowlist(app.command_allowlist)
+        self.security_panel.set_global_allowlist(list(app.command_allowlist))
+        # The scheduler reads its quiet period from this live object each tick.
+        self.scheduler_bridge.activity.quiet_period_seconds = app.scheduler_quiet_period_seconds
+
+    # --- config files changed by another window ------------------------------
+
+    def _on_config_changed_elsewhere(self, keys: set[str]) -> None:
+        """``ConfigStore`` took in changes another AIDA window saved (a
+        reload, or a save of ours that merged them). Redrawn on the next
+        turn of the event loop, and never under an open dialog."""
+        self._pending_config_changes |= keys
+        QTimer.singleShot(0, self, self._apply_config_changes)
+
+    def _poll_config_files(self) -> None:
+        """Take in config files another window saved. Paused while a dialog
+        is open: it reads the files itself when it opens, and its list must
+        not change under the user's hands."""
+        if self._closing or QApplication.activeModalWidget() is not None:
+            return
+        self.config_store.reload_changed()
+        self._apply_config_changes()
+
+    def _apply_config_changes(self) -> None:
+        if (
+            self._closing
+            or not self._pending_config_changes
+            or QApplication.activeModalWidget() is not None
+        ):
+            return
+        keys, self._pending_config_changes = self._pending_config_changes, set()
+        if "workspaces" in keys:
+            # A notes edit still waiting to be saved is saved first, against
+            # the notes this window loaded, so a change from the other window
+            # is asked about rather than overwritten.
+            self.notes_panel.flush()
+            self._refresh_workspace_selector()
+            self._reload_workspace_after_editor()
+        if "providers" in keys:
+            self._refresh_profile_selector()
+        if "mcp" in keys:
+            self._refresh_mcp_panel()
+        if "knowledge" in keys:
+            self._refresh_knowledge_panel()
+        if "app" in keys:
+            self._apply_app_settings_to_session()
+            self._refresh_conversations_sidebar()
+        names = ", ".join(_CONFIG_FILE_LABELS[key] for key in sorted(keys))
+        self.statusBar().showMessage(f"Took in changes saved in another AIDA window: {names}", 6000)
 
     def _save_settings_dialog_fields(
         self, opened_with: AppConfig, edited: AppConfig, changed: list[str]
@@ -4025,7 +4151,7 @@ class MainWindow(QMainWindow):
                 setattr(cfg, name, copy.deepcopy(value))
 
         try:
-            return update_app_config(mutate=apply_edits)
+            return self.config_store.update_app(mutate=apply_edits)
         except (ConfigFileError, ConfigLockTimeoutError, OSError) as exc:
             QMessageBox.warning(
                 self,
@@ -4039,6 +4165,8 @@ class MainWindow(QMainWindow):
     # --- shutdown ----------------------------------------------------------
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._closing = True
+        self._config_poll_timer.stop()
         # Notes are saved a beat after typing stops (NotesPanel debounces),
         # so quitting immediately after the last keystroke would otherwise
         # drop that keystroke on the floor.

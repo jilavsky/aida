@@ -6014,3 +6014,147 @@ def test_an_mcp_group_set_from_the_groups_dialog_reaches_the_open_workspace(
         assert window.settings.workspaces.workspaces["use-ws"].mcp_group == "ops"
     finally:
         window.close()
+
+
+# --- config changes saved by another AIDA window (L1) -------------------------
+
+
+def _window_on_workspace(qapp, loop_thread, monkeypatch, **fields):
+    settings = _settings_with_profile()
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "use-ws": WorkspaceConfig(
+                name="use-ws", profile="mock-profile", mcp_group="none", **fields
+            )
+        }
+    )
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
+    )
+    assert pump_until(qapp, lambda: window._current_workspace_config is not None)
+    return window
+
+
+def test_notes_saved_in_another_window_show_up_here(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="old")
+    try:
+        update_workspace_config("use-ws", {"notes": "written in the other window"})
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "written in the other window"
+        assert "another AIDA window" in window.statusBar().currentMessage()
+    finally:
+        window.close()
+
+
+def test_nothing_is_taken_in_while_a_dialog_is_open(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+    from aida.ui.qt._qt import QWidget
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="old")
+    try:
+        update_workspace_config("use-ws", {"notes": "new"})
+        dialog = QWidget()
+        monkeypatch.setattr(QApplication, "activeModalWidget", staticmethod(lambda: dialog))
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "old"
+        monkeypatch.setattr(QApplication, "activeModalWidget", staticmethod(lambda: None))
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "new"
+    finally:
+        window.close()
+
+
+def test_quick_tasks_added_in_two_windows_are_both_kept(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """R11: the last save used to win. Each window's addition survives."""
+    from aida.config.settings import QuickTask, update_workspace_config
+    from aida.ui.qt.quick_tasks_panel import QuickTaskData
+
+    window = _window_on_workspace(
+        qapp, loop_thread, monkeypatch, quick_tasks=[QuickTask(name="A", text="a")]
+    )
+    try:
+        update_workspace_config(
+            "use-ws",
+            {"quick_tasks": [QuickTask(name="A", text="a"), QuickTask(name="B", text="b")]},
+        )
+        # This window has not polled yet: it adds C to the list it loaded.
+        window._on_quick_tasks_changed([QuickTaskData("A", "a"), QuickTaskData("C", "c")])
+        saved = [t.name for t in get_workspace(load_settings(), "use-ws").quick_tasks]
+        assert saved == ["A", "B", "C"]
+        assert [t.name for t in window._current_workspace_config.quick_tasks] == ["A", "B", "C"]
+    finally:
+        window.close()
+
+
+def test_notes_changed_in_both_windows_ask_which_to_keep(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="start")
+    clicks = iter(["Keep Mine", "Use the Other Window's"])
+    asked = []
+
+    def _fake_exec(box):
+        asked.append(box.text())
+        label = next(clicks)
+        next(b for b in box.buttons() if b.text() == label).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+    try:
+        update_workspace_config("use-ws", {"notes": "theirs 1"})
+        window.notes_panel.notes_changed.emit("mine 1")
+        assert "also changed in another AIDA window" in asked[0]
+        assert get_workspace(load_settings(), "use-ws").notes == "mine 1"
+
+        update_workspace_config("use-ws", {"notes": "theirs 2"})
+        window.notes_panel.notes_changed.emit("mine 2")
+        assert get_workspace(load_settings(), "use-ws").notes == "theirs 2"
+        assert window.notes_panel.notes() == "theirs 2"
+    finally:
+        window.close()
+
+
+def test_a_change_to_another_field_does_not_disturb_notes_being_typed(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_workspace_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch, notes="draft")
+    try:
+        window.notes_panel._edit.setPlainText("draft, still typing")  # pending save
+        update_workspace_config("use-ws", {"python_interpreter": "/opt/py"})
+        window._poll_config_files()
+        assert window.notes_panel.notes() == "draft, still typing"
+        saved = get_workspace(load_settings(), "use-ws")
+        assert saved.notes == "draft, still typing"  # flushed, not overwritten
+        assert saved.python_interpreter == "/opt/py"
+    finally:
+        window.close()
+
+
+def test_global_allowed_commands_saved_elsewhere_reach_this_window(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.config.settings import update_app_config
+
+    window = _window_on_workspace(qapp, loop_thread, monkeypatch)
+    pushed = []
+    monkeypatch.setattr(window.bridge, "update_global_command_allowlist", pushed.append)
+    try:
+        update_app_config({"command_allowlist": ["git status"]})
+        window._poll_config_files()
+        assert window.settings.app.command_allowlist == ["git status"]
+        assert pushed == [["git status"]]
+    finally:
+        window.close()

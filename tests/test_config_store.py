@@ -267,3 +267,26 @@ def test_changed_on_disk_lists_files_without_reading_them(tmp_path: Path):
     a.update_app({"font_size": 13})
     assert b.changed_on_disk() == ["app"]
     assert b.settings.app.font_size != 13
+
+
+def test_an_unsaved_edit_in_memory_survives_writes_and_reloads(tmp_path: Path):
+    """The baseline is the file; what the copy in memory holds beyond it is
+    this side's own edit, kept until it is saved or replaced."""
+    a, b = _two_windows(tmp_path)
+    b.settings.app.auto_title_conversations = False  # not saved
+    b.update_app({"font_size": 13})
+    assert b.settings.app.auto_title_conversations is False
+    a.update_app({"log_level": "DEBUG"})
+    b.reload_changed()
+    assert b.settings.app.auto_title_conversations is False
+    assert b.settings.app.log_level == "DEBUG"
+
+
+def test_a_whole_file_save_makes_the_copy_what_was_written(tmp_path: Path):
+    _with_workspaces(tmp_path, "w1")
+    a, b = _two_windows(tmp_path)
+    a.settings.workspaces.workspaces["w1"].notes = "A"
+    a.save("workspaces")
+    b.settings.workspaces.workspaces["w1"].notes = "B"
+    b.save("workspaces", prefer="theirs")
+    assert b.settings.workspaces.workspaces["w1"].notes == "A"

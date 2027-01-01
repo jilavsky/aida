@@ -1990,6 +1990,10 @@ def merge_list_edits(base: list[Any], mine: list[Any], theirs: list[Any]) -> lis
     an item either side removed stays removed. Returns a new list; the
     items are not copied.
     """
+    if theirs == base:
+        return list(mine)  # changed here only: exactly as edited, order too
+    if mine == base:
+        return list(theirs)
     removed = [item for item in base if item not in mine]
     added = [item for item in mine if item not in base]
     merged = [item for item in theirs if item not in removed]

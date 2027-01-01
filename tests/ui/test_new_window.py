@@ -132,7 +132,7 @@ def test_closing_a_new_window_does_not_save_app_config(
 ):
     saved = []
     monkeypatch.setattr(
-        "aida.ui.qt.main_window.update_app_config", lambda *a, **k: saved.append((a, k))
+        "aida.config.store.ConfigStore.update_app", lambda *a, **k: saved.append((a, k))
     )
     # Only saves made by closeEvent count: session start legitimately saves
     # the last workspace/profile in both kinds of window.
@@ -154,7 +154,7 @@ def test_dragging_a_column_in_a_new_window_does_not_save_widths(
     geometry; a New Window keeps its own for as long as it is open."""
     saved = []
     monkeypatch.setattr(
-        "aida.ui.qt.main_window.update_app_config", lambda *a, **k: saved.append((a, k))
+        "aida.config.store.ConfigStore.update_app", lambda *a, **k: saved.append((a, k))
     )
     for is_new_window in (True, False):
         window = _make_window(qapp, loop_thread, monkeypatch, is_new_window=is_new_window)
@@ -163,7 +163,8 @@ def test_dragging_a_column_in_a_new_window_does_not_save_widths(
             sizes = window._splitter.sizes()
             window._splitter.setSizes([sizes[0] + 40, sizes[1], max(sizes[2] - 40, 1)])
             window._save_splitter_sizes()  # what the drag's debounce timer calls
-            wrote_widths = any("splitter_sizes" in (a[0] if a else {}) for a, _k in saved)
+            # a[0] is the store; a[1] the changed fields.
+            wrote_widths = any("splitter_sizes" in (a[1] if len(a) > 1 else {}) for a, _k in saved)
             assert wrote_widths is not is_new_window
         finally:
             window.close()
