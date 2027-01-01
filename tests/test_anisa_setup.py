@@ -70,7 +70,12 @@ def test_server_config_puts_the_candidates_environment_first_on_path(tmp_path: P
     bin_dir.mkdir(parents=True)
     (bin_dir / SCRIPT_NAME).write_text("", encoding="utf-8")
     config = anisa_server_config(ScriptCandidate(command=str(bin_dir / SCRIPT_NAME)))
-    assert config.env["PATH"].split(os.pathsep)[0] == str(bin_dir)
+    entries = config.env["PATH"].split(os.pathsep)
+    # The environment's own folders come first: bin/ on POSIX; on Windows
+    # the prefix, then Library\bin ... Scripts, as `conda activate` does.
+    prefix = bin_dir.parent
+    assert str(bin_dir) in entries[:6]
+    assert Path(entries[0]) in (bin_dir, prefix)
 
 
 def test_server_config_custom_name_and_groups():
