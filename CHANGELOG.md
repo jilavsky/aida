@@ -16,6 +16,9 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ## [Unreleased]
 
+### Changed
+- Docs: Anisa added to the family navbar.
+
 
 ## [1.1.4] - 2026-12-23
 
