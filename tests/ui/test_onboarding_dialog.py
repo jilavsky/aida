@@ -107,7 +107,7 @@ def test_add_workspace_opens_workspace_management_dialog(
 # --- the combined pyIrena / Bernardyn button ------------------------------
 
 
-def _detect(monkeypatch, *, pyirena: bool, bernardyn: bool) -> None:
+def _detect(monkeypatch, *, pyirena: bool, bernardyn: bool, anisa: bool = False) -> None:
     monkeypatch.setattr(
         "aida.ui.qt.onboarding_dialog.find_pyirena_mcp",
         (lambda: [object()]) if pyirena else list,
@@ -115,6 +115,10 @@ def _detect(monkeypatch, *, pyirena: bool, bernardyn: bool) -> None:
     monkeypatch.setattr(
         "aida.ui.qt.onboarding_dialog.find_bernardyn_mcp",
         (lambda: [object()]) if bernardyn else list,
+    )
+    monkeypatch.setattr(
+        "aida.ui.qt.onboarding_dialog.find_anisa_mcp",
+        (lambda: [object()]) if anisa else list,
     )
 
 
@@ -170,3 +174,30 @@ def test_mcp_tools_button_adds_both_when_both_are_installed(
     dialog._on_add_mcp_tools()
 
     assert called == ["pyirena", "bernardyn"]
+
+
+def test_mcp_tools_button_adds_anisa_too_when_it_is_installed(
+    qapp, aida_home: Path, records_home: Path, monkeypatch
+):
+    _detect(monkeypatch, pyirena=True, bernardyn=False, anisa=True)
+    dialog = OnboardingDialog(load_settings(), None, aida_home / "skills")
+    assert dialog._mcp_tools_button.text() == "Add pyIrena + Anisa MCP Tools…"
+
+    called: list[str] = []
+
+    class _FakeMcpDialog:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def add_pyirena(self):
+            called.append("pyirena")
+
+        def add_bernardyn(self):
+            called.append("bernardyn")
+
+        def add_anisa(self):
+            called.append("anisa")
+
+    monkeypatch.setattr("aida.ui.qt.mcp_management_dialog.McpManagementDialog", _FakeMcpDialog)
+    dialog._on_add_mcp_tools()
+    assert called == ["pyirena", "anisa"]

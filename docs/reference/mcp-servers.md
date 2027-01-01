@@ -163,6 +163,7 @@ aida mcp server list                 # one line per configured server
 aida mcp server show pyirena-mcp     # full config for one server
 aida mcp server edit pyirena-mcp --groups pyirena-analysis,pyirena-fitting
 aida mcp server rename pyirena-mcp pyirena   # also rewrites pre-approved tool names
+aida mcp add-anisa                   # one-click setups: add-pyirena, add-bernardyn, add-matilda
 aida mcp server remove pyirena-mcp   # prompts unless --yes is given
 ```
 
@@ -236,17 +237,17 @@ full front end over the same `mcp.json` the CLI edits (changes are saved
 immediately, no separate "Save" step for most actions).
 
 ```{figure} img/mcp-servers/mcp-servers-01-dialog.png
-:alt: The MCP Servers dialog. On the left the server list (pyirena stopped, usaxscontrol-instrument stopped) and a column of buttons: Add Server, Add pyIrena, Add Bernardyn, Remove, Start, Stop, Restart, Test Connection, Import mcp.json, Groups, Skills. On the right the Details, Tools and Log tabs; Details shows the pyirena server's command, env, groups and skills, with an Edit button. Numbered circles mark the parts described in the legend.
+:alt: The MCP Servers dialog. On the left the server list (pyirena stopped, usaxscontrol-instrument stopped) and below it the buttons in three headed groups, two per row: Add a server (Add Server, Import mcp.json, Add pyIrena, Add Bernardyn, Add Anisa), Selected server (Start, Stop, Restart, Test Connection, Rename, Remove) and All servers (Groups, Skills). On the right the Details, Tools and Log tabs; Details shows the pyirena server's command, env, groups and skills, with an Edit button. Numbered circles mark the parts described in the legend.
 
 **Configure → MCP Servers…** with two configured servers, neither running.
 ```
 
 1. **Server list**, with each server's live state.
-2. **Add Server…**, and the one-click **Add pyIrena…** / **Add Bernardyn…**; then **Remove…**
-   (**Rename…**, added since this picture, sits just above it).
-3. **Start / Stop / Restart**.
-4. **Test Connection**.
-5. **Import mcp.json…**, **Groups…** and **Skills…**.
+2. *Add a server*: **Add Server…**, **Import mcp.json…** and the one-click
+   **Add pyIrena…**, **Add Bernardyn…** and **Add Anisa…**.
+3. *Selected server*: **Start / Stop / Restart**, **Rename…** and **Remove…**.
+4. **Test Connection**, in the same group.
+5. *All servers*: **Groups…** and **Skills…**.
 6. **Details / Tools / Log** tabs for the selected server.
 7. **Edit…** opens the server form.
 

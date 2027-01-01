@@ -1,4 +1,5 @@
-"""``form_layout()``: the one way the GUI builds a ``QFormLayout``.
+"""``form_layout()``: the one way the GUI builds a ``QFormLayout``; and
+``button_grid()``, for buttons stacked in rows.
 
 ``QFormLayout``'s field growth policy defaults per style, and the macOS
 style's default is ``FieldsStayAtSizeHint``: line edits keep their natural
@@ -7,14 +8,29 @@ form in AIDA lets its fields grow instead (``AllNonFixedFieldsGrow``), the
 behaviour the Fusion and Windows styles already have.
 ``tests/ui/test_forms.py`` keeps other modules from constructing a
 ``QFormLayout`` directly.
+
+The macOS style also tells layouts that a push button is smaller than its
+widget (the native bezel sits inside transparent margins), while the
+raised-button stylesheet paints the whole widget; stacked rows then
+overlap. ``button_grid()`` lays its buttons out by their widget
+rectangles, so rows keep the grid's spacing on every style.
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
-from aida.ui.qt._qt import QComboBox, QFormLayout, QMessageBox, Qt, QWidget
+from aida.ui.qt._qt import (
+    QComboBox,
+    QFormLayout,
+    QGridLayout,
+    QMessageBox,
+    QPushButton,
+    Qt,
+    QWidget,
+)
 from aida.workspace.command_allowlist import broad_pattern_warnings
 from aida.workspace.safety import SAFETY_MODE_DESCRIPTIONS, SAFETY_MODE_LABELS
 
@@ -31,6 +47,28 @@ def form_layout(parent: QWidget | None = None) -> QFormLayout:
     form = QFormLayout(parent) if parent is not None else QFormLayout()
     form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
     return form
+
+
+def button_grid(buttons: Sequence[QPushButton], columns: int = 2) -> QGridLayout:
+    """Return a grid holding ``buttons`` row by row, ``columns`` per row.
+
+    The columns share the width equally, and each button is laid out by its
+    widget rectangle (``WA_LayoutUsesWidgetRect``), so the rows stay
+    ``verticalSpacing()`` apart under the macOS style too.
+
+    Args:
+        buttons: The buttons, in reading order.
+        columns: Buttons per row.
+    """
+    grid = QGridLayout()
+    grid.setHorizontalSpacing(6)
+    grid.setVerticalSpacing(6)
+    for position, button in enumerate(buttons):
+        button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+        grid.addWidget(button, position // columns, position % columns)
+    for column in range(columns):
+        grid.setColumnStretch(column, 1)
+    return grid
 
 
 def python_browse_start(current: str | None) -> str:
