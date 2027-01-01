@@ -40,11 +40,16 @@ pip install -e ".[dev,gui,docs,science]"         # or: conda env create -f envir
 ruff check . && ruff format --check .
 pytest --ignore=tests/ui                          # non-GUI suite
 QT_QPA_PLATFORM=offscreen pytest tests/ui         # GUI suite, run separately (see ci.yml)
-pip install -r docs/requirements.txt && sphinx-build -W --keep-going -b html docs docs/_build/html
+/opt/miniconda3/envs/aida/bin/sphinx-build -W --keep-going -b html docs /tmp/aida-docs
 ```
 
 The `docs` extra is the document-reading libraries (PDF, Word, ...), not the
-Sphinx toolchain; that lives only in `docs/requirements.txt`.
+Sphinx toolchain; that lives only in `docs/requirements.txt`, which
+`environment.yml` installs into the `aida` env. Build the docs with that env's
+`sphinx-build`, not a separate docs env (`conf.py` reads the installed
+`aida-workbench` version, and Read the Docs also builds with the package installed). The pins
+need Python 3.13; if `sphinx-build` is missing, run
+`/opt/miniconda3/envs/aida/bin/python -m pip install -r docs/requirements.txt`.
 
 Run the two pytest invocations separately, as CI does: combined in one
 process, Qt object churn has caused rare native crashes.

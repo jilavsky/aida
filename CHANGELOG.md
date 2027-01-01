@@ -16,6 +16,8 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ## [Unreleased]
 
+- **Python range aligned with pyIrena, Bernardyn and Anisa:** all four require 3.11+ with no upper bound in `requires-python`; conda environments cap below 3.14. `environment.yml` now asks for `python>=3.11,<3.14` instead of pinning 3.11.
+
 ### Added
 
 - **Pin and archive conversations.** Right-click one or more conversations in the sidebar → **Pin to Top** lists them under **Pinned**, above the date groups, for work you return to over weeks. **Archive** hides them from the list without deleting anything; **Show archived (N)** under the list shows them dimmed in their usual date group, and a search always includes them. Pinned and archived conversations are never deleted by **Clean Up…**, and `aida conversations list` marks them. Neither changes a conversation's timestamp. The conversation database gains two empty columns (schema version 9); existing conversations are unchanged, and an older AIDA opens the upgraded database as before. See [Pin and archive conversations](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/organizing-conversations.html#pin-and-archive-conversations).

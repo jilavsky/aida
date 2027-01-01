@@ -2,7 +2,7 @@ name: aida
 channels:
   - conda-forge
 dependencies:
-  - python=3.11
+  - python>=3.11,<3.14
   - pip
   # The `science` extra, from conda-forge rather than pip: h5py's HDF5
   # library and matplotlib's binary pieces are better served by conda.
@@ -14,3 +14,6 @@ dependencies:
       # Matches what CI installs, so the documented conda path exercises
       # the same optional-import branches CI does.
       - -e .[gui,docs,science,dev]
+      # Sphinx toolchain for the docs build (sphinx-build -W). Its pins need
+      # Python 3.13, which a fresh create picks; a 3.11/3.12 env fails here.
+      - -r docs/requirements.txt
