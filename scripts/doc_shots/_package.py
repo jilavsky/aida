@@ -53,17 +53,43 @@ MAIN_SIZE = (1600, 940)
 _SECRET_PREFIX = "AIDA_SECRET_"
 
 
+#: The AIDA_HOME ``isolate_settings`` set; ``None`` until it has run.
+_ISOLATED_HOME: str | None = None
+
+
 def isolate_settings(scratch: Path) -> None:
     """Point every settings/state location of AIDA into *scratch*."""
+    global _ISOLATED_HOME
     scratch.mkdir(parents=True, exist_ok=True)
     home = scratch / "home"
     home.mkdir(exist_ok=True)
     os.environ["AIDA_HOME"] = str(scratch / "aida-home")
+    _ISOLATED_HOME = os.environ["AIDA_HOME"]
     os.environ["HOME"] = str(home)
     os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
     os.environ.pop("AIDA_USER", None)
     for name in [n for n in os.environ if n.startswith(_SECRET_PREFIX)]:
         del os.environ[name]
+
+
+def require_isolated() -> None:
+    """Refuse to write shot settings anywhere but the scratch AIDA_HOME.
+
+    The helpers below save config files and conversations through AIDA's
+    own API, which writes to the real ``~/.aida`` unless
+    ``isolate_settings`` ran first (``make_doc_screenshots.py`` does that
+    on import). Each of them calls this before writing anything.
+
+    Raises:
+        RuntimeError: ``isolate_settings`` has not run, or AIDA_HOME has
+            since been pointed elsewhere.
+    """
+    if _ISOLATED_HOME is None or os.environ.get("AIDA_HOME") != _ISOLATED_HOME:
+        raise RuntimeError(
+            "doc_shots would write to your real AIDA settings: call "
+            "_package.isolate_settings(scratch) first, or run the shot through "
+            "scripts/make_doc_screenshots.py --only <id>"
+        )
 
 
 _RUN_LOCK = None
@@ -126,6 +152,7 @@ def shown_folder(*parts: str) -> str:
 
 def reset_docs_tmp() -> None:
     """Empty ``<tmp>/aida-docs`` so every run starts from the same folders."""
+    require_isolated()
     shutil.rmtree(DOCS_TMP, ignore_errors=True)
     DOCS_TMP.mkdir(parents=True)
 
@@ -137,6 +164,7 @@ def standard_settings(*, with_pyirena: bool = True):
     (a ``secret_ref``, never a value). Written to the scratch AIDA_HOME
     and returned as a loaded ``Settings``.
     """
+    require_isolated()
     from aida.config.settings import (
         McpConfig,
         McpServerConfig,
@@ -251,6 +279,7 @@ def seed_conversation(spec_file: str, *, when: datetime) -> str:
     artifact recorded right after that message, as the live tool loop does.
     Returns the conversation id.
     """
+    require_isolated()
     from aida.artifacts.base import ImageArtifact
     from aida.artifacts.store import ArtifactStore
     from aida.persistence.store import TITLE_GENERATED, ConversationStore
