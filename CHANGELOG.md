@@ -16,7 +16,20 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 ## [Unreleased]
 
-- **Python range aligned with pyIrena, Bernardyn and Anisa:** all four require 3.11+ with no upper bound in `requires-python`; conda environments cap below 3.14. `environment.yml` now asks for `python>=3.11,<3.14` instead of pinning 3.11.
+## [1.1.5] - 2027-01-01
+
+Conversations can be pinned and archived, and the open one is marked. Stop
+now ends a running script at once and no longer waits for most MCP calls,
+while instrument actions are still waited for. Provider profiles, MCP
+servers and groups can be renamed everywhere at once, two AIDA windows
+merge each other's saved changes field by field, and Anisa's MCP server can
+be added in one step. Knowledge bases are rebuilt beside the old index, so
+a failed build leaves it searchable. Text from outside AIDA, raw HTML in
+replies included, is shown as written, never rendered. Config files and
+bundles from 1.1.x load unchanged; the one new `mcp.json` key,
+`wait_on_stop`, is off when absent. The conversation database moves to
+schema version 9 (two new empty columns), which older 1.1.x releases still
+open.
 
 ### Added
 
@@ -33,9 +46,10 @@ decision revised), unrelated to what shipped when. Entries below link to
 
 - **Stop no longer waits for most MCP calls.** A paper search, a pyIrena fit or any other MCP call is left running in the background: the turn ends at once, the server shows *Finishing after Stop* in the MCP Servers section, and how the call ended appears in the status bar and the Log tab. The agent is told the call may still be running. Actions are still waited for: tools marked Confirm before run, and every tool of a server with the new **Wait on Stop** setting (on for the one-click EPICS staff and Matilda setups), since leaving an instrument call running does not stop the instrument. Saving a server's tool permissions no longer drops its timeout. See [Stopping a turn](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/getting-started/gui-overview.html#stopping-a-turn).
 - **An allowed command that names a path outside the workspace's folders asks first.** With `cat *` allowed, `cat notes.txt` still runs without asking, but `cat ~/.ssh/config`, `cat ../other/file` or `grep --file=/etc/passwd` now ask, and the dialog names the path. Words a pattern spells out exactly are still your consent, and such a path is asked about every time, never remembered for the chat. See [The command allowlist](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/reference/safety-and-permissions.html#safety-and-permissions-allowlist).
-- **Stop ends a running script or command at once.** Pressing Stop (or `Esc`, or Ctrl-C in `aida chat` on macOS and Linux) while the agent runs `run_python_script` or `run_command` now kills the process and everything it started, records the call as stopped by you and ends the turn, instead of waiting until the script finished or hit its timeout. Other tool calls, MCP calls in particular, are still waited for, since cutting one off does not stop the server's work. See [Stopping a turn](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/getting-started/gui-overview.html#stopping-a-turn).
+- **Stop ends a running script or command at once.** Pressing Stop (or `Esc`, or Ctrl-C in `aida chat` on macOS and Linux) while the agent runs `run_python_script` or `run_command` now kills the process and everything it started, records the call as stopped by you and ends the turn, instead of waiting until the script finished or hit its timeout. For MCP calls, see the first entry in this section. See [Stopping a turn](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/getting-started/gui-overview.html#stopping-a-turn).
 - **A knowledge base whose settings changed is rebuilt beside the old index.** When the embedding profile, model, chunk size or overlap changed, Update or Rebuild now builds a complete new index next to the old one and replaces it in one step at the end. A cancelled build, an embedding endpoint that stops answering, or a missing source folder leaves the old index unchanged and searchable, where before the index was emptied first and a failure left it half-built. Open chats keep searching the old index during the build and use the new one afterwards; this also works on Windows, where the index file is open. See [Building the index](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/knowledge-bases.html#knowledge-bases-build).
 - **The MCP Servers buttons are grouped.** Instead of one long column, the buttons sit two per row under three headings: *Add a server*, *Selected server* and *All servers*. See [MCP servers](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/reference/mcp-servers.html).
+- **Python range aligned with pyIrena, Bernardyn and Anisa:** all four require 3.11+ with no upper bound in `requires-python`; conda environments cap below 3.14. `environment.yml` now asks for `python>=3.11,<3.14` instead of pinning 3.11.
 - Docs: Anisa added to the family navbar.
 
 ### Fixed
@@ -1630,7 +1644,8 @@ for the feature summary as of this release, and `planning/completed/COMPLETED.md
 
 Earliest tagged snapshot, pre-beta.
 
-[Unreleased]: https://github.com/jilavsky/aida/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/jilavsky/aida/compare/v1.1.5...HEAD
+[1.1.5]: https://github.com/jilavsky/aida/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/jilavsky/aida/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/jilavsky/aida/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/jilavsky/aida/compare/v1.1.1...v1.1.2

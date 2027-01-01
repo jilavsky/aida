@@ -3,8 +3,8 @@
 **A local scientific agent workbench.** Repo `jilavsky/Aida` · import package
 `aida` · PyPI distribution `aida-workbench` · MIT · Python >= 3.11 · PySide6.
 
-**Status: 1.1.4, released 2026-12-23.** All ten phases are implemented,
-tested (2,962 tests, three OSes, CI green on all six matrix legs) and in
+**Status: 1.1.5, released 2027-01-01.** All ten phases are implemented,
+tested (3,122 tests, three OSes, CI green on all six matrix legs) and in
 daily use. This file holds **only what is not done** —
 anything ticked here has been moved to `planning/completed/COMPLETED.md`, and
 anything shipped is dated in `CHANGELOG.md`. If you find a `[x]` below,

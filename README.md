@@ -1,7 +1,7 @@
 # AIDA — AI Data Assistant
 
-> **Status: 1.1.4.** In daily use at APS beamline 12-ID USAXS. All ten
-> phases of the original plan are delivered, the test suite is 2,575 tests
+> **Status: 1.1.5.** In daily use at APS beamline 12-ID USAXS. All ten
+> phases of the original plan are delivered, the test suite is over 3,100 tests
 > green on macOS, Windows and Linux, and the config formats and CLI
 > commands are stable: a breaking change to either now means a new major
 > version. Every change is dated in [`CHANGELOG.md`](CHANGELOG.md).
