@@ -564,6 +564,11 @@ class ConversationsSidebar(QWidget):
         # carries a tooltip, and each action already has a right-click menu
         # entry that never clips at all.
         buttons = QGridLayout()
+        # Explicit spacing: the style's default let the two rows touch on
+        # macOS, where a push button draws past its layout rectangle.
+        buttons.setVerticalSpacing(8)
+        buttons.setHorizontalSpacing(6)
+        buttons.setContentsMargins(0, 4, 0, 0)
         self._resume_button = QPushButton("Resume", self)
         self._resume_button.clicked.connect(self._on_resume_clicked)
         buttons.addWidget(self._resume_button, 0, 0)

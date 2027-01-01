@@ -68,7 +68,7 @@ def dialog(ctx: Context):
         (2, widget_rect(_button(dlg, "Add Server…"), dlg), "r", (-16, 0)),
         (3, widget_rect(_button(dlg, "Start"), dlg), "r", (-16, 0)),
         (4, widget_rect(_button(dlg, "Test Connection"), dlg), "r", (-16, 0)),
-        (5, widget_rect(_button(dlg, "Import mcp.json…"), dlg), "r", (-16, 0)),
+        (5, widget_rect(_button(dlg, "Groups…"), dlg), "r", (-16, 0)),
         (6, widget_rect(dlg._tabs.tabBar(), dlg), "r", (16, 0)),
         (7, widget_rect(_button(dlg, "Edit…"), dlg), "r", (-16, 0)),
     ]

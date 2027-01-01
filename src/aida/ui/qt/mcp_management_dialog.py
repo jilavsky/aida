@@ -49,6 +49,8 @@ from aida.config.store import store_for
 from aida.core.context import list_skills
 from aida.core.proc_lock import ConfigLockTimeoutError
 from aida.core.renames import RenameError, rename_mcp_group, rename_server, server_references
+from aida.mcp.anisa_setup import DEFAULT_SERVER_NAME as ANISA_SERVER_NAME
+from aida.mcp.anisa_setup import anisa_server_config, anisa_version, find_anisa_mcp
 from aida.mcp.bernardyn_setup import DEFAULT_SERVER_NAME as BERNARDYN_SERVER_NAME
 from aida.mcp.bernardyn_setup import (
     bernardyn_server_config,
@@ -70,6 +72,8 @@ from aida.ui.qt._qt import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -1189,26 +1193,55 @@ class McpManagementDialog(QDialog):
         self._server_list.currentItemChanged.connect(lambda *_: self._refresh_detail())
         left.addWidget(self._server_list)
 
-        server_buttons = QVBoxLayout()
-        for label, handler in [
-            ("Add Server…", self._on_add),
-            ("Add pyIrena…", self._on_add_pyirena),
-            ("Add Bernardyn…", self._on_add_bernardyn),
-            ("Rename…", self._on_rename_server),
-            ("Remove…", self._on_remove),
-            ("Start", self._on_start),
-            ("Stop", self._on_stop),
-            ("Restart", self._on_restart),
-            ("Test Connection", self._on_test),
-            ("Import mcp.json…", self._on_import),
-            ("Groups…", self._on_groups),
-            ("Skills…", self._on_skills),
-        ]:
-            button = QPushButton(label, self)
-            button.clicked.connect(handler)
-            server_buttons.addWidget(button)
-        server_buttons.addStretch(1)
-        left.addLayout(server_buttons)
+        # Two columns under a heading per kind of action, rather than one
+        # long column of thirteen: adding a server, acting on the selected
+        # one, and settings shared by all of them.
+        for index, (title, actions) in enumerate(
+            [
+                (
+                    "Add a server",
+                    [
+                        ("Add Server…", self._on_add),
+                        ("Import mcp.json…", self._on_import),
+                        ("Add pyIrena…", self._on_add_pyirena),
+                        ("Add Bernardyn…", self._on_add_bernardyn),
+                        ("Add Anisa…", self._on_add_anisa),
+                    ],
+                ),
+                (
+                    "Selected server",
+                    [
+                        ("Start", self._on_start),
+                        ("Stop", self._on_stop),
+                        ("Restart", self._on_restart),
+                        ("Test Connection", self._on_test),
+                        ("Rename…", self._on_rename_server),
+                        ("Remove…", self._on_remove),
+                    ],
+                ),
+                ("All servers", [("Groups…", self._on_groups), ("Skills…", self._on_skills)]),
+            ]
+        ):
+            if index:
+                separator = QFrame(self)
+                separator.setFrameShape(QFrame.Shape.HLine)
+                separator.setFrameShadow(QFrame.Shadow.Sunken)
+                left.addWidget(separator)
+            heading = QLabel(title, self)
+            font = heading.font()
+            font.setBold(True)
+            heading.setFont(font)
+            left.addWidget(heading)
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(6)
+            grid.setVerticalSpacing(4)
+            for position, (label, handler) in enumerate(actions):
+                button = QPushButton(label, self)
+                button.clicked.connect(handler)
+                grid.addWidget(button, position // 2, position % 2)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            left.addLayout(grid)
         outer.addLayout(left, stretch=1)
 
         right = QVBoxLayout()
@@ -1589,6 +1622,107 @@ class McpManagementDialog(QDialog):
                 f"{config.groups[0] if config.groups else 'none'!r} (Groups…, then Use in "
                 "Workspace…) so the tools are actually offered to the model, then use "
                 "“Test Connection” here to check it starts."
+            ),
+        )
+
+    def add_anisa(self) -> None:
+        """Public entry point for the one-click Anisa setup, for the
+        onboarding screen — same arrangement as ``add_bernardyn``."""
+        self._on_add_anisa()
+
+    def _on_add_anisa(self) -> None:
+        """One-click setup for Anisa's nine tools for anisotropic scattering
+        (``aida.mcp.anisa_setup``): find ``anisa-mcp``, show exactly what will
+        be launched, and add it only when confirmed, as for pyIrena and
+        Bernardyn."""
+        candidates = find_anisa_mcp()
+        if not candidates:
+            QMessageBox.information(
+                self,
+                "Anisa Not Found",
+                "No anisa-mcp installation was found on this machine.\n\n"
+                'Install it with:\n    pip install "anisa[mcp]"\n\n'
+                "Its own conda environment works as well — AIDA talks to it over stdio, "
+                "so they do not have to share an interpreter. Then click this button "
+                "again, or use “Add Server…” and point it at the anisa-mcp executable.",
+            )
+            return
+
+        candidate = candidates[0]
+        if len(candidates) > 1:
+            labels = [found.display for found in candidates]
+            choice, accepted = QInputDialog.getItem(
+                self, "Choose Anisa Installation", "Several were found — use:", labels, 0, False
+            )
+            if not accepted:
+                return
+            candidate = candidates[labels.index(choice)]
+
+        name = ANISA_SERVER_NAME
+        if name in self._configs():
+            answer = QMessageBox.question(
+                self,
+                "Already Configured",
+                plain_text_html(
+                    f"An MCP server named {name!r} already exists. Replace its configuration "
+                    "with the freshly detected one?"
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        workspace = self._active_workspace()
+        config = anisa_server_config(
+            candidate,
+            name=name,
+            data_root=(
+                workspace.source_folders[0] if workspace and workspace.source_folders else None
+            ),
+        )
+        version = anisa_version(candidate)
+        summary = [
+            f"Command:  {' '.join([config.command, *config.args])}",
+            f"Found in: {candidate.source}",
+            f"Version:  Anisa {version}" if version else "Version:  (could not determine)",
+            f"Groups:   {', '.join(config.groups) or '(none)'}",
+        ]
+        data_root = config.env.get("ANISA_DATA_ROOT")
+        summary.append(
+            f"Data:     {data_root}"
+            if data_root
+            else "Data:     the server's working folder (no workspace source folder)"
+        )
+        answer = QMessageBox.question(
+            self,
+            "Add Anisa MCP Server",
+            plain_text_html(
+                "AIDA will add this MCP server and launch it as a subprocess when a "
+                "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        self._settings.mcp.servers[config.name] = config
+        saved = self._save_mcp_config()
+        self._refresh_server_list()
+        if not saved:
+            return
+        if self._bridge is not None:
+            self._bridge.register_mcp_server(config)
+        QMessageBox.information(
+            self,
+            "Anisa Added",
+            plain_text_html(
+                f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} "
+                "group(s) — nine tools, so it is cheap to leave enabled alongside "
+                "pyIrena's.\n\nNext: set a workspace's MCP group to "
+                f"{config.groups[0] if config.groups else 'none'!r} (Groups…, then Use in "
+                "Workspace…), and set ANISA_DATA_ROOT with Edit… if the data are elsewhere."
             ),
         )
 

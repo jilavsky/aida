@@ -71,11 +71,14 @@ aida mcp add-pyirena
 ```
 
 [Bernardyn](https://github.com/jilavsky/Bernardyn), the publication-figure
-workbench, wires up the same way (`aida mcp add-bernardyn`), and the GUI's
-first-run screen offers one button that adds whichever of the two it finds.
+workbench, and [Anisa](https://github.com/jilavsky/Anisa), for anisotropic
+scattering, wire up the same way (`aida mcp add-bernardyn`, `aida mcp
+add-anisa`), and the GUI's first-run screen offers one button that adds
+whichever of them it finds.
 
-See [AIDA with pyIrena](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/pyirena.html) and
-[AIDA with Bernardyn](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/bernardyn.html) for the compatibility details and
+See [AIDA with pyIrena](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/pyirena.html),
+[AIDA with Bernardyn](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/bernardyn.html) and
+[Anisa and AIDA](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/anisa.html) for the compatibility details and
 the GUI equivalents.
 
 From a git checkout, for development use conda (suggest using https://github.com/conda-forge/miniforge) :

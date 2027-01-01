@@ -1304,3 +1304,14 @@ def test_a_title_holding_markup_shows_as_written_in_the_tooltip(qapp):
     tooltip = _items(sidebar)[0].toolTip()
     assert "&lt;b&gt;bold&lt;/b&gt;" in tooltip
     assert tooltip.startswith(plain_text_html("x")[:20])
+
+
+def test_the_two_rows_of_buttons_do_not_touch(qapp):
+    """They overlapped on macOS with the style's default spacing."""
+    sidebar = ConversationsSidebar()
+    sidebar.resize(260, 320)
+    sidebar.show()
+    qapp.processEvents()
+    top, bottom = sidebar._resume_button.geometry(), sidebar._rename_button.geometry()
+    assert bottom.top() - top.bottom() - 1 >= 6
+    sidebar.close()

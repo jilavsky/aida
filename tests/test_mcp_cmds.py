@@ -547,6 +547,37 @@ def test_add_pyirena_accepts_an_explicit_command_without_detection(aida_home: Pa
     assert load_mcp_config().servers["pyirena"].command == "/custom/pyirena-mcp"
 
 
+# --- add-anisa / find-anisa ---------------------------------------------------
+
+
+def _fake_anisa_candidate(command: str = "/opt/envs/anisa/bin/anisa-mcp"):
+    from aida.mcp.env_discovery import ScriptCandidate
+
+    return ScriptCandidate(command=command, source="conda env 'anisa'")
+
+
+def test_find_anisa_reports_nothing_found(aida_home: Path, capsys, monkeypatch):
+    monkeypatch.setattr("aida.cli.mcp_cmds.find_anisa_mcp", list)
+    assert main(["find-anisa"]) == 1
+    assert 'pip install "anisa[mcp]"' in capsys.readouterr().out
+
+
+def test_add_anisa_configures_the_server(aida_home: Path, capsys, monkeypatch, tmp_path: Path):
+    monkeypatch.setattr("aida.cli.mcp_cmds.find_anisa_mcp", lambda: [_fake_anisa_candidate()])
+    monkeypatch.setattr("aida.cli.mcp_cmds.anisa_version", lambda _c: "0.1.0")
+
+    assert main(["add-anisa", "--data-root", str(tmp_path / "data")]) == 0
+    saved = load_mcp_config().servers["anisa"]
+    assert saved.command == "/opt/envs/anisa/bin/anisa-mcp"
+    assert saved.groups == ["pyirena-analysis", "anisa"]
+    assert saved.env["ANISA_DATA_ROOT"] == str(tmp_path / "data")
+    out = capsys.readouterr().out
+    assert "Anisa 0.1.0" in out and "--mcp-group pyirena-analysis" in out
+
+    assert main(["add-anisa"]) == 1  # already configured: needs --force
+    assert main(["add-anisa", "--force"]) == 0
+
+
 # --- add-bernardyn / find-bernardyn ---------------------------------------
 
 

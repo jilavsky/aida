@@ -36,6 +36,9 @@ from aida.mcp.aievaluator_setup import (
     find_aievaluator_mcp,
     find_aievaluator_skills_dir,
 )
+from aida.mcp.anisa_setup import DEFAULT_GROUPS as ANISA_GROUPS
+from aida.mcp.anisa_setup import DEFAULT_SERVER_NAME as ANISA_DEFAULT_NAME
+from aida.mcp.anisa_setup import anisa_server_config, anisa_version, find_anisa_mcp
 from aida.mcp.bernardyn_setup import (
     DEFAULT_GROUPS as BERNARDYN_GROUPS,
 )
@@ -847,6 +850,91 @@ def cmd_add_bernardyn(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_add_anisa(args: argparse.Namespace) -> int:
+    """``aida mcp add-anisa`` — find anisa-mcp and configure it in one step,
+    same shape as ``add-bernardyn`` (see ``aida.mcp.anisa_setup``). Anisa
+    fits small-angle scattering from anisotropic spheroids measured along
+    several directions; AIDA launches it as a stdio subprocess, never
+    importing it."""
+    settings = load_settings()
+
+    if args.command:
+        candidate = ScriptCandidate(command=args.command, source="given with --command")
+    else:
+        candidates = find_anisa_mcp()
+        if not candidates:
+            print("Could not find anisa-mcp on this machine.")
+            print()
+            print("Install Anisa's MCP server, either alongside AIDA:")
+            print('    pip install "anisa[mcp]"')
+            print("or in its own conda environment (AIDA talks to it over stdio, so they")
+            print("do not have to share an interpreter) — then re-run this command, or")
+            print("point it straight at the executable:")
+            print("    aida mcp add-anisa --command /path/to/envs/anisa/bin/anisa-mcp")
+            return 1
+        if len(candidates) > 1 and not args.first:
+            print(f"Found {len(candidates)} anisa-mcp installations:")
+            for index, found in enumerate(candidates, start=1):
+                print(f"  {index}. {found.display}")
+            print()
+            print("The first is used by default. Re-run with --first to accept it, or with")
+            print("--command PATH to choose a different one.")
+            return 1
+        candidate = candidates[0]
+
+    existing = _get_server(settings, args.name)
+    if existing is not None and not args.force:
+        print(
+            f"An MCP server named {args.name!r} is already configured (command: {existing.command})."
+        )
+        print("Re-run with --force to replace it, or --name OTHER to add a second one.")
+        return 1
+
+    groups = [g.strip() for g in args.groups.split(",") if g.strip()]
+    server = anisa_server_config(
+        candidate, name=args.name, data_root=args.data_root or None, groups=groups
+    )
+    settings.mcp.servers[server.name] = server
+    save_mcp_config(settings.mcp)
+
+    version = anisa_version(candidate)
+    print(f"Configured MCP server {server.name!r}{f' (Anisa {version})' if version else ''}.")
+    print(f"  command: {' '.join([server.command, *server.args])}")
+    print(f"  source:  {candidate.source}")
+    print(f"  groups:  {', '.join(server.groups) or '(none)'}")
+    if server.env:
+        print(f"  env:     {', '.join(f'{k}={v}' for k, v in server.env.items())}")
+    print()
+    print("Next: point a workspace at it —")
+    print(
+        f"    aida workspace edit <workspace> --mcp-group {server.groups[0] if server.groups else 'none'}"
+    )
+    print(f"Then check it starts:  aida mcp test {server.name}")
+    if not args.data_root:
+        print()
+        print("Tip: --data-root DIR sets ANISA_DATA_ROOT, the folder tree every file")
+        print("anisa-mcp reads or writes must be in; without it that is the server's")
+        print("working directory. Your workspace's source folder is usually right.")
+    return 0
+
+
+def cmd_find_anisa(_args: argparse.Namespace) -> int:
+    """``aida mcp find-anisa`` — report what would be found, change nothing."""
+    candidates = find_anisa_mcp()
+    if not candidates:
+        print("No anisa-mcp installation found.")
+        print('Install it with:  pip install "anisa[mcp]"')
+        return 1
+    print(f"Found {len(candidates)} anisa-mcp installation(s), best first:")
+    for index, candidate in enumerate(candidates, start=1):
+        version = anisa_version(candidate)
+        suffix = f" — Anisa {version}" if version else ""
+        print(f"  {index}. {candidate.display}{suffix}")
+    print()
+    print("Configure the first one with:  aida mcp add-anisa")
+    return 0
+
+
 def cmd_find_bernardyn(_args: argparse.Namespace) -> int:
     """``aida mcp find-bernardyn`` — report what would be found, change
     nothing."""
@@ -1196,6 +1284,35 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     sub.add_parser(
+        "find-anisa", help="Report where anisa-mcp is installed, without changing anything"
+    )
+    add_anisa = sub.add_parser(
+        "add-anisa", help="Find Anisa's MCP server and configure it in one step"
+    )
+    add_anisa.add_argument(
+        "--command", default="", help="Path to anisa-mcp, skipping auto-detection"
+    )
+    add_anisa.add_argument(
+        "--data-root",
+        default="",
+        help="Sets ANISA_DATA_ROOT — the folder tree every file anisa-mcp reads or writes is in",
+    )
+    add_anisa.add_argument("--name", default=ANISA_DEFAULT_NAME, help="Server name in mcp.json")
+    add_anisa.add_argument(
+        "--groups",
+        default=",".join(ANISA_GROUPS),
+        help="Comma-separated MCP groups to put it in",
+    )
+    add_anisa.add_argument(
+        "--first",
+        action="store_true",
+        help="Accept the first candidate without asking when several are found",
+    )
+    add_anisa.add_argument(
+        "--force", action="store_true", help="Replace an existing server config with the same name"
+    )
+
+    sub.add_parser(
         "find-epics-mcp", help="Report where epics-mcp is installed, without changing anything"
     )
 
@@ -1279,6 +1396,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_add_matilda(args)
     if args.subcommand == "find-matilda":
         return cmd_find_matilda(args)
+    if args.subcommand == "add-anisa":
+        return cmd_add_anisa(args)
+    if args.subcommand == "find-anisa":
+        return cmd_find_anisa(args)
     if args.subcommand == "add-bernardyn":
         return cmd_add_bernardyn(args)
     if args.subcommand == "find-bernardyn":

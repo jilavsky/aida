@@ -971,6 +971,73 @@ def test_add_pyirena_writes_the_server_and_installs_its_skills(qapp, aida_home, 
     assert "pyirena-usage" in server.skills
 
 
+# --- one-click Anisa setup ---------------------------------------------------
+
+
+def test_add_anisa_explains_the_install_when_nothing_is_found(qapp, aida_home, monkeypatch):
+    monkeypatch.setattr("aida.ui.qt.mcp_management_dialog.find_anisa_mcp", list)
+    shown: list[tuple] = []
+    monkeypatch.setattr(
+        "aida.ui.qt.mcp_management_dialog.QMessageBox.information",
+        lambda *args, **kwargs: shown.append(args),
+    )
+    settings = load_settings()
+    save_settings(settings)
+    dialog = McpManagementDialog(settings, None, aida_home / "skills")
+    dialog.add_anisa()
+    assert shown and 'pip install "anisa[mcp]"' in shown[0][2]
+    assert not settings.mcp.servers
+
+
+def test_add_anisa_confirms_then_writes_the_server(qapp, aida_home, monkeypatch):
+    from aida.mcp.env_discovery import ScriptCandidate
+
+    monkeypatch.setattr(
+        "aida.ui.qt.mcp_management_dialog.find_anisa_mcp",
+        lambda: [ScriptCandidate(command="/opt/anisa-mcp", source="PATH")],
+    )
+    monkeypatch.setattr("aida.ui.qt.mcp_management_dialog.anisa_version", lambda _c: "0.1.0")
+    asked: list[str] = []
+
+    def _question(_parent, _title, text, *_args, **_kwargs):
+        asked.append(text)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr("aida.ui.qt.mcp_management_dialog.QMessageBox.question", _question)
+    monkeypatch.setattr(
+        "aida.ui.qt.mcp_management_dialog.QMessageBox.information", lambda *a, **k: None
+    )
+    settings = load_settings()
+    save_settings(settings)
+    dialog = McpManagementDialog(settings, None, aida_home / "skills")
+    dialog.add_anisa()
+
+    assert "Anisa 0.1.0" in asked[0] and "/opt/anisa-mcp" in asked[0]
+    server = load_mcp_config(aida_home).servers["anisa"]
+    assert server.groups == ["pyirena-analysis", "anisa"]
+
+
+def test_the_buttons_are_grouped_in_two_columns(qapp, aida_home):
+    """Thirteen buttons in one column did not fit; they are grouped under
+    a heading per kind of action, two to a row."""
+    from aida.ui.qt._qt import QPushButton
+
+    settings = load_settings()
+    save_settings(settings)
+    dialog = McpManagementDialog(settings, None, aida_home / "skills")
+    headings = [label.text() for label in dialog.findChildren(QLabel)]
+    for heading in ("Add a server", "Selected server", "All servers"):
+        assert heading in headings
+    buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+    assert "Add Anisa…" in buttons
+    dialog.resize(900, 600)
+    dialog.show()
+    qapp.processEvents()
+    start, stop = buttons["Start"].geometry(), buttons["Stop"].geometry()
+    assert start.top() == stop.top() and start.left() < stop.left()  # same row
+    dialog.close()
+
+
 # --- one-click Bernardyn setup --------------------------------------------
 
 

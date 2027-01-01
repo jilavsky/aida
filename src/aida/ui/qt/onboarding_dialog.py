@@ -26,6 +26,7 @@ from pathlib import Path
 
 from aida.cli.doctor import run_checks
 from aida.config.settings import Settings
+from aida.mcp.anisa_setup import find_anisa_mcp
 from aida.mcp.bernardyn_setup import find_bernardyn_mcp
 from aida.mcp.pyirena_setup import find_pyirena_mcp
 from aida.ui.qt._qt import (
@@ -89,11 +90,13 @@ class OnboardingDialog(QDialog):
         # with the exact command before anything is written.
         self._found_pyirena = bool(find_pyirena_mcp())
         self._found_bernardyn = bool(find_bernardyn_mcp())
+        self._found_anisa = bool(find_anisa_mcp())
         found_names = [
             name
             for name, found in (
                 ("pyIrena", self._found_pyirena),
                 ("Bernardyn", self._found_bernardyn),
+                ("Anisa", self._found_anisa),
             )
             if found
         ]
@@ -160,7 +163,7 @@ class OnboardingDialog(QDialog):
         """Hands straight off to the MCP dialog's own one-click setups
         rather than duplicating them — same reasoning as the profile and
         workspace buttons above, which defer to the real editors. Runs
-        whichever of the two were detected, in turn; each shows its own
+        whichever were detected, in turn; each shows its own
         confirmation, so declining one does not skip the other."""
         from aida.ui.qt.mcp_management_dialog import McpManagementDialog
 
@@ -169,6 +172,8 @@ class OnboardingDialog(QDialog):
             dialog.add_pyirena()
         if self._found_bernardyn:
             dialog.add_bernardyn()
+        if self._found_anisa:
+            dialog.add_anisa()
         self._refresh_status()
 
 
