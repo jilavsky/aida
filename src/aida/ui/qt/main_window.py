@@ -126,6 +126,7 @@ from aida.ui.qt.selectors import (
 from aida.ui.qt.settings_dialog import SettingsDialog
 from aida.ui.qt.skills_panel import SkillData, SkillsPanel
 from aida.ui.qt.tool_call_group import DEFAULT_TOOL_CALL_DISPLAY, TOOL_CALL_DISPLAY_MODES
+from aida.ui.qt.tool_confirm_dialog import ToolCallConfirmDialog
 from aida.ui.qt.users_dialog import UsersDialog
 from aida.ui.qt.window_state import (
     DEFAULT_WINDOW_SIZE,
@@ -1808,7 +1809,16 @@ class MainWindow(QMainWindow):
         workspace chat it also gets "Always Allow…", which adds an editable
         pattern for it to the workspace's allowed commands (cancelling that
         shows the confirmation again). Not for a command run outside the
-        workspace's folders: no pattern stops that one from asking."""
+        workspace's folders: no pattern stops that one from asking. An MCP
+        tool call with its arguments gets ``ToolCallConfirmDialog``."""
+        if request.action == "tool_call" and request.arguments is not None:
+            # A tool marked "confirm before run": its arguments, one per row.
+            return ToolCallConfirmDialog(
+                request,
+                rememberable=request.remember_scope is not None
+                and request.action in REMEMBERABLE_ACTIONS,
+                parent=self,
+            ).ask()
         is_command = request.action == "execute"
         while True:
             box = QMessageBox(self)

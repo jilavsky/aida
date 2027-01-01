@@ -111,10 +111,6 @@ In order of value. The review itself, with R1–R14 closed, is
       A cancelled run now ends its process tree (R3), so this needs the
       turn cancelled on Stop. MCP calls need a separate decision, since
       cancelling one does not mean the server stopped.
-- [ ] **L4 — Confirmation for instrument writes.** Show an MCP call's
-      arguments as a table with one row each, instead of one line of
-      Python dict. For a PV write, the name and the value should be the
-      most visible part of the dialog.
 - [ ] **L5 — Safer allowed commands.** Ship a short set of known read-only
       patterns to choose from, and treat a path argument outside the
       allowed folders as a reason to ask. Closes the `cat *` gap.

@@ -29,9 +29,10 @@ Both reach the user in the exact interface they're already looking at.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 
 class ConfirmationDenied(Exception):
@@ -91,6 +92,12 @@ class ConfirmationRequest:
     #: A dialog offers to add an allowed pattern only for the second,
     #: since a pattern never stops the first from asking.
     reason: str | None = None
+    #: For an MCP ``"tool_call"``: the arguments the call would send, so a
+    #: dialog can show one row per argument instead of one line of Python
+    #: dict. ``detail`` still holds the one-line form, for the terminal and
+    #: for callers that do not read this. Left out of hashing and equality:
+    #: the values can be unhashable, and no caller compares requests.
+    arguments: Mapping[str, Any] | None = field(default=None, hash=False, compare=False)
 
 
 ConfirmCallback = Callable[[ConfirmationRequest], Awaitable[bool]]

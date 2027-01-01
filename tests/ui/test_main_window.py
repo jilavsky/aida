@@ -4357,6 +4357,40 @@ def test_tool_confirmation_shows_its_detail_as_plain_text(
         window.close()
 
 
+def test_a_tool_call_with_arguments_gets_the_argument_table(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    from aida.core.confirmation import ConfirmAnswer, ConfirmationRequest
+    from aida.ui.qt.tool_confirm_dialog import ToolCallConfirmDialog
+
+    shown: list[ToolCallConfirmDialog] = []
+
+    def _fake_exec(dialog):
+        shown.append(dialog)
+        dialog.allow_button.click()
+        return 1
+
+    monkeypatch.setattr(ToolCallConfirmDialog, "exec", _fake_exec)
+    window = _make_window(
+        qapp, loop_thread, _settings_with_profile(), monkeypatch, [MockTurn(text="hi")]
+    )
+    try:
+        answer = window._ask_confirmation(
+            ConfirmationRequest(
+                action="tool_call",
+                path="bait__caput",
+                detail="Run bait__caput(...)?",
+                remember_scope="bait__caput",
+                arguments={"pv": "12ID:shutter", "value": 1},
+            )
+        )
+        assert answer is ConfirmAnswer.ALLOW_ONCE
+        assert len(shown) == 1 and shown[0].remember_button is not None
+        assert shown[0].table.rowCount() == 2
+    finally:
+        window.close()
+
+
 def test_folder_drop_question_shows_a_tag_in_the_folder_name_literally(
     qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch, tmp_path: Path
 ):
@@ -4383,7 +4417,7 @@ def test_folder_drop_question_shows_a_tag_in_the_folder_name_literally(
         window.input_box.folder_dropped.emit(str(tmp_path / "<b>bold"))
         assert "&lt;b&gt;bold" in prompts[0]
         assert "<b>" not in prompts[0]
-        assert prompts[0].startswith(plain_text_html("")[:-4])
+        assert prompts[0].startswith(plain_text_html("x")[: -len("x</p>")])
     finally:
         window.close()
 

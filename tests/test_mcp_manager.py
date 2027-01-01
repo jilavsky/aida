@@ -352,6 +352,8 @@ async def test_confirm_flagged_tool_calls_the_confirm_callback(tmp_path):
         assert result.is_error is False
         assert len(calls) == 1
         assert calls[0].path == "mock-mcp__echo_text"
+        # The arguments travel with the request, so a dialog can list them.
+        assert calls[0].arguments == {"message": "hi"}
     finally:
         await manager.aclose()
 

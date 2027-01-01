@@ -362,6 +362,15 @@ Independent of groups, each server has two tool-level lists:
   Useful for a tool whose risk isn't about the filesystem at all, e.g. a
   write to instrument hardware.
 
+  In `aida-gui` the confirmation names the tool and lists its arguments in
+  a table, one row each, with the values in bold, so for a PV write the PV
+  name and the value are the first things you read. Text values are shown
+  without quotes, exactly as the model sent them; numbers, `true`/`false`
+  and `null` as the server receives them. **Deny** is the default.
+  **Allow for This Chat** stops asking about that tool, with any
+  arguments, until the chat ends. The terminal (`aida chat`) still shows
+  the call on one line.
+
 CLI: `aida mcp server disable-tool <server> <tool>` / `enable-tool` /
 `confirm-tool` / `unconfirm-tool`. GUI: the Tools tab's two checkboxes per
 tool, described above.
