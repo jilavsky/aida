@@ -5915,3 +5915,38 @@ def test_mcp_show_log_opens_the_dialog_on_that_server(
         assert shown == [("beta", "Log")]
     finally:
         window.close()
+
+
+def test_an_mcp_group_set_from_the_groups_dialog_reaches_the_open_workspace(
+    qapp, loop_thread, aida_home: Path, records_home: Path, monkeypatch
+):
+    """Use in Workspace… saves the group; the window then takes it in, the
+    way it takes in an edit from the workspace editor."""
+    from aida.config.settings import update_workspace_config
+    from aida.ui.qt.mcp_management_dialog import McpManagementDialog
+
+    settings = _settings_with_profile()
+    settings.mcp.servers["bait"] = McpServerConfig(name="bait", command="unused", groups=["ops"])
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "use-ws": WorkspaceConfig(name="use-ws", profile="mock-profile", mcp_group="none")
+        }
+    )
+    save_settings(settings)
+    window = _make_window(
+        qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
+    )
+
+    def fake_exec(dialog):
+        dialog._settings.workspaces = update_workspace_config("use-ws", {"mcp_group": "ops"})
+        dialog.workspaces_changed = True
+        return 0
+
+    monkeypatch.setattr(McpManagementDialog, "exec", fake_exec)
+    try:
+        assert pump_until(qapp, lambda: window._current_workspace_config is not None)
+        window.open_mcp_management_dialog()
+        assert window._current_workspace_config.mcp_group == "ops"
+        assert window.settings.workspaces.workspaces["use-ws"].mcp_group == "ops"
+    finally:
+        window.close()

@@ -3566,6 +3566,11 @@ class MainWindow(QMainWindow):
         if server:
             dialog.select_server(server, tab=tab)
         dialog.exec()
+        if dialog.workspaces_changed:
+            # A workspace's MCP group was set from the Groups dialog; take it
+            # in the way an edit in the workspace editor is taken in.
+            self._refresh_workspace_selector()
+            self._reload_workspace_after_editor()
         self._refresh_mcp_panel()
 
     # --- Knowledge base management (Phase 8) --------------------------------

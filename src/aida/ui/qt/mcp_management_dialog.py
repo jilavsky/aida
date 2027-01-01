@@ -38,13 +38,16 @@ from pathlib import Path
 from aida.config.paths import install_bundled_skills, mcp_config_path
 from aida.config.secrets import set_secret
 from aida.config.settings import (
+    ConfigFileError,
     McpConfig,
     McpServerConfig,
     Settings,
+    WorkspacesConfig,
     config_mtime,
     load_mcp_config,
     reload_for_editing,
     save_mcp_config,
+    update_workspace_config,
 )
 from aida.core.context import list_skills
 from aida.mcp.bernardyn_setup import DEFAULT_SERVER_NAME as BERNARDYN_SERVER_NAME
@@ -644,10 +647,23 @@ class GroupsDialog(QDialog):
     contributes no number (there's no way to know its tool count without
     starting it), so the row says so explicitly rather than silently
     under-counting.
+
+    ``workspaces`` (optional) adds **Use in Workspace…**, which sets the
+    selected group as one workspace's ``mcp_group``, and a "used by" note
+    on each row. Only that one field is written to workspaces.yaml
+    (``update_workspace_config``), so nothing else a window has unsaved is
+    touched. ``active_workspace`` is offered first in the picker.
     """
 
     def __init__(
-        self, mcp_config: McpConfig, *, on_changed, bridge=None, parent: QWidget | None = None
+        self,
+        mcp_config: McpConfig,
+        *,
+        on_changed,
+        bridge=None,
+        workspaces: WorkspacesConfig | None = None,
+        active_workspace: str | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("MCP Groups")
@@ -655,6 +671,10 @@ class GroupsDialog(QDialog):
         self._mcp_mtime = config_mtime(mcp_config_path())
         self._on_changed = on_changed
         self._bridge = bridge
+        self._workspaces = workspaces
+        self._active_workspace = active_workspace
+        #: Whether Use in Workspace… saved a change to workspaces.yaml.
+        self.workspaces_changed = False
 
         layout = QVBoxLayout(self)
         self._list = QListWidget(self)
@@ -671,6 +691,14 @@ class GroupsDialog(QDialog):
         delete_button = QPushButton("Delete…", self)
         delete_button.clicked.connect(self._on_delete)
         buttons.addWidget(delete_button)
+        if workspaces is not None:
+            use_button = QPushButton("Use in Workspace…", self)
+            use_button.setToolTip(
+                "Make the selected group the MCP group of a workspace. It applies from "
+                "that workspace's next conversation."
+            )
+            use_button.clicked.connect(self._on_use_in_workspace)
+            buttons.addWidget(use_button)
         layout.addLayout(buttons)
 
         close_row = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -682,6 +710,11 @@ class GroupsDialog(QDialog):
     def mcp_config(self) -> McpConfig:
         """The MCP config this dialog edited, as last saved or reloaded."""
         return self._mcp_config
+
+    @property
+    def workspaces(self) -> WorkspacesConfig | None:
+        """The workspaces as last saved by Use in Workspace…, or as given."""
+        return self._workspaces
 
     def _save_mcp_config(self) -> bool:
         """Saves ``self._mcp_config``, warning (rather than silently
@@ -707,7 +740,22 @@ class GroupsDialog(QDialog):
             members = sorted(
                 (s.name for s in resolve_group(self._mcp_config, name)), key=str.casefold
             )
-            self._list.addItem(f"{name}  —  {', '.join(members)}{self._tool_count_suffix(members)}")
+            item = QListWidgetItem(
+                f"{name}  —  {', '.join(members)}{self._tool_count_suffix(members)}"
+                f"{self._used_by_suffix(name)}"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            self._list.addItem(item)
+
+    def _used_by_suffix(self, group: str) -> str:
+        """ "  · used by a, b" for the workspaces whose MCP group this is."""
+        if self._workspaces is None:
+            return ""
+        users = sorted(
+            (ws.name for ws in self._workspaces.workspaces.values() if ws.mcp_group == group),
+            key=str.casefold,
+        )
+        return f"  · used by {', '.join(users)}" if users else ""
 
     def _tool_count_suffix(self, member_names: list[str]) -> str:
         """Renders " (N tools)" summed over *running* members, or a note
@@ -728,7 +776,56 @@ class GroupsDialog(QDialog):
         item = self._list.currentItem()
         if item is None:
             return None
-        return item.text().split("  —  ")[0]
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def _on_use_in_workspace(self) -> None:
+        group = self._selected_group_name()
+        if not group or self._workspaces is None:
+            return
+        names = sorted(self._workspaces.workspaces, key=str.casefold)
+        if not names:
+            QMessageBox.information(
+                self, "No Workspaces", "There are no workspaces yet. Add one in Workspaces…."
+            )
+            return
+        current = names.index(self._active_workspace) if self._active_workspace in names else 0
+        name, ok = QInputDialog.getItem(
+            self,
+            "Use Group in Workspace",
+            f"Workspace to use the MCP group {group!r}:",
+            names,
+            current,
+            False,
+        )
+        if not ok or not name:
+            return
+        previous = self._workspaces.workspaces[name].mcp_group
+        if previous == group:
+            QMessageBox.information(
+                self,
+                "Use Group in Workspace",
+                plain_text_html(f"Workspace {name!r} already uses {group!r}."),
+            )
+            return
+        try:
+            self._workspaces = update_workspace_config(name, {"mcp_group": group})
+        except (ConfigFileError, KeyError, OSError) as exc:
+            QMessageBox.warning(
+                self,
+                "Use Group in Workspace",
+                plain_text_html(f"Could not save workspace {name!r}:\n\n{exc}"),
+            )
+            return
+        self.workspaces_changed = True
+        self._refresh()
+        QMessageBox.information(
+            self,
+            "Use Group in Workspace",
+            plain_text_html(
+                f"Workspace {name!r} now uses the MCP group {group!r} (was {previous!r}). "
+                "It applies from that workspace's next conversation: New Chat starts one."
+            ),
+        )
 
     def _on_add(self) -> None:
         if not self._mcp_config.servers:
@@ -1067,6 +1164,9 @@ class McpManagementDialog(QDialog):
         self.setWindowTitle("MCP Servers")
         remember_dialog_size(self, 900, 600)
         self._settings = settings
+        #: Whether a workspace's MCP group was changed from the Groups dialog;
+        #: the window then takes in the saved workspaces.
+        self.workspaces_changed = False
         # Starts from mcp.json as saved now: a server another AIDA window
         # added since this one started is kept by this dialog's saves.
         self._settings.mcp, self._mcp_mtime = reload_for_editing(
@@ -1493,8 +1593,9 @@ class McpManagementDialog(QDialog):
             plain_text_html(
                 f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} group."
                 f"{note}\n\nNext: set a workspace's MCP group to "
-                f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
-                "offered to the model, then use “Test Connection” here to check it starts."
+                f"{config.groups[0] if config.groups else 'none'!r} (Groups…, then Use in "
+                "Workspace…) so the tools are actually offered to the model, then use "
+                "“Test Connection” here to check it starts."
             ),
         )
 
@@ -1605,8 +1706,9 @@ class McpManagementDialog(QDialog):
                 f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} "
                 "group(s) — five plotting tools, so it is cheap to leave enabled alongside "
                 "pyIrena's.\n\nNext: set a workspace's MCP group to "
-                f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
-                "offered to the model, then use “Test Connection” here to check it starts."
+                f"{config.groups[0] if config.groups else 'none'!r} (Groups…, then Use in "
+                "Workspace…) so the tools are actually offered to the model, then use "
+                "“Test Connection” here to check it starts."
             ),
         )
 
@@ -1802,13 +1904,19 @@ class McpManagementDialog(QDialog):
             )
 
     def _on_groups(self) -> None:
+        active = self._active_workspace()
         dialog = GroupsDialog(
             self._settings.mcp,
             on_changed=self._refresh_server_list,
             bridge=self._bridge,
+            workspaces=self._settings.workspaces,
+            active_workspace=active.name if active is not None else None,
             parent=self,
         )
         dialog.exec()
+        if dialog.workspaces_changed and dialog.workspaces is not None:
+            self._settings.workspaces = dialog.workspaces
+            self.workspaces_changed = True
         # The groups dialog saved mcp.json itself, or reloaded it after a
         # conflict: continue from the file, so this dialog's next save is
         # not taken for another window's change.

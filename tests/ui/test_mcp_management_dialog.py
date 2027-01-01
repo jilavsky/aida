@@ -1148,3 +1148,108 @@ def test_dialog_keeps_a_server_another_window_saved_before_it_opened(qapp, aida_
     assert dialog._save_mcp_config()
 
     assert set(load_mcp_config().servers) == {"theirs", "mine"}
+
+
+# --- Use in Workspace… ---------------------------------------------------
+
+
+def _groups_with_workspaces(aida_home: Path):
+    from aida.config.settings import (
+        WorkspaceConfig,
+        WorkspacesConfig,
+        save_workspaces_config,
+    )
+
+    settings = load_settings()
+    settings.mcp = McpConfig(
+        servers={
+            "pyirena": McpServerConfig(name="pyirena", command="/x", groups=["analysis"]),
+            "bait": McpServerConfig(name="bait", command="/y", groups=["beamline"]),
+        }
+    )
+    settings.workspaces = WorkspacesConfig(
+        workspaces={
+            "saxs": WorkspaceConfig(name="saxs", mcp_group="analysis", notes="keep me"),
+            "usaxs": WorkspaceConfig(name="usaxs", mcp_group="none"),
+        }
+    )
+    save_workspaces_config(settings.workspaces, aida_home)
+    return settings
+
+
+def _select_group(dialog: GroupsDialog, name: str) -> None:
+    for row in range(dialog._list.count()):
+        if dialog._list.item(row).data(Qt.ItemDataRole.UserRole) == name:
+            dialog._list.setCurrentRow(row)
+            return
+    raise AssertionError(f"no group {name!r}")
+
+
+def test_group_rows_say_which_workspaces_use_them(qapp, aida_home: Path):
+    settings = _groups_with_workspaces(aida_home)
+    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, workspaces=settings.workspaces)
+    rows = [dialog._list.item(row).text() for row in range(dialog._list.count())]
+    assert any(row.startswith("analysis") and "used by saxs" in row for row in rows)
+    assert not any(row.startswith("beamline") and "used by" in row for row in rows)
+
+
+def test_use_in_workspace_writes_only_the_mcp_group(qapp, aida_home: Path, monkeypatch):
+    from aida.config.settings import load_workspaces_config
+    from aida.ui.qt import mcp_management_dialog
+
+    settings = _groups_with_workspaces(aida_home)
+    offered = []
+
+    def _get_item(_parent, _title, _label, items, current, _editable):
+        offered.append((list(items), current))
+        return "usaxs", True
+
+    monkeypatch.setattr(mcp_management_dialog.QInputDialog, "getItem", _get_item)
+    told = []
+    monkeypatch.setattr(
+        mcp_management_dialog.QMessageBox, "information", lambda *args: told.append(args[2])
+    )
+    dialog = GroupsDialog(
+        settings.mcp,
+        on_changed=lambda: None,
+        workspaces=settings.workspaces,
+        active_workspace="usaxs",
+    )
+    _select_group(dialog, "beamline")
+    dialog._on_use_in_workspace()
+
+    assert offered == [(["saxs", "usaxs"], 1)]  # the active workspace is offered first
+    saved = load_workspaces_config(aida_home)
+    assert saved.workspaces["usaxs"].mcp_group == "beamline"
+    assert saved.workspaces["saxs"].mcp_group == "analysis"
+    assert saved.workspaces["saxs"].notes == "keep me"
+    assert dialog.workspaces_changed
+    assert dialog.workspaces.workspaces["usaxs"].mcp_group == "beamline"
+    assert "next conversation" in told[0]
+    rows = [dialog._list.item(row).text() for row in range(dialog._list.count())]
+    assert any(row.startswith("beamline") and "used by usaxs" in row for row in rows)
+
+
+def test_use_in_workspace_cancelled_or_unchanged_saves_nothing(qapp, aida_home: Path, monkeypatch):
+    from aida.ui.qt import mcp_management_dialog
+
+    settings = _groups_with_workspaces(aida_home)
+    monkeypatch.setattr(mcp_management_dialog.QInputDialog, "getItem", lambda *a: ("saxs", False))
+    monkeypatch.setattr(mcp_management_dialog.QMessageBox, "information", lambda *a: None)
+    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None, workspaces=settings.workspaces)
+    _select_group(dialog, "analysis")
+    dialog._on_use_in_workspace()
+    assert not dialog.workspaces_changed
+
+    monkeypatch.setattr(mcp_management_dialog.QInputDialog, "getItem", lambda *a: ("saxs", True))
+    dialog._on_use_in_workspace()  # saxs already uses analysis
+    assert not dialog.workspaces_changed
+
+
+def test_without_workspaces_there_is_no_use_in_workspace_button(qapp, aida_home: Path):
+    from aida.ui.qt._qt import QPushButton
+
+    settings = _groups_with_workspaces(aida_home)
+    dialog = GroupsDialog(settings.mcp, on_changed=lambda: None)
+    labels = [button.text() for button in dialog.findChildren(QPushButton)]
+    assert "Use in Workspace…" not in labels

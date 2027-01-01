@@ -56,9 +56,6 @@ from a development machine.
       guard, knowledge bases, MCP, recorder) and `config/settings.py` (one
       generic config loader). Review item S1;
       `planning/completed/COMPLETED.md` §13. See also L1 and L7 in §4.
-- [ ] **Set a workspace's default MCP group from the MCP dialog.** No
-      longer blocked; the workspace editor it waited on exists.
-      (`PLAN.md` §1.5)
 - [ ] **Comment hygiene, file by file when next touched**: a comment
       states the current invariant; the history stays in git.
       `core/session.py` and `ui/qt/bridge.py` are done. (`PLAN.md` §1.5)
@@ -86,6 +83,10 @@ files at once and needs the same locked, merged writes.
 ### Step 4
 
 - [ ] Rename provider profiles and MCP servers, rewriting every reference.
+- [ ] Renaming an MCP group also rewrites `mcp_group` in workspaces and
+      workflows. Today it changes only the servers' `groups` lists, so a
+      workspace on the old name is left with no tools (the Groups… list
+      now shows which workspaces use each group).
 - [ ] Remove shows what still uses the profile or server.
 
 ## 4. Larger improvements from the 1.1.4 review

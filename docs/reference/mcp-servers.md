@@ -305,9 +305,9 @@ immediately, no separate "Save" step for most actions).
   to be able to drop in, edit or delete yourself. **File → Open Skills
   Folder** in the main window does the same thing without opening this
   dialog first.
-- **Groups…** opens an editor listing every group name currently in use
-  and its member servers, with **Add Group…**, **Rename…**, and
-  **Delete…** — see below.
+- **Groups…** opens an editor listing every group name currently in use,
+  its member servers and the workspaces that use it, with **Add Group…**,
+  **Rename…**, **Delete…** and **Use in Workspace…** — see below.
 
 ## Groups
 
@@ -343,6 +343,17 @@ A [workspace](../guides/workspaces.md) picks exactly one group via
 started and offered to the model for that workspace's sessions. The
 sentinel value `"none"` (the default) means no MCP servers/tools at all for
 that workspace, not a group literally named "none".
+
+To set it from the MCP dialog, select the group in **Groups…** and click
+**Use in Workspace…**, then pick the workspace (the one open in the window
+is offered first). Only the workspace's MCP group is saved; nothing else
+in it changes. It applies from that workspace's next conversation, so
+click **New Chat** to use it now. The workspace editor sets the same
+field.
+
+Renaming a group does not yet change a workspace or workflow that uses
+the old name; the Groups… list shows which workspaces use each group, so
+set those again with **Use in Workspace…** after a rename.
 
 The rationale for grouping rather than "just turn on every configured
 server everywhere": every tool's schema is sent on every request (pyIrena's
