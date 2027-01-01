@@ -22,7 +22,9 @@ import copy
 import dataclasses
 import html
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from aida import __version__ as AIDA_VERSION
 from aida._docs import docs_url
@@ -43,9 +45,7 @@ from aida.config.settings import (
     WorkflowStep,
     list_workflow_names,
     load_settings,
-    load_workspaces_config,
     merge_list_edits,
-    merge_workspace_fields,
     save_workflow,
 )
 from aida.config.store import ConfigStore
@@ -62,10 +62,10 @@ from aida.core.events import (
     ToolCallStarted,
 )
 from aida.core.proc_lock import ConfigLockTimeoutError
-from aida.persistence.cleanup import delete_conversation, list_conversations_older_than
 from aida.persistence.recorder import ConversationRecorder
 from aida.persistence.store import TITLE_MANUAL, ArtifactRecord, ConversationStore
 from aida.providers.base import ImageRef
+from aida.ui.conversation_library import ConversationLibrary
 from aida.ui.qt import raised_buttons
 from aida.ui.qt._qt import (
     QAction,
@@ -138,6 +138,12 @@ from aida.ui.qt.window_state import (
 )
 from aida.ui.qt.workflow_management_dialog import WorkflowFormDialog, WorkflowManagementDialog
 from aida.ui.qt.workspace_management_dialog import WorkspaceManagementDialog
+from aida.ui.workspace_draft import (
+    SessionUpdates,
+    WorkspaceDraft,
+    WorkspaceGoneError,
+    panel_field_labels,
+)
 from aida.workspace.command_allowlist import suggest_pattern, wildcard_pattern_warning
 from aida.workspace.safety import (
     SAFETY_MODE_DESCRIPTIONS,
@@ -149,37 +155,6 @@ from aida.workspace.workspaces import (
     get_workspace,
     list_workspace_names,
 )
-
-#: The workspace fields the Folders and Security panels edit, and Save to
-#: Workspace writes. Every other field belongs to the workspace editor or
-#: to a panel that saves on its own (notes, quick tasks, skills).
-PANEL_WORKSPACE_FIELDS = (
-    "source_folders",
-    "target_folder",
-    "safety",
-    "scripting_enabled",
-    "command_allowlist",
-    "python_interpreter",
-)
-
-#: How a question names each of ``PANEL_WORKSPACE_FIELDS``.
-_PANEL_FIELD_LABELS = {
-    "source_folders": "source folders",
-    "target_folder": "target folder",
-    "safety": "safety mode",
-    "scripting_enabled": "scripts on or off",
-    "command_allowlist": "allowed commands",
-    "python_interpreter": "Python interpreter",
-}
-
-
-def _panel_field_labels(field_names: list[str]) -> str:
-    return ", ".join(_PANEL_FIELD_LABELS.get(name, name) for name in field_names)
-
-
-def _panel_fields_differ(a: WorkspaceConfig, b: WorkspaceConfig) -> bool:
-    return any(getattr(a, name) != getattr(b, name) for name in PANEL_WORKSPACE_FIELDS)
-
 
 #: How often the window looks for config files another AIDA window saved.
 #: Only a stat() of six small files; a dialog open in this window pauses it.
@@ -341,12 +316,19 @@ class MainWindow(QMainWindow):
         #: identical; the cross-process machinery in aida.core.proc_lock and
         #: the WAL database already guard concurrent use.
         self._is_new_window = is_new_window
-        self._current_workspace_config: WorkspaceConfig | None = None
-        #: The saved workspace that ``_current_workspace_config``'s panel
-        #: fields started from. A panel field that differs from it is an
-        #: unsaved edit; a saved field that differs from it was changed by
-        #: the workspace editor or another window (merge_workspace_fields).
-        self._workspace_baseline: WorkspaceConfig | None = None
+        #: Every read and write of the config files goes through this
+        #: (``aida.config.store``): saves merge with what other AIDA windows
+        #: saved, and their changes are taken in while this window is open.
+        self.config_store = ConfigStore(self.settings)
+        #: The active workspace as this window edits it: ``draft`` (saved
+        #: plus unsaved panel edits) and ``baseline`` (as saved when loaded);
+        #: every merge and save of it (``aida.ui.workspace_draft``).
+        self.workspace_draft = WorkspaceDraft(self.config_store)
+        #: The sidebar's operations on saved conversations
+        #: (``aida.ui.conversation_library``).
+        self.conversations = ConversationLibrary(
+            lambda: ensure_records_dir(self.settings.app.records_dir)
+        )
         #: MCP servers with a start or restart in flight, from the click (or
         #: ``mcp_server_starting``) until ``mcp_server_start_finished``.
         self._mcp_starting: set[str] = set()
@@ -406,10 +388,6 @@ class MainWindow(QMainWindow):
         self._dialog_size_timer.setInterval(0)
         self._dialog_size_timer.timeout.connect(self._flush_dialog_sizes)
         dialog_sizes.attach(lambda: self.settings.app.dialog_sizes, self._on_dialog_size_recorded)
-        #: Every read and write of the config files goes through this
-        #: (``aida.config.store``): saves merge with what other AIDA windows
-        #: saved, and their changes are taken in while this window is open.
-        self.config_store = ConfigStore(self.settings)
         self.config_store.on_external_change = self._on_config_changed_elsewhere
         self._pending_config_changes: set[str] = set()
         #: Set once the window starts closing: no more redraws for config
@@ -1894,7 +1872,7 @@ class MainWindow(QMainWindow):
             always_button = None
             if (
                 is_command
-                and self._current_workspace_config is not None
+                and self.workspace_draft.draft is not None
                 and request.reason not in ("outside_folders", "path_outside")
             ):
                 always_button = box.addButton("Always Allow…", QMessageBox.ButtonRole.YesRole)
@@ -1919,7 +1897,7 @@ class MainWindow(QMainWindow):
     def _ask_always_allow_pattern(self, command: str) -> str | None:
         """The pattern to add for ``command``, edited by the user, or None
         when they cancel."""
-        name = self._current_workspace_config.name if self._current_workspace_config else ""
+        name = self.workspace_draft.draft.name if self.workspace_draft.draft else ""
         pattern = suggest_pattern(command)
         while True:
             pattern, ok = QInputDialog.getText(
@@ -2186,7 +2164,7 @@ class MainWindow(QMainWindow):
         session starts honoring it immediately, like any other folder edit
         in the panel (``_apply_folders_to_session``); keeping it for future
         chats still takes the "Save to Workspace" click."""
-        if self._current_workspace_config is None:
+        if self.workspace_draft.draft is None:
             self.statusBar().showMessage(
                 "No active workspace — create or switch to one to add source folders", 5000
             )
@@ -2201,18 +2179,18 @@ class MainWindow(QMainWindow):
             # quoting; a plain manual single-quote wrap shows the real path.
             plain_text_html(
                 f"Add '{folder}' as a source folder for workspace "
-                f"{self._current_workspace_config.name!r}?"
+                f"{self.workspace_draft.draft.name!r}?"
             ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        if folder not in self._current_workspace_config.source_folders:
-            self._current_workspace_config.source_folders.append(folder)
+        if folder not in self.workspace_draft.draft.source_folders:
+            self.workspace_draft.draft.source_folders.append(folder)
         self.folder_display.set_folders(
-            source_folders=self._current_workspace_config.source_folders,
-            target_folder=self._current_workspace_config.target_folder,
+            source_folders=self.workspace_draft.draft.source_folders,
+            target_folder=self.workspace_draft.draft.target_folder,
         )
         self._apply_folders_to_session()
 
@@ -2266,9 +2244,7 @@ class MainWindow(QMainWindow):
         workspace/profile to whatever is already active, instead of
         switching to a different one."""
         session = self.bridge.session
-        workspace_name = (
-            self._current_workspace_config.name if self._current_workspace_config else None
-        )
+        workspace_name = self.workspace_draft.draft.name if self.workspace_draft.draft else None
         profile_name = session.profile_name if session is not None else None
         answer = QMessageBox.question(
             self,
@@ -2491,14 +2467,7 @@ class MainWindow(QMainWindow):
         refresh handed it the raw database names, so a freshly declared
         name reappeared and then vanished again on the next refresh.
         """
-        with ConversationStore() as store:
-            summaries = store.list_conversations()
-            from_db = store.known_users()
-
-        merged = {name.casefold(): name for name in self.settings.app.known_users}
-        merged.update({name.casefold(): name for name in from_db})
-        names = sorted(merged.values(), key=str.casefold)
-
+        summaries, names = self.conversations.listing(self.settings.app.known_users)
         self.sidebar.set_known_users(names)
         self.sidebar.set_conversations(summaries, active_user=self.settings.app.active_user or "")
         self.user_selector.set_users(names, current=self.settings.app.active_user)
@@ -2521,13 +2490,7 @@ class MainWindow(QMainWindow):
         ``ConversationStore`` (the old session's own is already closed by
         this point) mirrors every other sidebar action's own open/use/close
         pattern (``_on_delete_requested`` etc.)."""
-        if conversation_id is None:
-            return
-        with ConversationStore() as store:
-            summary = store.get_conversation(conversation_id)
-            if summary is not None and summary.message_count == 0:
-                records_dir = ensure_records_dir(self.settings.app.records_dir)
-                delete_conversation(store, conversation_id, records_dir=records_dir)
+        self.conversations.delete_if_empty(conversation_id)
 
     def _on_resume_requested(self, conversation_id: str) -> None:
         # Bug report: "I restored prior session and have selected local AI
@@ -2549,9 +2512,7 @@ class MainWindow(QMainWindow):
         )
 
     def _on_delete_requested(self, conversation_id: str) -> None:
-        with ConversationStore() as store:
-            records_dir = ensure_records_dir(self.settings.app.records_dir)
-            delete_conversation(store, conversation_id, records_dir=records_dir)
+        self.conversations.delete([conversation_id])
         self._refresh_conversations_sidebar()
 
     def _on_delete_many_requested(self, conversation_ids: list[str]) -> None:
@@ -2559,18 +2520,12 @@ class MainWindow(QMainWindow):
         multi-select Delete already confirmed once for the whole batch, so
         this just deletes each and refreshes once at the end, same
         "loop then refresh once" shape as ``_on_cleanup_requested`` below."""
-        with ConversationStore() as store:
-            records_dir = ensure_records_dir(self.settings.app.records_dir)
-            for conversation_id in conversation_ids:
-                delete_conversation(store, conversation_id, records_dir=records_dir)
+        self.conversations.delete(conversation_ids)
         self._refresh_conversations_sidebar()
 
     def _on_pin_conversations_requested(self, conversation_ids: list[str], pinned: bool) -> None:
         """Sidebar Pin to Top / Unpin. Not activity: ``updated_at`` stays."""
-        from datetime import UTC, datetime
-
-        with ConversationStore() as store:
-            store.set_pinned(conversation_ids, pinned, timestamp=datetime.now(UTC).isoformat())
+        self.conversations.set_pinned(conversation_ids, pinned)
         self._refresh_conversations_sidebar()
 
     def _on_archive_conversations_requested(
@@ -2579,10 +2534,7 @@ class MainWindow(QMainWindow):
         """Sidebar Archive / Unarchive. Archiving the conversation open in
         this window is allowed; it stays open and keeps working, it is only
         no longer listed unless archived chats are shown."""
-        from datetime import UTC, datetime
-
-        with ConversationStore() as store:
-            store.set_archived(conversation_ids, archived, timestamp=datetime.now(UTC).isoformat())
+        self.conversations.set_archived(conversation_ids, archived)
         self._refresh_conversations_sidebar()
 
     def _update_conversation_header(self) -> None:
@@ -2639,15 +2591,7 @@ class MainWindow(QMainWindow):
         (``_on_header_rename_requested``). ``TITLE_MANUAL`` locks the
         title against automatic re-titling for good — see
         ``ConversationStore.set_title`` and ``aida.core.titling``."""
-        from datetime import UTC, datetime
-
-        with ConversationStore() as store:
-            store.set_title(
-                conversation_id,
-                title,
-                timestamp=datetime.now(UTC).isoformat(),
-                source=TITLE_MANUAL,
-            )
+        self.conversations.rename(conversation_id, title)
         # The row that was just renamed may be the conversation currently
         # open, whose live recorder caches both the title and the lock.
         # Without this the header would keep showing the old name (it
@@ -2665,14 +2609,9 @@ class MainWindow(QMainWindow):
         self._refresh_conversations_sidebar()
 
     def _on_cleanup_requested(self, days: int) -> None:
-        from datetime import UTC, datetime, timedelta
-
-        cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
-        with ConversationStore() as store:
-            records_dir = ensure_records_dir(self.settings.app.records_dir)
-            stale = list_conversations_older_than(store, cutoff)
-            for summary in stale:
-                delete_conversation(store, summary.id, records_dir=records_dir)
+        """Clean Up…: delete conversations older than ``days`` (pinned and
+        archived ones are kept)."""
+        self.conversations.clean_up_older_than(days)
         self._refresh_conversations_sidebar()
 
     #: Below this length a substring search is too broad to be worth a full
@@ -2707,9 +2646,7 @@ class MainWindow(QMainWindow):
         query = self._pending_content_search
         if len(query) < self._MIN_CONTENT_SEARCH_CHARS:
             return
-        with ConversationStore() as store:
-            matches = store.search_conversations(query)
-        self.sidebar.set_content_matches(matches)
+        self.sidebar.set_content_matches(self.conversations.search(query))
 
     # --- selectors / panels ------------------------------------------------
 
@@ -2818,7 +2755,7 @@ class MainWindow(QMainWindow):
     def _refresh_folder_display(self) -> None:
         """Load the active workspace into the Folders and Security panels.
 
-        ``_current_workspace_config`` is this window's own copy of the
+        ``workspace_draft.draft`` is this window's own copy of the
         workspace: the saved one plus whatever the user has changed in the
         panels since. ``self.settings`` keeps the saved one, so a new chat,
         another panel's save or the workspace editor never picks up an edit
@@ -2828,21 +2765,20 @@ class MainWindow(QMainWindow):
         session = self.bridge.session
         workspace_name = session.recorder.workspace_name if session and session.recorder else None
         saved = get_workspace(self.settings, workspace_name) if workspace_name else None
-        self._current_workspace_config = copy.deepcopy(saved)
-        self._workspace_baseline = copy.deepcopy(saved)
+        self.workspace_draft.load(saved)
         self._show_workspace_in_panels()
         # Freshly loaded from the workspace on disk: nothing unsaved yet.
         self._set_workspace_unsaved(False)
 
     def _show_workspace_in_panels(self) -> None:
-        """Show ``_current_workspace_config`` in the Folders and Security
+        """Show ``workspace_draft.draft`` in the Folders and Security
         panels; changes no unsaved marker."""
-        config = self._current_workspace_config
+        config = self.workspace_draft.draft
         self.folder_display.set_folders(
             source_folders=config.source_folders if config else [],
             target_folder=config.target_folder if config else None,
         )
-        self.folder_display.set_suggested_folders(self._folders_used_elsewhere())
+        self.folder_display.set_suggested_folders(self.workspace_draft.folders_used_elsewhere())
         self.security_panel.set_settings(
             safety_mode=config.safety if config else self.settings.app.default_safety_mode,
             scripting_enabled=config.scripting_enabled if config else False,
@@ -2857,7 +2793,7 @@ class MainWindow(QMainWindow):
     def _update_relaxed_badge(self) -> None:
         """Show the status-bar badge while the active workspace's chat runs
         in relaxed mode (as the Security section shows it)."""
-        config = self._current_workspace_config
+        config = self.workspace_draft.draft
         self._relaxed_badge.setVisible(config is not None and config.safety == "relaxed")
 
     def _show_security_section(self) -> None:
@@ -2872,125 +2808,90 @@ class MainWindow(QMainWindow):
     def _has_unsaved_workspace_edits(self) -> bool:
         return self.folder_display.has_unsaved_changes or self.security_panel.has_unsaved_changes
 
-    def _save_workspace_fields(
-        self,
-        changes: dict,
-        *,
-        mutate=None,
-        create_if_missing: bool = True,
-        also_takes: tuple[str, ...] = (),
-    ) -> bool:
-        """Save these fields of the active workspace to workspaces.yaml, over
-        what the file holds now (``ConfigStore.update_workspace``), and
-        update this window's copy to match.
-
-        Only the given fields are written: unsaved edits in other panels
-        stay unsaved, and what the workspace editor or another window saved
-        is kept. ``mutate`` edits the workspace as saved now (a merge);
-        ``also_takes`` names the fields it writes, so this window's copy
-        takes the saved value of those too. ``create_if_missing`` saves a
-        workspace not yet in the file from its saved copy in
-        ``self.settings``. Returns False, with a status-bar message, when
-        nothing was written.
-        """
-        draft = self._current_workspace_config
-        if draft is None:
-            return False
-        name = draft.name
-        saved = self.settings.workspaces.workspaces.get(name)
-        if saved is None:
+    def _write_workspace(self, write: Callable[[], Any]) -> tuple[bool, Any]:
+        """Run one write of the active workspace through ``workspace_draft``
+        and return ``(written, its result)``. A failure is logged and shown
+        in the status bar; nothing was written then."""
+        name = self.workspace_draft.name
+        if name is None:
+            return False, None
+        try:
+            return True, write()
+        except WorkspaceGoneError:
             self.statusBar().showMessage(
                 f"Workspace {name} no longer exists — nothing was saved", 8000
             )
-            return False
-        try:
-            written = self.config_store.update_workspace(
-                name,
-                changes,
-                if_missing=saved if create_if_missing else None,
-                mutate=mutate,
-            )
         except KeyError:
-            return False
+            pass
         except (ConfigFileError, ConfigLockTimeoutError, OSError) as exc:
             self._logger.warning("could not save workspace %s: %s", name, exc)
             self.statusBar().showMessage(f"Could not save workspace {name}: {exc}", 10000)
-            return False
-        for field_name in dict.fromkeys([*changes, *also_takes]):
-            setattr(draft, field_name, copy.deepcopy(getattr(written, field_name)))
-            if field_name in PANEL_WORKSPACE_FIELDS and self._workspace_baseline is not None:
-                setattr(
-                    self._workspace_baseline,
-                    field_name,
-                    copy.deepcopy(getattr(written, field_name)),
-                )
-        return True
+        return False, None
+
+    def _save_workspace_fields(self, changes: dict, **options: Any) -> bool:
+        """Save these fields of the active workspace
+        (``WorkspaceDraft.save_fields``); False, with a status-bar message,
+        when nothing was written."""
+        written, _ = self._write_workspace(
+            lambda: self.workspace_draft.save_fields(changes, **options)
+        )
+        return written
 
     def _unsaved_workspace_note(self) -> str:
         """A sentence for a question that would discard the panels' unsaved
         edits, or an empty string when there are none."""
-        if self._current_workspace_config is None or not self._has_unsaved_workspace_edits:
+        if self.workspace_draft.draft is None or not self._has_unsaved_workspace_edits:
             return ""
         return (
             f"\n\nFolders and Security changes not saved to workspace "
-            f"{self._current_workspace_config.name} will be discarded."
+            f"{self.workspace_draft.draft.name} will be discarded."
         )
 
     def _reload_workspace_after_editor(self) -> None:
-        """Take in what the workspace editor saved for the active workspace.
-
-        The Folders and Security panels then show it and the running chat
-        gets it. Each panel field the user edited keeps the edit when the
-        editor left that field alone; a list both changed keeps both sides'
-        additions and removals; only a field both set to different values
-        is asked about."""
-        draft = self._current_workspace_config
-        if draft is None:
-            return
-        saved = self.settings.workspaces.workspaces.get(draft.name)
-        if saved is None:
-            return  # removed in the editor; the chat keeps running as it is
-        baseline = self._workspace_baseline or draft
-        merged, conflicts = merge_workspace_fields(baseline, draft, saved, PANEL_WORKSPACE_FIELDS)
-        if conflicts:
-            box = QMessageBox(self)
-            box.setWindowTitle("Unsaved Workspace Changes")
-            box.setIcon(QMessageBox.Icon.Question)
-            box.setTextFormat(Qt.TextFormat.PlainText)  # holds a workspace name
-            box.setText(
-                f"Workspace {draft.name} was changed in the editor, and the Folders and "
-                f"Security panels have unsaved changes to the same settings "
-                f"({_panel_field_labels(conflicts)}). Which do you want to keep?"
-            )
-            keep_button = box.addButton("Keep My Changes", QMessageBox.ButtonRole.RejectRole)
-            box.addButton("Use the Editor's", QMessageBox.ButtonRole.AcceptRole)
-            box.setDefaultButton(keep_button)
-            box.exec()
-            if box.clickedButton() is keep_button:
-                for field_name in conflicts:
-                    merged[field_name] = copy.deepcopy(getattr(draft, field_name))
-        new_draft = copy.deepcopy(saved)
-        for field_name, value in merged.items():
-            setattr(new_draft, field_name, value)
-        previous = draft
-        self._current_workspace_config = new_draft
-        self._workspace_baseline = copy.deepcopy(saved)
+        """Take in the active workspace as saved now, after the workspace
+        editor or another window saved it (``WorkspaceDraft.take_in_saved``):
+        the Folders and Security panels then show it and the running chat
+        gets it. Only a panel field both changed to different values is
+        asked about."""
+        name = self.workspace_draft.name
+        result = self.workspace_draft.take_in_saved(
+            lambda conflicts: self._ask_keep_panel_edits(name, conflicts)
+        )
+        if result is None:
+            return  # removed elsewhere; the chat keeps running as it is
         self._show_workspace_in_panels()
-        self._set_workspace_unsaved(_panel_fields_differ(new_draft, saved))
+        self._set_workspace_unsaved(result.unsaved)
         self._refresh_quick_tasks_panel()
         self._refresh_notes_panel()
         self._refresh_knowledge_panel()
-        self._push_workspace_changes_to_session(previous, new_draft)
+        self._push_workspace_changes_to_session(result.previous, result.current)
         self._refresh_section_summaries()
+
+    def _ask_keep_panel_edits(self, name: str | None, conflicts: list[str]) -> bool:
+        """The workspace was saved elsewhere with different values for
+        fields the panels also changed. True keeps the panels' values."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Unsaved Workspace Changes")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setTextFormat(Qt.TextFormat.PlainText)  # holds a workspace name
+        box.setText(
+            f"Workspace {name} was changed in the editor, and the Folders and "
+            f"Security panels have unsaved changes to the same settings "
+            f"({panel_field_labels(conflicts)}). Which do you want to keep?"
+        )
+        keep_button = box.addButton("Keep My Changes", QMessageBox.ButtonRole.RejectRole)
+        box.addButton("Use the Editor's", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(keep_button)
+        box.exec()
+        return box.clickedButton() is keep_button
 
     def _push_workspace_changes_to_session(
         self, previous: WorkspaceConfig, current: WorkspaceConfig
     ) -> None:
         """Apply the panel fields that differ between two copies of the
         active workspace to the running chat."""
-        if previous.source_folders != current.source_folders or (
-            previous.target_folder != current.target_folder
-        ):
+        updates = SessionUpdates.between(previous, current)
+        if updates.folders:
             resolved = resolve_workspace_for_user(
                 current, resolve_active_user(app_config=self.settings.app)
             )
@@ -2998,11 +2899,7 @@ class MainWindow(QMainWindow):
                 self.bridge.update_workspace_folders(
                     resolved.source_folders, resolved.target_folder
                 )
-        if (
-            previous.command_allowlist != current.command_allowlist
-            or previous.python_interpreter != current.python_interpreter
-            or previous.scripting_enabled != current.scripting_enabled
-        ):
+        if updates.coding:
             resolved = resolve_workspace_for_user(
                 current, resolve_active_user(app_config=self.settings.app)
             )
@@ -3012,22 +2909,8 @@ class MainWindow(QMainWindow):
                     resolved.python_interpreter,
                     resolved.scripting_enabled,
                 )
-        if previous.safety != current.safety:
+        if updates.safety:
             self.bridge.update_safety_mode(current.safety)
-
-    def _folders_used_elsewhere(self) -> list[str]:
-        """Source and target folders of the other workspaces, offered by the
-        Folders panel's Add menu. Paths with a ``{user}`` placeholder are
-        left out: they name a different folder for each user."""
-        current = self._current_workspace_config.name if self._current_workspace_config else None
-        folders: dict[str, None] = {}
-        for name, workspace in self.settings.workspaces.workspaces.items():
-            if name == current:
-                continue
-            for folder in [*workspace.source_folders, workspace.target_folder]:
-                if folder and "{user}" not in folder:
-                    folders[folder] = None
-        return sorted(folders, key=str.casefold)
 
     def _set_workspace_unsaved(self, unsaved: bool) -> None:
         """Folders and Security edit the same workspace and save together."""
@@ -3035,13 +2918,13 @@ class MainWindow(QMainWindow):
         self.security_panel.set_unsaved(unsaved)
 
     def _on_source_folders_changed(self, folders: list[str]) -> None:
-        if self._current_workspace_config is not None:
-            self._current_workspace_config.source_folders = list(folders)
+        if self.workspace_draft.draft is not None:
+            self.workspace_draft.draft.source_folders = list(folders)
             self._apply_folders_to_session()
 
     def _on_target_folder_changed(self, folder: str) -> None:
-        if self._current_workspace_config is not None:
-            self._current_workspace_config.target_folder = folder
+        if self.workspace_draft.draft is not None:
+            self.workspace_draft.draft.target_folder = folder
             self._apply_folders_to_session()
 
     def _apply_folders_to_session(self) -> None:
@@ -3063,11 +2946,11 @@ class MainWindow(QMainWindow):
         before building the guard — an unexpanded placeholder would put a
         literal ``{user}`` root in the allowed set and match nothing real.
         """
-        if self._current_workspace_config is None:
+        if self.workspace_draft.draft is None:
             return
         self._set_workspace_unsaved(True)
         resolved = resolve_workspace_for_user(
-            self._current_workspace_config,
+            self.workspace_draft.draft,
             resolve_active_user(app_config=self.settings.app),
         )
         if resolved is None:  # unreachable with a non-None config; keeps mypy honest
@@ -3106,25 +2989,25 @@ class MainWindow(QMainWindow):
         )
 
     def _on_command_allowlist_changed(self, patterns: list[str]) -> None:
-        if self._current_workspace_config is not None:
-            self._current_workspace_config.command_allowlist = list(patterns)
+        if self.workspace_draft.draft is not None:
+            self.workspace_draft.draft.command_allowlist = list(patterns)
             self._apply_coding_settings_to_session()
 
     def _on_python_interpreter_changed(self, interpreter: str) -> None:
-        if self._current_workspace_config is not None:
-            self._current_workspace_config.python_interpreter = interpreter or None
+        if self.workspace_draft.draft is not None:
+            self.workspace_draft.draft.python_interpreter = interpreter or None
             self._apply_coding_settings_to_session()
 
     def _on_scripting_enabled_changed(self, enabled: bool) -> None:
-        if self._current_workspace_config is not None:
-            self._current_workspace_config.scripting_enabled = enabled
+        if self.workspace_draft.draft is not None:
+            self.workspace_draft.draft.scripting_enabled = enabled
             self._apply_coding_settings_to_session()
 
     def _on_safety_mode_changed(self, mode: str) -> None:
         """Switch the running chat's safety mode, after the one-time relaxed
         warning (the same one the workspace editor shows); cancelling it
         puts the panel back."""
-        config = self._current_workspace_config
+        config = self.workspace_draft.draft
         if config is None:
             return
         warning = relaxed_mode_warning_if_newly_enabled(config.safety, mode)
@@ -3148,11 +3031,11 @@ class MainWindow(QMainWindow):
         mark them unsaved: the same contract as ``_apply_folders_to_session``,
         so every edit in the panel means "this chat now, future chats after
         Save to Workspace"."""
-        if self._current_workspace_config is None:
+        if self.workspace_draft.draft is None:
             return
         self._set_workspace_unsaved(True)
         resolved = resolve_workspace_for_user(
-            self._current_workspace_config,
+            self.workspace_draft.draft,
             resolve_active_user(app_config=self.settings.app),
         )
         if resolved is None:  # unreachable with a non-None config; keeps mypy honest
@@ -3169,10 +3052,13 @@ class MainWindow(QMainWindow):
         workspaces.yaml at once ("always" means future chats too). Other
         unsaved edits in the panels, including to this list, stay unsaved.
         A workspace not yet on disk is only marked unsaved."""
-        config = self._current_workspace_config
+        config = self.workspace_draft.draft
         if config is None or not pattern:
             return
-        if pattern not in config.command_allowlist:
+        written, saved = self._write_workspace(
+            lambda: self.workspace_draft.add_allowed_command(pattern)
+        )
+        if pattern not in config.command_allowlist:  # a failed write: still this chat's
             config.command_allowlist = [*config.command_allowlist, pattern]
         self.security_panel.set_settings(
             safety_mode=config.safety,
@@ -3181,17 +3067,8 @@ class MainWindow(QMainWindow):
             python_interpreter=config.python_interpreter,
             global_allowlist=list(self.settings.app.command_allowlist),
         )
-
-        def add_pattern(saved: WorkspaceConfig) -> None:
-            if pattern not in saved.command_allowlist:
-                saved.command_allowlist = [*saved.command_allowlist, pattern]
-
-        if self._save_workspace_fields({}, mutate=add_pattern, create_if_missing=False):
+        if written and saved:
             note = "saved"
-            # Saved now, so no longer an unsaved edit of this window.
-            baseline = self._workspace_baseline
-            if baseline is not None and pattern not in baseline.command_allowlist:
-                baseline.command_allowlist = [*baseline.command_allowlist, pattern]
         else:
             self._set_workspace_unsaved(True)
             note = "Save to Workspace to keep it"
@@ -3211,70 +3088,31 @@ class MainWindow(QMainWindow):
         self._refresh_section_summaries()
 
     def _on_save_folders_to_workspace(self) -> None:
-        if self._current_workspace_config is None:
+        if self.workspace_draft.draft is None:
             self.statusBar().showMessage("No active workspace to save folders to", 5000)
             return
         # A field still being typed in has not reported its edit yet (on
         # macOS a click does not move focus off it).
         self.security_panel.commit_pending_edits()
-        draft = self._current_workspace_config
-        baseline = self._workspace_baseline or copy.deepcopy(draft)
-        # Only the fields edited here are written; what another window or
-        # the workspace editor saved since is kept (merge_workspace_fields).
-        asked: set[str] = set()
-        keep_mine: set[str] = set()
-        on_disk = self._saved_workspace_on_disk(draft.name)
-        if on_disk is not None:
-            _, conflicts = merge_workspace_fields(baseline, draft, on_disk, PANEL_WORKSPACE_FIELDS)
-            if conflicts:
-                choice = self._ask_save_conflict(draft.name, conflicts)
-                if choice is None:
-                    return
-                asked = set(conflicts)
-                if choice:
-                    keep_mine = set(conflicts)
-
-        def apply_edits(saved: WorkspaceConfig) -> None:
-            # Runs under the config lock on the workspace as saved now.
-            merged, late_conflicts = merge_workspace_fields(
-                baseline, draft, saved, PANEL_WORKSPACE_FIELDS
+        draft = self.workspace_draft.draft
+        written, result = self._write_workspace(
+            lambda: self.workspace_draft.save_panel_fields(
+                lambda conflicts: self._ask_save_conflict(draft.name, conflicts)
             )
-            # A conflict that appeared after the question: Save wins.
-            for field_name in keep_mine | (set(late_conflicts) - asked):
-                merged[field_name] = copy.deepcopy(getattr(draft, field_name))
-            for field_name, value in merged.items():
-                setattr(saved, field_name, value)
-
-        if not self._save_workspace_fields({}, mutate=apply_edits):
-            return
-        written = self.settings.workspaces.workspaces[draft.name]
-        previous = copy.deepcopy(draft)
-        taken_in = [
-            field_name
-            for field_name in PANEL_WORKSPACE_FIELDS
-            if getattr(written, field_name) != getattr(draft, field_name)
-        ]
-        for field_name in PANEL_WORKSPACE_FIELDS:
-            setattr(draft, field_name, copy.deepcopy(getattr(written, field_name)))
-        self._workspace_baseline = copy.deepcopy(written)
-        if taken_in:
+        )
+        if not written or result is None:
+            return  # failed (and said so), or the question was cancelled
+        if result.taken_in:
             self._show_workspace_in_panels()
-            self._push_workspace_changes_to_session(previous, draft)
+            self._push_workspace_changes_to_session(result.previous, draft)
             self._refresh_section_summaries()
         self._set_workspace_unsaved(False)
         message = f"Saved to workspace {draft.name} — future chats in it start this way too"
-        if taken_in:
-            message += f"; also took in changes saved elsewhere ({_panel_field_labels(taken_in)})"
-        self.statusBar().showMessage(message, 8000 if taken_in else 5000)
-
-    def _saved_workspace_on_disk(self, name: str) -> WorkspaceConfig | None:
-        """Workspace ``name`` as workspaces.yaml holds it now, or None when
-        it is not there or the file cannot be read (the save that follows
-        reports that)."""
-        try:
-            return load_workspaces_config().workspaces.get(name)
-        except (ConfigFileError, OSError):
-            return None
+        if result.taken_in:
+            message += (
+                f"; also took in changes saved elsewhere ({panel_field_labels(result.taken_in)})"
+            )
+        self.statusBar().showMessage(message, 8000 if result.taken_in else 5000)
 
     def _ask_save_conflict(self, name: str, conflicts: list[str]) -> bool | None:
         """Ask which value to save for fields changed both here and, since
@@ -3287,7 +3125,7 @@ class MainWindow(QMainWindow):
         box.setText(
             f"Workspace {name} was saved from another window or the workspace editor "
             f"after this window loaded it, with different settings for "
-            f"{_panel_field_labels(conflicts)}. Which do you want to keep?"
+            f"{panel_field_labels(conflicts)}. Which do you want to keep?"
         )
         mine = box.addButton("Save Mine", QMessageBox.ButtonRole.AcceptRole)
         theirs = box.addButton("Keep the Saved", QMessageBox.ButtonRole.DestructiveRole)
@@ -3307,18 +3145,18 @@ class MainWindow(QMainWindow):
         """List the skills folder, ticking what the running chat has loaded
         (workspace skills, ``--skills`` and MCP-attached ones alike). Runs
         after ``_refresh_folder_display``, which sets
-        ``_current_workspace_config``."""
+        ``workspace_draft.draft``."""
         session = self.bridge.session
         self.skills_panel.set_skills(
             [_skill_data(info) for info in list_skills(skills_dir())],
             session.skill_names if session is not None else [],
         )
         self.skills_panel.set_unsaved(False)
-        self.skills_panel.set_save_enabled(self._current_workspace_config is not None)
+        self.skills_panel.set_save_enabled(self.workspace_draft.draft is not None)
         self.skills_panel.setEnabled(session is not None)
 
     def _on_skills_changed(self, names: list[str]) -> None:
-        self.skills_panel.set_unsaved(self._current_workspace_config is not None)
+        self.skills_panel.set_unsaved(self.workspace_draft.draft is not None)
         self.bridge.update_skills(names)
 
     def _on_skills_reload_requested(self) -> None:
@@ -3338,21 +3176,17 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Skills not applied to this chat: {message}", 8000)
 
     def _on_save_skills_to_workspace(self) -> None:
-        if self._current_workspace_config is None:
+        if self.workspace_draft.draft is None:
             self.statusBar().showMessage("No active workspace to save skills to", 5000)
             return
-        base = list(self._current_workspace_config.skills)
-        mine = self.skills_panel.checked_skills()
-
-        def merge_skills(saved) -> None:
-            saved.skills = merge_list_edits(base, mine, saved.skills)
-
-        if not self._save_workspace_fields({}, mutate=merge_skills, also_takes=("skills",)):
+        written, kept = self._write_workspace(
+            lambda: self.workspace_draft.save_skills(self.skills_panel.checked_skills())
+        )
+        if not written:
             return
         self.skills_panel.set_unsaved(False)
-        kept = [name for name in self._current_workspace_config.skills if name not in mine]
         message = (
-            f"Saved skills to workspace {self._current_workspace_config.name} — "
+            f"Saved skills to workspace {self.workspace_draft.draft.name} — "
             "future chats in it start with them too"
         )
         if kept:
@@ -3363,21 +3197,21 @@ class MainWindow(QMainWindow):
 
     def _refresh_quick_tasks_panel(self) -> None:
         """Loads the active workspace's saved quick tasks — same "populate
-        from ``_current_workspace_config``, empty/disabled with no active
+        from ``workspace_draft.draft``, empty/disabled with no active
         workspace" shape as ``_refresh_folder_display``. Quick tasks are
         workspace-scoped data (a routine-task list only makes sense tied to
         the source/target folders and skills that go with it), so there's
         nowhere to save a new one without an active workspace."""
-        if self._current_workspace_config is not None:
+        if self.workspace_draft.draft is not None:
             self.quick_tasks_panel.set_tasks(
                 [
                     QuickTaskData(name=t.name, text=t.text)
-                    for t in self._current_workspace_config.quick_tasks
+                    for t in self.workspace_draft.draft.quick_tasks
                 ]
             )
         else:
             self.quick_tasks_panel.set_tasks([])
-        self.quick_tasks_panel.setEnabled(self._current_workspace_config is not None)
+        self.quick_tasks_panel.setEnabled(self.workspace_draft.draft is not None)
 
     def _on_quick_task_selected(self, text: str) -> None:
         """Double-click in the Quick Tasks panel — drops the template into
@@ -3405,7 +3239,7 @@ class MainWindow(QMainWindow):
         ``ConversationsSidebar``'s rename/delete (unlike the folder fields,
         which require an explicit "Save to Workspace" click since those are
         free-typed, easy to fat-finger)."""
-        if self._current_workspace_config is None:
+        if self.workspace_draft.draft is None:
             # Reachable if the panel is somehow live without a workspace
             # (no session yet, or a session with no workspace): say so
             # rather than dropping the user's edit in silence.
@@ -3416,75 +3250,59 @@ class MainWindow(QMainWindow):
             return
         # Merged with the list as saved now: tasks another window added or
         # removed since this one loaded them stay added or removed.
-        base = list(self._current_workspace_config.quick_tasks)
         mine = [QuickTask(name=t.name, text=t.text) for t in tasks]
-
-        def merge_tasks(saved) -> None:
-            saved.quick_tasks = merge_list_edits(base, mine, saved.quick_tasks)
-
-        if not self._save_workspace_fields({}, mutate=merge_tasks, also_takes=("quick_tasks",)):
+        written, saved = self._write_workspace(lambda: self.workspace_draft.save_quick_tasks(mine))
+        if not written:
             return
-        if self._current_workspace_config.quick_tasks != mine:
+        if saved != mine:
             self._refresh_quick_tasks_panel()
         self._logger.info(
             "saved %d quick task(s) to workspace %s",
-            len(self._current_workspace_config.quick_tasks),
-            self._current_workspace_config.name,
+            len(self.workspace_draft.draft.quick_tasks),
+            self.workspace_draft.draft.name,
         )
 
     # --- workspace notes -----------------------------------------------------
 
     def _refresh_notes_panel(self) -> None:
         """Load the active workspace's notes — same "populate from
-        ``_current_workspace_config``, empty and disabled without one"
+        ``workspace_draft.draft``, empty and disabled without one"
         shape as ``_refresh_quick_tasks_panel``. ``NotesPanel.set_notes``
         flushes any pending save for the *outgoing* workspace first, so
         switching workspaces mid-sentence can't write one workspace's notes
         into another."""
-        text = self._current_workspace_config.notes if self._current_workspace_config else ""
+        text = self.workspace_draft.draft.notes if self.workspace_draft.draft else ""
         # Only when it differs: resetting identical text would move the
         # cursor of someone typing whenever another field was taken in.
         if self.notes_panel.notes() != text:
             self.notes_panel.set_notes(text)
-        self.notes_panel.setEnabled(self._current_workspace_config is not None)
+        self.notes_panel.setEnabled(self.workspace_draft.draft is not None)
 
     def _on_notes_changed(self, text: str) -> None:
         """Persist the notepad. Debounced by ``NotesPanel`` (this fires a
         beat after typing stops, not per keystroke), then saved the same
         auto-save way quick tasks are."""
-        if self._current_workspace_config is None:
+        if self.workspace_draft.draft is None:
             self.statusBar().showMessage(
                 "Notes are saved per workspace — start a session with a workspace first", 8000
             )
             self._logger.warning("workspace notes edit discarded: no active workspace")
             return
-        base = self._current_workspace_config.notes
-        elsewhere: list[str] = []
-
-        def merge_notes(saved) -> None:
-            # Notes are free text, so a change made here and one made in
-            # another window since this one loaded the notes cannot both be
-            # kept automatically; the saved text is left for the question.
-            if saved.notes in (base, text):
-                saved.notes = text
-            else:
-                elsewhere.append(saved.notes)
-
-        if not self._save_workspace_fields({}, mutate=merge_notes):
+        written, theirs = self._write_workspace(lambda: self.workspace_draft.save_notes(text))
+        if not written:
             return
-        if elsewhere and not self._resolve_notes_conflict(text, elsewhere[0]):
+        if theirs is not None and not self._resolve_notes_conflict(text, theirs):
             return
-        self._current_workspace_config.notes = text
         self._logger.info(
             "saved %d chars of notes to workspace %s",
             len(text),
-            self._current_workspace_config.name,
+            self.workspace_draft.draft.name,
         )
 
     def _resolve_notes_conflict(self, mine: str, theirs: str) -> bool:
         """The notes were changed here and in another window. Ask which to
         keep; True when this window's text was saved."""
-        name = self._current_workspace_config.name
+        name = self.workspace_draft.draft.name
         box = QMessageBox(self)
         box.setWindowTitle("Notes Changed in Another Window")
         box.setIcon(QMessageBox.Icon.Question)
@@ -3499,8 +3317,9 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(keep_mine)
         box.exec()
         if box.clickedButton() is keep_mine:
-            return self._save_workspace_fields({"notes": mine})
-        self._current_workspace_config.notes = theirs
+            written, _ = self._write_workspace(lambda: self.workspace_draft.keep_notes(mine))
+            return written
+        self.workspace_draft.accept_notes(theirs)
         self.notes_panel.set_notes(theirs)
         return False
 
@@ -3685,7 +3504,7 @@ class MainWindow(QMainWindow):
         """The active workspace's knowledge bases with their chunk counts.
         A name the workspace lists but knowledge.yaml no longer has is left
         out (startup already warned about it)."""
-        config = self._current_workspace_config
+        config = self.workspace_draft.draft
         names = [
             name
             for name in (config.knowledge_bases if config else [])
@@ -3881,7 +3700,7 @@ class MainWindow(QMainWindow):
         location and interpreter come from the active workspace, if any —
         both are optional (``CodeEditorDialog`` falls back to the user's
         home folder / ``sys.executable``)."""
-        workspace = self._current_workspace_config
+        workspace = self.workspace_draft.draft
         dialog = CodeEditorDialog(
             initial_text=initial_text,
             initial_path=initial_path,
@@ -3967,12 +3786,7 @@ class MainWindow(QMainWindow):
         thing ``rename_user`` cannot fix, since that moves everything a
         name owns.
         """
-        from datetime import UTC, datetime
-
-        with ConversationStore() as store:
-            moved = store.set_conversation_user(
-                conversation_ids, user, timestamp=datetime.now(UTC).isoformat()
-            )
+        moved = self.conversations.move_to_user(conversation_ids, user)
         if user:
             self._remember_user(user)
         where = f"user {user!r}" if user else "no user"
@@ -3989,11 +3803,7 @@ class MainWindow(QMainWindow):
         switched away — which is exactly what happened. The remembered list
         can only add, never subtract, so it cannot contradict the database.
         """
-        with ConversationStore() as store:
-            from_db = store.known_users()
-        merged = {name.casefold(): name for name in self.settings.app.known_users}
-        merged.update({name.casefold(): name for name in from_db})
-        return sorted(merged.values(), key=str.casefold)
+        return self.conversations.known_users(self.settings.app.known_users)
 
     def _remember_user(self, name: str) -> None:
         """Keep a declared name across the restart that follows choosing

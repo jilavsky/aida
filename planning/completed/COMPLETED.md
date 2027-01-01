@@ -1299,3 +1299,30 @@ each workflow is a separate file outside the six. The CLI still loads and
 saves directly: its load-to-save window is a single command.
 
 Not done here: splitting `config/settings.py` (TODO §2).
+
+## 22. First pieces out of `main_window.py` (L7, 2027-01-01)
+
+Two parts of the window that hold logic rather than widgets moved into
+Qt-free classes in `aida.ui`, the package's place for models the GUI
+drives (the layering contract forbids Qt outside `aida.ui.qt`; these
+import none):
+
+- **`WorkspaceDraft`** (`ui/workspace_draft.py`): the active workspace's
+  `draft` and `baseline`, and every merge and save of it — one panel's
+  fields, Save to Workspace with its conflict question, taking in a save
+  made elsewhere, Always Allow…, and the notes, quick-task and skill
+  merges. Questions are callbacks, so the window decides how to ask.
+  `SessionUpdates.between` names which parts of the running chat a change
+  reaches. The window's `_current_workspace_config`/`_workspace_baseline`
+  became `workspace_draft.draft`/`.baseline`; `_write_workspace` is the
+  one place write failures reach the status bar.
+- **`ConversationLibrary`** (`ui/conversation_library.py`): the sidebar's
+  database actions (listing with the merged user names, search, rename
+  with the manual-title lock, pin, archive, move to user, delete, delete
+  if empty, clean up).
+
+The window went from 4,200 to 4,010 lines; the point was less the count
+than that this logic now has tests without a window
+(`tests/test_workspace_draft.py`, `tests/test_conversation_library.py`).
+The GUI suite passed unchanged after the move, which was the check that
+behaviour did not shift.

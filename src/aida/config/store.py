@@ -311,6 +311,14 @@ class ConfigStore:
         self._take(key, loaded, signature)
         return True
 
+    def read_file(self, key: str) -> Any:
+        """``key``'s file as it is now, without taking it in.
+
+        Raises:
+            ConfigFileError: The file exists but cannot be read.
+        """
+        return CONFIG_FILES[key].load(self._base_dir)
+
     def revert(self, key: str) -> None:
         """Drop this side's unsaved edits of ``key``: the copy becomes the
         file as it is now (a save the user cancelled)."""

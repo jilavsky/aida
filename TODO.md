@@ -51,7 +51,7 @@ from a development machine.
 ## 2. Open work
 
 - [ ] **Split the three largest files when next working in them**:
-      `ui/qt/main_window.py` (conversation management out of the window),
+      `ui/qt/main_window.py` (see L7 in §4 for what has moved out),
       `core/session.py` (`_start_session` into builders for folders and
       guard, knowledge bases, MCP, recorder) and `config/settings.py` (one
       generic config loader; the six files' load and write now also run
@@ -92,10 +92,11 @@ In order of value. The review itself, with R1–R14 closed, is
       stop the server's work. Decide per server or per tool whether a call
       may be abandoned (a read-only query) or must be waited for (an
       instrument write).
-- [ ] **L7 — Split `main_window.py`.** The workspace-draft logic (baseline,
-      merge, push to session, save) is the best first piece: it is
-      self-contained, and as a class without Qt it could be tested without
-      a window.
+- [ ] **L7 — Split `main_window.py` further** (4,010 lines). Done: the
+      workspace draft (`ui/workspace_draft.py`) and the sidebar's database
+      actions (`ui/conversation_library.py`), both Qt-free and tested
+      without a window. Next candidates: the config-change redraws and the
+      knowledge-base build handlers.
 
 ## 5. Topics with a document of their own
 

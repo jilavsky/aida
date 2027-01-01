@@ -28,9 +28,10 @@ PyPI name `aida-workbench`, import package `aida`, CLI `aida`, GUI `aida-gui`.
 | `coding/` | `run_python_script` / `run_command` tools and the subprocess runner |
 | `knowledge/rag/` | SQLite chunk index and retrieval |
 | `persistence/` | conversation database, migrations, transcript recorder |
-| `config/` | `settings.py` (all config files), `paths.py` (`~/.aida` layout), secrets |
+| `config/` | `settings.py` (all config files), `store.py` (`ConfigStore`: every GUI read and merged write of them), `paths.py` (`~/.aida` layout), secrets |
 | `documents/`, `artifacts/`, `portability/` | attachments and OCR, tool outputs, export/import bundles |
 | `cli/` | the `aida` command, `doctor` |
+| `ui/` | Qt-free models the GUI drives, testable without a window: `workspace_draft.py` (the active workspace's draft, merges and saves), `conversation_library.py` (the sidebar's database actions) |
 | `ui/qt/` | the PySide6 GUI; `bridge.py` runs the session on a background asyncio loop |
 
 ## Commands

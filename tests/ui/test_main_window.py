@@ -2565,7 +2565,7 @@ def test_quick_task_edit_without_a_workspace_says_so_instead_of_dropping_it(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], profile_name="mock-profile"
     )
     try:
-        window._current_workspace_config = None
+        window.workspace_draft.draft = None
 
         window._on_quick_tasks_changed([QuickTaskData(name="Reduce", text="Reduce runs.")])
 
@@ -4558,7 +4558,7 @@ def test_security_panel_turns_scripting_off_in_the_running_chat(
         assert "run_command" in session.tools
         window.security_panel._scripting_check.setChecked(False)
         assert pump_until(qapp, lambda: "run_command" not in session.tools)
-        assert window._current_workspace_config.scripting_enabled is False
+        assert window.workspace_draft.draft.scripting_enabled is False
     finally:
         window.close()
 
@@ -4649,7 +4649,7 @@ def test_knowledge_panel_updates_a_knowledge_base_and_reports_it(
         window.settings.knowledge.knowledge_bases["notes"] = KnowledgeBaseConfig(
             name="notes", source_folders=["/tmp"], embedding_profile="emb"
         )
-        window._current_workspace_config.knowledge_bases = ["notes", "gone"]
+        window.workspace_draft.draft.knowledge_bases = ["notes", "gone"]
         window._refresh_knowledge_panel()
         assert window.knowledge_panel.names == ["notes"]  # "gone" isn't configured
 
@@ -5753,7 +5753,7 @@ def _window_with_kb(qapp, loop_thread, monkeypatch):
     window.settings.knowledge.knowledge_bases["notes"] = KnowledgeBaseConfig(
         name="notes", source_folders=["/tmp"], embedding_profile="emb"
     )
-    window._current_workspace_config.knowledge_bases = ["notes"]
+    window.workspace_draft.draft.knowledge_bases = ["notes"]
     window._refresh_knowledge_panel()
     return window
 
@@ -6008,9 +6008,9 @@ def test_an_mcp_group_set_from_the_groups_dialog_reaches_the_open_workspace(
 
     monkeypatch.setattr(McpManagementDialog, "exec", fake_exec)
     try:
-        assert pump_until(qapp, lambda: window._current_workspace_config is not None)
+        assert pump_until(qapp, lambda: window.workspace_draft.draft is not None)
         window.open_mcp_management_dialog()
-        assert window._current_workspace_config.mcp_group == "ops"
+        assert window.workspace_draft.draft.mcp_group == "ops"
         assert window.settings.workspaces.workspaces["use-ws"].mcp_group == "ops"
     finally:
         window.close()
@@ -6032,7 +6032,7 @@ def _window_on_workspace(qapp, loop_thread, monkeypatch, **fields):
     window = _make_window(
         qapp, loop_thread, settings, monkeypatch, [MockTurn(text="hi")], workspace_name="use-ws"
     )
-    assert pump_until(qapp, lambda: window._current_workspace_config is not None)
+    assert pump_until(qapp, lambda: window.workspace_draft.draft is not None)
     return window
 
 
@@ -6090,7 +6090,7 @@ def test_quick_tasks_added_in_two_windows_are_both_kept(
         window._on_quick_tasks_changed([QuickTaskData("A", "a"), QuickTaskData("C", "c")])
         saved = [t.name for t in get_workspace(load_settings(), "use-ws").quick_tasks]
         assert saved == ["A", "B", "C"]
-        assert [t.name for t in window._current_workspace_config.quick_tasks] == ["A", "B", "C"]
+        assert [t.name for t in window.workspace_draft.draft.quick_tasks] == ["A", "B", "C"]
     finally:
         window.close()
 
