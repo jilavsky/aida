@@ -22,7 +22,7 @@ from aida.config.settings import (
     save_knowledge_config,
 )
 from aida.knowledge.rag import index as kb_index
-from aida.knowledge.rag.ingest import EmbeddingCheckFailedError, normalize_source_folder
+from aida.knowledge.rag.ingest import IndexKeptError, normalize_source_folder
 from aida.knowledge.rag.ingest import rebuild as ingest_rebuild
 from aida.knowledge.rag.ingest import update as ingest_update
 from aida.knowledge.rag.retrieval import EmbeddingProfileMismatchError, retrieve
@@ -183,6 +183,7 @@ def cmd_remove(args: argparse.Namespace) -> int:
     save_knowledge_config(settings.knowledge)
     if args.delete_index:
         knowledge_db_path(args.name).unlink(missing_ok=True)
+        kb_index.build_file_for(knowledge_db_path(args.name)).unlink(missing_ok=True)
         print(
             f"Removed knowledge base {args.name!r} from configuration and deleted its index file."
         )
@@ -218,11 +219,10 @@ def _resolve_embeddings_provider(settings: Settings, kb: KnowledgeBaseConfig):
 
 
 def _print_ingest_result(result) -> None:
-    if result.index_cleared:
+    if result.index_rebuilt:
         print(
             "  NOTE — the index had been built with a different embedding profile, model or "
-            "chunk settings, so it was cleared first; run `aida kb update` to finish an "
-            "interrupted pass"
+            "chunk settings, so a new one was built and replaced it once complete"
         )
     if result.missing_folders:
         print(
@@ -274,7 +274,7 @@ def _run_ingest(args: argparse.Namespace, *, rebuild: bool) -> int:
     try:
         ingest_fn = ingest_rebuild if rebuild else ingest_update
         result = asyncio.run(ingest_fn(conn, kb, embeddings_provider))
-    except EmbeddingCheckFailedError as exc:
+    except IndexKeptError as exc:
         print(str(exc))
         return 1
     finally:

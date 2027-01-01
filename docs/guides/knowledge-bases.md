@@ -134,13 +134,20 @@ it cannot be found until you fix its permissions.
 
 The index never mixes two embedding models. When the embedding profile,
 the profile's model, the chunk size or the chunk overlap has changed since
-the index was built, the next Update or Rebuild clears it first and says
-so, then indexes every file again. If that pass is cancelled or a file
-fails, the index holds only what the new settings built, and **Update**
-finishes the rest. Before clearing, AIDA embeds one short test text; if
-the embedding endpoint does not answer (a remote server that is down, a
-local one not started), the build fails with that message and the index
-is left as it was.
+the index was built, the next Update or Rebuild builds a new index beside
+the old one, from every file, and replaces the old one only when the new
+one is complete. Until then the old index keeps answering queries,
+including in chats that are open. It is replaced in one step, so a chat
+never sees half of each, and open chats use the new one from their next
+question.
+
+If the new index cannot be completed, the old one is kept unchanged and
+the build fails with the reason: it was cancelled, the embedding endpoint
+did not answer (a remote server that is down, a local one not started),
+a file could not be embedded, or a source folder was missing or could not
+be listed (a new index without those files would lose them). Run
+**Update** again once that is fixed. A file that cannot be read at all (a
+damaged PDF) is skipped as in any pass and does not stop the build.
 
 Both report the same counts — files added, updated, removed, and skipped
 (unreadable files, recorded rather than aborting the whole pass), plus the

@@ -1202,3 +1202,41 @@ Considered and left out: auto-unarchiving on new activity (implicit, and
 the open mark and the dimmed Archived row already show the state); "open this chat
 in a new window" (two windows appending to one conversation would collide
 on `messages.seq` and needs a guard first).
+
+## 20. TODO batch: untrusted text, tool confirmations, MCP groups, rebuilds (2027-01-01)
+
+- **Outside text shown as written.** Qt's `AutoText` renders a string as
+  HTML when its first line holds a known tag. Every static `QMessageBox`
+  call that interpolates anything now passes its text through
+  `plain_text_html` (wrapped by script, 69 calls; byte offsets, since the
+  AST's column offsets count UTF-8 bytes), and
+  `tests/test_contract_untrusted_text.py` keeps it so. Tooltips carrying
+  outside text are wrapped the same way; tooltips of AIDA's own text are
+  not, to keep the code honest about what is untrusted. Labels holding
+  titles, paths and file names are `PlainText`.
+- **Markdown without HTML.** The transcript, the Test on a Page preview
+  and the skill preview use `MarkdownNoHTML`, which in Qt shows a tag as
+  literal text (checked: it is not removed, despite the Qt docs'
+  "discarded"). `<sup>`/`<sub>` show as tags; accepted.
+- **L4.** `ConfirmationRequest.arguments` (excluded from hash and
+  equality: values can be unhashable) carries an MCP call's arguments to
+  `ToolCallConfirmDialog`; the terminal keeps the one-line `detail`.
+- **Workspace MCP group from the MCP dialog.** Groups… → Use in
+  Workspace…, one field through `update_workspace_config`. Found on the
+  way: renaming a group leaves workspaces and workflows on the old name;
+  left for step 4 with the other reference-rewriting renames.
+- **Docs banners.** One versionless status statement on `docs/index.md`;
+  the page title already carries the release.
+- **L2, building beside.** Only an index whose settings changed needs a
+  new one: with unchanged settings a Rebuild replaces chunks file by file
+  and a failure leaves a usable index. The new index is built in
+  `<index>.building` and copied over the old one with SQLite's backup API
+  in one step, not renamed: the caller and any open chat hold the file
+  open, which a rename cannot survive on Windows, and backup makes open
+  connections see the new index without reopening. "Complete" means every
+  source folder was found and listed and every read file embedded; an
+  unreadable file is still only skipped. The R4 pre-check is gone, since
+  the first failed embedding now aborts with the old index intact. The
+  new index continues the old one's chunk ids, because a chat's
+  `VectorCache` reloads on `(row count, highest id)` and a same-size
+  rebuild numbered from 1 would have kept the old vectors.

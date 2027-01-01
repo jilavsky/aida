@@ -93,11 +93,6 @@ In order of value. The review itself, with R1–R14 closed, is
       windows update themselves. Combine it with the split of
       `config/settings.py` in §2. Notes, quick tasks and skills typed in
       two windows on one workspace are still last-save-wins until then.
-- [ ] **L2 — Build a knowledge base beside the old one.** Write a rebuild to
-      a new index file and swap it in when it is complete, so a cancelled
-      or failed rebuild leaves the old index searchable. Replaces the
-      embedding check added for R4. Must handle a chat that has the old
-      file open, which matters on Windows.
 - [ ] **L3 — Stop should stop a running script.** Stop waits for the
       current tool to return, which can take as long as the script timeout.
       A cancelled run now ends its process tree (R3), so this needs the

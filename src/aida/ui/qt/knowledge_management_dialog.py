@@ -135,13 +135,13 @@ def ingest_warnings(name: str, result: IngestResult) -> list[tuple[str, str]]:
                 + ("\n…" if len(result.unreadable_folders) > 20 else ""),
             )
         )
-    if result.index_cleared:
+    if result.index_rebuilt:
         warnings.append(
             (
-                "Knowledge Base Index Cleared",
+                "Knowledge Base Index Rebuilt",
                 f"{name}: the index had been built with a different embedding profile, model "
-                "or chunk settings, so it was cleared and rebuilt from the files that could be "
-                "read. If this pass was cancelled or skipped files, run Update to finish it.",
+                "or chunk settings, so a new one was built from the files that could be read "
+                "and replaced the old one once it was complete.",
             )
         )
     return warnings
@@ -503,6 +503,7 @@ class KnowledgeManagementDialog(QDialog):
         # config entry that's still pointing at it.
         if saved and answer == QMessageBox.StandardButton.Yes:
             knowledge_db_path(name).unlink(missing_ok=True)
+            kb_index.build_file_for(knowledge_db_path(name)).unlink(missing_ok=True)
         self._refresh_kb_list()
 
     # --- build/update --------------------------------------------------------
