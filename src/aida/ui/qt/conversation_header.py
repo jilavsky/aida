@@ -27,6 +27,7 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
+from aida.ui.qt.rich_text import plain_text_html
 
 #: Shown in place of a title for a conversation nobody has said anything in
 #: yet — the recorder only derives a placeholder title on the first user
@@ -52,10 +53,12 @@ class _ElidingLabel(QLabel):
         self._full_text = ""
         self.setMinimumWidth(0)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        # The title may be model-made; it is shown as written, never as HTML.
+        self.setTextFormat(Qt.TextFormat.PlainText)
 
     def set_full_text(self, text: str) -> None:
         self._full_text = text
-        self.setToolTip(text)
+        self.setToolTip(plain_text_html(text))
         self._apply_elide()
 
     def full_text(self) -> str:

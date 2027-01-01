@@ -9,6 +9,7 @@ than it is given, so a long path cannot widen the column.
 from __future__ import annotations
 
 from aida.ui.qt._qt import QLabel, QSizePolicy, Qt, QWidget
+from aida.ui.qt.rich_text import plain_text_html
 
 
 class ElidedLabel(QLabel):
@@ -19,11 +20,13 @@ class ElidedLabel(QLabel):
         self._full_text = ""
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setMinimumWidth(40)
+        # Paths and names from config files: shown as written, never as HTML.
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.set_full_text(text)
 
     def set_full_text(self, text: str) -> None:
         self._full_text = text
-        self.setToolTip(text)
+        self.setToolTip(plain_text_html(text))
         self._elide()
 
     def full_text(self) -> str:

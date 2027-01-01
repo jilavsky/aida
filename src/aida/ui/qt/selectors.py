@@ -42,6 +42,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.elided_label import ElidedLabel
 from aida.ui.qt.path_list import native_path
+from aida.ui.qt.rich_text import plain_text_html
 
 NO_WORKSPACE_LABEL = "(no workspace)"
 
@@ -258,7 +259,7 @@ class ProfileSelector(QWidget):
         for index, name in enumerate(names):
             note = notes.get(name)
             if note:
-                self._combo.setItemData(index, note, Qt.ItemDataRole.ToolTipRole)
+                self._combo.setItemData(index, plain_text_html(note), Qt.ItemDataRole.ToolTipRole)
         if current:
             index = self._combo.findText(current)
             if index >= 0:
@@ -316,7 +317,11 @@ def _show_folder(label: ElidedLabel, path: str) -> None:
     """Put ``path`` in ``label``, marked when it cannot be reached now."""
     if folder_is_unreachable(path):
         label.set_full_text(UNREACHABLE_MARK + path)
-        label.setToolTip(f"{path}\nNot reachable now: no such folder, or its drive is not mounted.")
+        label.setToolTip(
+            plain_text_html(
+                f"{path}\nNot reachable now: no such folder, or its drive is not mounted."
+            )
+        )
     else:
         label.set_full_text(path)
 
@@ -352,7 +357,7 @@ class _RemovableFolderRow(QWidget):
         remove_button = QToolButton(self)
         remove_button.setText("✕")
         remove_button.setAutoRaise(True)
-        remove_button.setToolTip(f"Remove {path} from the source folders")
+        remove_button.setToolTip(plain_text_html(f"Remove {path} from the source folders"))
         remove_button.setAccessibleName(f"Remove source folder {path}")
         remove_button.clicked.connect(lambda: self.remove_requested.emit(self.path))
         layout.addWidget(remove_button)
@@ -714,13 +719,17 @@ class McpQuickPanel(QGroupBox):
             if name in starting_set:
                 checkbox.setEnabled(False)
                 checkbox.setToolTip(
-                    f"Starting {name}: waiting for it to answer, until it does or times out."
+                    plain_text_html(
+                        f"Starting {name}: waiting for it to answer, until it does or times out."
+                    )
                 )
             elif name in failed and name not in enabled_set:
                 checkbox.setStyleSheet(f"color: {failed_server_color(self)};")
-                checkbox.setToolTip(f"Last start failed — tick to try again.\n\n{failed[name]}")
+                checkbox.setToolTip(
+                    plain_text_html(f"Last start failed — tick to try again.\n\n{failed[name]}")
+                )
             if not checkbox.toolTip():
-                checkbox.setToolTip(name)
+                checkbox.setToolTip(plain_text_html(name))
             checkbox.toggled.connect(lambda checked, name=name: self._on_toggle(name, checked))
             checkbox.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             checkbox.customContextMenuRequested.connect(
@@ -749,8 +758,10 @@ class McpQuickPanel(QGroupBox):
             checkbox = self._checkboxes.get(name)
             if checkbox is not None:
                 checkbox.setToolTip(
-                    f"Starting {name} for {seconds} s: waiting for it to answer, "
-                    "until it does or times out."
+                    plain_text_html(
+                        f"Starting {name} for {seconds} s: waiting for it to answer, "
+                        "until it does or times out."
+                    )
                 )
         self._starting_label.setText("Starting: " + ", ".join(parts) if parts else "")
         self._starting_label.setVisible(bool(parts))

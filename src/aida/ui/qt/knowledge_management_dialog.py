@@ -445,7 +445,9 @@ class KnowledgeManagementDialog(QDialog):
         config = dialog.result_config()
         if config.name in self._configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A knowledge base named {config.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A knowledge base named {config.name!r} already exists."),
             )
             return
         self._settings.knowledge.knowledge_bases[config.name] = config
@@ -479,10 +481,12 @@ class KnowledgeManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Knowledge Base",
-            f"Remove knowledge base {name!r}?\n\n"
-            "Yes — remove it and delete its index file from disk.\n"
-            "No — remove it from configuration but keep the index file "
-            f"({knowledge_db_path(name)}) in case you re-add it later.",
+            plain_text_html(
+                f"Remove knowledge base {name!r}?\n\n"
+                "Yes — remove it and delete its index file from disk.\n"
+                "No — remove it from configuration but keep the index file "
+                f"({knowledge_db_path(name)}) in case you re-add it later."
+            ),
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No
             | QMessageBox.StandardButton.Cancel,
@@ -563,7 +567,7 @@ class KnowledgeManagementDialog(QDialog):
         if self._end_build(name):
             self._status_label.setText(ingest_summary(name, result))
             for title, message in ingest_warnings(name, result):
-                QMessageBox.warning(self, title, message)
+                QMessageBox.warning(self, title, plain_text_html(message))
         self._refresh_kb_list()  # any build changes the chunk counts shown
 
     def _on_ingest_progress(self, name: str, done: int, total: int) -> None:

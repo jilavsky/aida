@@ -53,6 +53,7 @@ from aida.ui.qt.chat_panel import MessageBubble
 from aida.ui.qt.conversation_header import PLACEHOLDER_TITLE
 from aida.ui.qt.conversations_sidebar import TITLE_ROLE
 from aida.ui.qt.main_window import TOOLBAR_BUTTON_WIDTH, MainWindow
+from aida.ui.qt.rich_text import plain_text_html
 from aida.workspace.workspaces import get_workspace
 from tests.ui._qt_test_utils import pump_until, save_settings
 
@@ -580,7 +581,7 @@ def test_skills_panel_applies_to_the_live_chat_and_saves_to_workspace(
         panel = window.skills_panel
         assert panel.isEnabled()
         assert panel.checked_skills() == ["summarize"]
-        assert panel._checkboxes["summarize"].toolTip().startswith("Five-bullet paper summary")
+        assert "Five-bullet paper summary" in panel._checkboxes["summarize"].toolTip()
 
         panel._checkboxes["review"].setChecked(True)
         assert pump_until(
@@ -1629,10 +1630,9 @@ def test_refresh_profile_selector_passes_capability_notes_as_tooltips(
     )
     try:
         index = window.profile_selector._combo.findText("mock-profile")
-        assert (
-            window.profile_selector._combo.itemData(index, Qt.ItemDataRole.ToolTipRole)
-            == "small local model — prefer lean MCP groups"
-        )
+        assert window.profile_selector._combo.itemData(
+            index, Qt.ItemDataRole.ToolTipRole
+        ) == plain_text_html("small local model — prefer lean MCP groups")
     finally:
         window.close()
 

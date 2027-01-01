@@ -4,6 +4,7 @@ the top of the chat column."""
 from __future__ import annotations
 
 from aida.ui.qt.conversation_header import PLACEHOLDER_TITLE, ConversationHeader
+from aida.ui.qt.rich_text import plain_text_html
 
 
 def test_a_fresh_header_shows_the_placeholder_not_a_blank_strip(qapp):
@@ -95,6 +96,17 @@ def test_a_long_title_elides_instead_of_widening_the_chat_column(qapp):
         assert header._title_label.text() != long_title
         assert header._title_label.text().endswith("…")
         assert header.title_text() == long_title
-        assert header._title_label.toolTip() == long_title
+        assert header._title_label.toolTip() == plain_text_html(long_title)
     finally:
         header.close()
+
+
+def test_a_title_holding_markup_is_shown_as_written(qapp):
+    """Titles can be model-made; markup in one must not render."""
+    from aida.ui.qt._qt import Qt
+
+    header = ConversationHeader()
+    title = '<span style="color:transparent">hidden</span> Fit results'
+    header.set_conversation(title, "")
+    assert header._title_label.textFormat() == Qt.TextFormat.PlainText
+    assert header._title_label.toolTip() == plain_text_html(title)

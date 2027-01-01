@@ -30,6 +30,7 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.selectors import MCP_PANEL_COLUMNS
 
 
@@ -103,7 +104,7 @@ class SkillsPanel(QGroupBox):
             checkbox = QCheckBox(skill.name, self)
             checkbox.setChecked(skill.name in active_set)
             if skill.tooltip:
-                checkbox.setToolTip(skill.tooltip)
+                checkbox.setToolTip(plain_text_html(skill.tooltip))
             checkbox.toggled.connect(self._on_toggled)
             self._grid.addWidget(checkbox, index % rows, index // rows)
             self._checkboxes[skill.name] = checkbox

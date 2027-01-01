@@ -41,6 +41,7 @@ from aida.ui.qt._qt import (
     Signal,
 )
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 
 #: Soft cap on how many quick tasks this panel's own Add dialog will create
 #: per workspace (user request: "at least 5-10 slots... we likely do not
@@ -219,7 +220,7 @@ class QuickTasksPanel(QGroupBox):
         answer = QMessageBox.question(
             self,
             "Delete Quick Task",
-            f"Delete the quick task {task.name!r}?",
+            plain_text_html(f"Delete the quick task {task.name!r}?"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

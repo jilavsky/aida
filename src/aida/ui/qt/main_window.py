@@ -975,7 +975,7 @@ class MainWindow(QMainWindow):
         """
         error = spawn_new_window()
         if error is not None:
-            QMessageBox.warning(self, "AIDA — New Window", error)
+            QMessageBox.warning(self, "AIDA — New Window", plain_text_html(error))
 
     def _on_open_config_folder(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(config_dir())))
@@ -1024,7 +1024,9 @@ class MainWindow(QMainWindow):
         try:
             result = export_bundle(destination, include_personal=dialog.include_personal())
         except OSError as exc:
-            QMessageBox.warning(self, "Export Setup", f"Could not write {destination}:\n{exc}")
+            QMessageBox.warning(
+                self, "Export Setup", plain_text_html(f"Could not write {destination}:\n{exc}")
+            )
             return
         BundleReportDialog("Setup Exported", format_export(result), self).exec()
 
@@ -1084,11 +1086,13 @@ class MainWindow(QMainWindow):
 
     def _on_conversation_export_finished(self, path: str) -> None:
         self.statusBar().clearMessage()
-        QMessageBox.information(self, "Conversation Exported", f"Exported transcript to:\n{path}")
+        QMessageBox.information(
+            self, "Conversation Exported", plain_text_html(f"Exported transcript to:\n{path}")
+        )
 
     def _on_conversation_export_failed(self, message: str) -> None:
         self.statusBar().clearMessage()
-        QMessageBox.warning(self, "Export Conversation", message)
+        QMessageBox.warning(self, "Export Conversation", plain_text_html(message))
 
     def _on_export_requested(self, conversation_id: str) -> None:
         """Sidebar context menu's "Export…" for a past conversation — builds
@@ -1117,7 +1121,7 @@ class MainWindow(QMainWindow):
                     transcript_tool_results=self.settings.app.transcript_tool_results,
                 )
             except ConversationNotFoundError as exc:
-                QMessageBox.warning(self, "Export Conversation", str(exc))
+                QMessageBox.warning(self, "Export Conversation", plain_text_html(str(exc)))
                 return
             try:
                 path = recorder.export_transcript_to(
@@ -1125,10 +1129,14 @@ class MainWindow(QMainWindow):
                 )
             except OSError as exc:
                 QMessageBox.warning(
-                    self, "Export Conversation", f"Could not write to {destination}:\n{exc}"
+                    self,
+                    "Export Conversation",
+                    plain_text_html(f"Could not write to {destination}:\n{exc}"),
                 )
                 return
-        QMessageBox.information(self, "Conversation Exported", f"Exported transcript to:\n{path}")
+        QMessageBox.information(
+            self, "Conversation Exported", plain_text_html(f"Exported transcript to:\n{path}")
+        )
 
     def _on_import_setup(self) -> None:
         """Import a bundle, then reload — an import rewrites the very config
@@ -1152,7 +1160,7 @@ class MainWindow(QMainWindow):
                 path_overrides=dialog.path_overrides(),
             )
         except (BundleError, OSError) as exc:
-            QMessageBox.warning(self, "Import Setup", str(exc))
+            QMessageBox.warning(self, "Import Setup", plain_text_html(str(exc)))
             return
         # Mutate the existing Settings in place rather than rebinding it:
         # other objects (the bridge, the panels) hold a reference to the same
@@ -1758,7 +1766,7 @@ class MainWindow(QMainWindow):
         if not self.settings.providers.profiles:
             self._show_onboarding()
             return
-        QMessageBox.critical(self, "Could Not Start Session", message)
+        QMessageBox.critical(self, "Could Not Start Session", plain_text_html(message))
 
     def _show_onboarding(self) -> None:
         dialog = OnboardingDialog(self.settings, self.bridge, skills_dir(), self)
@@ -1882,7 +1890,7 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.warning(
                 self,
                 "Broad Command Pattern",
-                f"{warning}\n\nAllow it anyway?",
+                plain_text_html(f"{warning}\n\nAllow it anyway?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1916,7 +1924,9 @@ class MainWindow(QMainWindow):
                 "unexpected error augmenting message with attachments %r: %s", attachments, exc
             )
             QMessageBox.warning(
-                self, "Attachment Not Sent", f"Could not prepare the message to send:\n\n{exc}"
+                self,
+                "Attachment Not Sent",
+                plain_text_html(f"Could not prepare the message to send:\n\n{exc}"),
             )
             return
         if failures:
@@ -2185,8 +2195,10 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "Switch Workspace",
-            f"Switch to workspace {name or '(no workspace)'}? This starts a new conversation."
-            + self._unsaved_workspace_note(),
+            plain_text_html(
+                f"Switch to workspace {name or '(no workspace)'}? This starts a new conversation."
+                + self._unsaved_workspace_note()
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2212,8 +2224,10 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "New Chat",
-            "Start a new conversation? Current chat history stays saved and reachable from the "
-            "sidebar." + self._unsaved_workspace_note(),
+            plain_text_html(
+                "Start a new conversation? Current chat history stays saved and reachable from the "
+                "sidebar." + self._unsaved_workspace_note()
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2252,7 +2266,7 @@ class MainWindow(QMainWindow):
         session advertising a profile it had not adopted, and this reset put
         the dropdown back to a name that was itself wrong. See
         ``ChatSession.switch_profile``'s docstring."""
-        QMessageBox.warning(self, "Profile Switch Failed", message)
+        QMessageBox.warning(self, "Profile Switch Failed", plain_text_html(message))
         self._refresh_profile_selector()
 
     def _restart_session(
@@ -2356,7 +2370,9 @@ class MainWindow(QMainWindow):
         self._schedule_pending_button.setText(f"⏳ {count} job{'s' if count != 1 else ''} waiting")
         reasons = "\n".join(f"{name}: {reason}" for name, reason in sorted(deferred.items()))
         self._schedule_pending_button.setToolTip(
-            f"{reasons}\n\nClick to open Schedules — use Run Now to let one through immediately."
+            plain_text_html(
+                f"{reasons}\n\nClick to open Schedules — use Run Now to let one through immediately."
+            )
         )
         self._schedule_pending_button.show()
 
@@ -2366,7 +2382,9 @@ class MainWindow(QMainWindow):
             return
         self._scheduler_health_button.setText("⚠ Scheduler problem")
         self._scheduler_health_button.setToolTip(
-            f"{error}\n\nScheduled jobs are not running while this lasts. Click to open Schedules."
+            plain_text_html(
+                f"{error}\n\nScheduled jobs are not running while this lasts. Click to open Schedules."
+            )
         )
         self._scheduler_health_button.show()
 
@@ -2883,6 +2901,7 @@ class MainWindow(QMainWindow):
             box = QMessageBox(self)
             box.setWindowTitle("Unsaved Workspace Changes")
             box.setIcon(QMessageBox.Icon.Question)
+            box.setTextFormat(Qt.TextFormat.PlainText)  # holds a workspace name
             box.setText(
                 f"Workspace {draft.name} was changed in the editor, and the Folders and "
                 f"Security panels have unsaved changes to the same settings "
@@ -3058,7 +3077,7 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.warning(
                 self,
                 "Relaxed Mode",
-                warning,
+                plain_text_html(warning),
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             )
             if answer != QMessageBox.StandardButton.Ok:
@@ -3209,6 +3228,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle("Workspace Changed Elsewhere")
         box.setIcon(QMessageBox.Icon.Question)
+        box.setTextFormat(Qt.TextFormat.PlainText)  # holds a workspace name
         box.setText(
             f"Workspace {name} was saved from another window or the workspace editor "
             f"after this window loaded it, with different settings for "
@@ -3579,9 +3599,11 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.question(
                 self,
                 "Rebuild Knowledge Base",
-                f"Re-index every file in {name} from scratch? With a remote embedding "
-                "profile this sends every file again and can take a while. Update only "
-                "indexes new and changed files.",
+                plain_text_html(
+                    f"Re-index every file in {name} from scratch? With a remote embedding "
+                    "profile this sends every file again and can take a while. Update only "
+                    "indexes new and changed files."
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -3611,7 +3633,7 @@ class MainWindow(QMainWindow):
             self.knowledge_panel.set_busy(False, summary)
             self.statusBar().showMessage(summary, 8000)
             for title, message in ingest_warnings(name, result):
-                QMessageBox.warning(self, title, message)
+                QMessageBox.warning(self, title, plain_text_html(message))
         self._refresh_knowledge_panel()
 
     def _on_kb_ingest_failed(self, name: str, error: str) -> None:
@@ -3621,7 +3643,9 @@ class MainWindow(QMainWindow):
         self._release_kb_build_bridge()
         self.knowledge_panel.set_busy(False, f"{name}: failed — {error}")
         self._refresh_section_summaries()
-        QMessageBox.warning(self, "Knowledge Base Build Failed", f"{name}: {error}")
+        QMessageBox.warning(
+            self, "Knowledge Base Build Failed", plain_text_html(f"{name}: {error}")
+        )
 
     def _on_kb_ingest_progress(self, name: str, done: int, total: int) -> None:
         if name == self._kb_panel_ingest:
@@ -3718,7 +3742,9 @@ class MainWindow(QMainWindow):
         config = dialog.result_config()
         if config.name in list_workflow_names():
             QMessageBox.warning(
-                self, "Already Exists", f"A workflow named {config.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A workflow named {config.name!r} already exists."),
             )
             return
         save_workflow(config)
@@ -3946,7 +3972,7 @@ class MainWindow(QMainWindow):
             self.settings.app.scheduler_quiet_period_seconds
         )
         if relaxed_warning:
-            QMessageBox.warning(self, "Relaxed Mode", relaxed_warning)
+            QMessageBox.warning(self, "Relaxed Mode", plain_text_html(relaxed_warning))
 
     def _save_settings_dialog_fields(
         self, opened_with: AppConfig, edited: AppConfig, changed: list[str]
@@ -3976,7 +4002,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Settings Not Saved",
-                f"The settings apply to this window but could not be saved:\n\n{exc}",
+                plain_text_html(
+                    f"The settings apply to this window but could not be saved:\n\n{exc}"
+                ),
             )
             return edited
 

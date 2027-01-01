@@ -61,6 +61,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 PROVIDER_KINDS = ["openai_compat", "anthropic"]
@@ -146,9 +147,9 @@ class _OptionalNumberRow(QWidget):
         fill this row's entire paintable area (zero margins, stretch=1), so
         a tooltip set only on ``self`` would never actually show; apply it
         to both children too so hovering anywhere in the row works."""
-        super().setToolTip(text)
-        self._checkbox.setToolTip(text)
-        self._spin.setToolTip(text)
+        super().setToolTip(plain_text_html(text))
+        self._checkbox.setToolTip(plain_text_html(text))
+        self._spin.setToolTip(plain_text_html(text))
 
 
 # --- Add/Edit provider profile sub-dialog ------------------------------------
@@ -612,7 +613,9 @@ class ProfilesDialog(QDialog):
         try:
             set_secret(secret_ref, value)
         except KeyringError as exc:
-            QMessageBox.warning(self, "Secret Not Stored", describe_keyring_error(exc))
+            QMessageBox.warning(
+                self, "Secret Not Stored", plain_text_html(describe_keyring_error(exc))
+            )
 
     def _on_add_provider(self) -> None:
         dialog = ProviderProfileFormDialog(parent=self)
@@ -621,7 +624,9 @@ class ProfilesDialog(QDialog):
         profile = dialog.result_profile()
         if profile.name in self._provider_configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A profile named {profile.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A profile named {profile.name!r} already exists."),
             )
             return
         if dialog.secret_value():
@@ -652,7 +657,9 @@ class ProfilesDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Profile",
-            f"Remove provider profile {name!r}? Workspaces/knowledge bases referencing it will need a new one.",
+            plain_text_html(
+                f"Remove provider profile {name!r}? Workspaces/knowledge bases referencing it will need a new one."
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -670,9 +677,11 @@ class ProfilesDialog(QDialog):
 
     def _on_profile_validated(self, name: str, result) -> None:
         if result.ok:
-            QMessageBox.information(self, "Profile OK", f"{name}: {result.detail}")
+            QMessageBox.information(self, "Profile OK", plain_text_html(f"{name}: {result.detail}"))
         else:
-            QMessageBox.warning(self, "Profile Not Reachable", f"{name}: {result.detail}")
+            QMessageBox.warning(
+                self, "Profile Not Reachable", plain_text_html(f"{name}: {result.detail}")
+            )
 
     # --- embedding profiles ---------------------------------------------------
 
@@ -713,7 +722,9 @@ class ProfilesDialog(QDialog):
         profile = dialog.result_profile()
         if profile.name in self._embedding_configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A profile named {profile.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A profile named {profile.name!r} already exists."),
             )
             return
         if dialog.secret_value():
@@ -744,7 +755,9 @@ class ProfilesDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Profile",
-            f"Remove embedding profile {name!r}? Knowledge bases referencing it will stop being able to (re)build.",
+            plain_text_html(
+                f"Remove embedding profile {name!r}? Knowledge bases referencing it will stop being able to (re)build."
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -762,9 +775,11 @@ class ProfilesDialog(QDialog):
 
     def _on_embedding_profile_validated(self, name: str, result) -> None:
         if result.ok:
-            QMessageBox.information(self, "Profile OK", f"{name}: {result.detail}")
+            QMessageBox.information(self, "Profile OK", plain_text_html(f"{name}: {result.detail}"))
         else:
-            QMessageBox.warning(self, "Profile Not Reachable", f"{name}: {result.detail}")
+            QMessageBox.warning(
+                self, "Profile Not Reachable", plain_text_html(f"{name}: {result.detail}")
+            )
 
 
 __all__ = ["EmbeddingProfileFormDialog", "ProfilesDialog", "ProviderProfileFormDialog"]

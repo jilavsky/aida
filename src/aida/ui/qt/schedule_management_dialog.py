@@ -52,6 +52,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 #: Deliberately a QComboBox choice, not a pair of QRadioButtons — every
@@ -253,7 +254,7 @@ class ScheduleFormDialog(QDialog):
         try:
             parse_schedule_timing(at=at, every=every)
         except ScheduleConfigError as exc:
-            QMessageBox.warning(self, "Invalid Timing", str(exc))
+            QMessageBox.warning(self, "Invalid Timing", plain_text_html(str(exc)))
             return
         self.accept()
 
@@ -450,7 +451,9 @@ class ScheduleManagementDialog(QDialog):
         entry = dialog.result_entry()
         if entry.name in self._configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A schedule named {entry.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A schedule named {entry.name!r} already exists."),
             )
             return
         self._configs()[entry.name] = entry
@@ -492,7 +495,7 @@ class ScheduleManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Schedule",
-            f"Remove schedule {name!r}? Its run history is left in place.",
+            plain_text_html(f"Remove schedule {name!r}? Its run history is left in place."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

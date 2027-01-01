@@ -31,6 +31,7 @@ from aida.ui.qt._qt import (
     QWidget,
     Signal,
 )
+from aida.ui.qt.rich_text import plain_text_html
 
 #: Rows of the list visible without scrolling, unless a form asks otherwise.
 DEFAULT_VISIBLE_ROWS = 4
@@ -202,7 +203,7 @@ class PathListEdit(QWidget):
         try:
             item = QListWidgetItem(path, self._list)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
-            item.setToolTip(path)
+            item.setToolTip(plain_text_html(path))
         finally:
             self._list.blockSignals(False)
         return item

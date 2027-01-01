@@ -1292,3 +1292,15 @@ def test_cleanup_dialog_says_pinned_and_archived_are_kept(qapp):
     dialog = CleanupDialog()
     texts = [label.text() for label in dialog.findChildren(QLabel)]
     assert any("Pinned and archived" in text for text in texts)
+
+
+def test_a_title_holding_markup_shows_as_written_in_the_tooltip(qapp):
+    """Titles can be model-made; the tooltip shows them as text."""
+    from aida.ui.qt.rich_text import plain_text_html
+
+    title = "<b>bold</b> claim"
+    sidebar = ConversationsSidebar()
+    sidebar.set_conversations([_summary("id1", title=title)])
+    tooltip = _items(sidebar)[0].toolTip()
+    assert "&lt;b&gt;bold&lt;/b&gt;" in tooltip
+    assert tooltip.startswith(plain_text_html("x")[:20])

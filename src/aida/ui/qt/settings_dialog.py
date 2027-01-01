@@ -54,6 +54,7 @@ from aida.ui.qt.forms import (
 )
 from aida.ui.qt.page_test_dialog import PageTestDialog
 from aida.ui.qt.path_list import PathListEdit
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -150,8 +151,10 @@ class SettingsDialog(QDialog):
         )
         if active_user:
             self._user_context_edit.setToolTip(
-                f"Saved for {active_user!r} only. Users with nothing of their own fall back "
-                f"to the text saved with no user selected."
+                plain_text_html(
+                    f"Saved for {active_user!r} only. Users with nothing of their own fall back "
+                    f"to the text saved with no user selected."
+                )
             )
         self._user_context_edit.setMaximumHeight(60)
         form.addRow(context_label, self._user_context_edit)
@@ -426,14 +429,16 @@ class SettingsDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Test on a Page",
-                f"No model would convert a page with these settings: {route}.",
+                plain_text_html(f"No model would convert a page with these settings: {route}."),
             )
             return False
         if page_index is None:
             try:
                 total, suggested = _pdf_pages(pdf)
             except Exception as exc:  # noqa: BLE001 - shown to the user
-                QMessageBox.warning(self, "Test on a Page", f"Could not read {pdf.name}: {exc}")
+                QMessageBox.warning(
+                    self, "Test on a Page", plain_text_html(f"Could not read {pdf.name}: {exc}")
+                )
                 return False
             hint = (
                 f" Page {suggested + 1} is the first one a chat would convert."
@@ -471,7 +476,9 @@ class SettingsDialog(QDialog):
             result = future.result()
         except Exception as exc:  # noqa: BLE001 - shown to the user
             self._page_test_status.setText("")
-            QMessageBox.warning(self, "Test on a Page", f"The conversion failed: {exc}")
+            QMessageBox.warning(
+                self, "Test on a Page", plain_text_html(f"The conversion failed: {exc}")
+            )
             return
         self._page_test_status.setText(
             f"Page {result.page_index + 1}: {result.seconds:.1f} s"

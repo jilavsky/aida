@@ -28,6 +28,7 @@ from aida.ui.qt._qt import QApplication, QMessageBox
 from aida.ui.qt.bridge import AsyncLoopThread
 from aida.ui.qt.icon import app_icon
 from aida.ui.qt.main_window import MainWindow
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import apply_font_size
 
 
@@ -83,8 +84,10 @@ def main(argv: list[str] | None = None) -> int:
         QMessageBox.critical(
             None,
             "AIDA — configuration error",
-            f"AIDA could not read one of its configuration files:\n\n{exc}\n\n"
-            "Fix the file (or move it aside to get defaults) and start AIDA again.",
+            plain_text_html(
+                f"AIDA could not read one of its configuration files:\n\n{exc}\n\n"
+                "Fix the file (or move it aside to get defaults) and start AIDA again."
+            ),
         )
         return 1
     configure_logging(settings.app.log_level)

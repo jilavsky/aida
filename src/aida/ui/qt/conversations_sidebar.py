@@ -47,6 +47,7 @@ from aida.ui.qt._qt import (
     Signal,
 )
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 
 ALL_USERS_LABEL = "All users"
 
@@ -739,7 +740,9 @@ class ConversationsSidebar(QWidget):
         only. The column is user-resizable and each line elides, so the
         tooltip also carries the untruncated row."""
         item.setData(CURRENT_ROLE, is_current)
-        item.setToolTip(item.text() + ("\n(open in this window)" if is_current else ""))
+        item.setToolTip(
+            plain_text_html(item.text() + ("\n(open in this window)" if is_current else ""))
+        )
 
     def knows_conversation(self, conversation_id: str) -> bool:
         """Whether the last refresh included this conversation, whatever
@@ -869,7 +872,7 @@ class ConversationsSidebar(QWidget):
         answer = QMessageBox.question(
             self,
             title,
-            message,
+            plain_text_html(message),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

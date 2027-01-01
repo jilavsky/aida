@@ -27,6 +27,7 @@ from aida.ui.qt._qt import (
     Signal,
 )
 from aida.ui.qt.forms import python_browse_start
+from aida.ui.qt.rich_text import plain_text_html
 
 #: The button that opens the environments menu, and that menu's last entry.
 CHOOSE_BUTTON_TEXT = "Choose ▼"
@@ -153,7 +154,7 @@ class PythonInterpreterField(QWidget):
         self.test_button.setEnabled(self.isEnabled())
         self._show_result(probe.summary(), failed=not probe.ok)
         if probe.ok and probe.error and not probe.pyirena:
-            self.result_label.setToolTip(probe.error)
+            self.result_label.setToolTip(plain_text_html(probe.error))
 
     def _show_result(self, text: str, *, failed: bool = False) -> None:
         self.result_label.setText(text)

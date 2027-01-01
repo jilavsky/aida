@@ -23,6 +23,9 @@ decision revised), unrelated to what shipped when. Entries below link to
 - **Pin and archive conversations.** Right-click one or more conversations in the sidebar → **Pin to Top** lists them under **Pinned**, above the date groups, for work you return to over weeks. **Archive** hides them from the list without deleting anything; **Show archived (N)** under the list shows them dimmed in their usual date group, and a search always includes them. Pinned and archived conversations are never deleted by **Clean Up…**, and `aida conversations list` marks them. Neither changes a conversation's timestamp. The conversation database gains two empty columns (schema version 9); existing conversations are unchanged, and an older AIDA opens the upgraded database as before. See [Pin and archive conversations](https://jilavsky-docs.readthedocs.io/projects/aida/en/latest/guides/organizing-conversations.html#pin-and-archive-conversations).
 - **The sidebar marks the conversation open in the window** with a bar at the left edge of its row. A new conversation now appears in the list after its first reply, also when automatic titling is off.
 
+### Security
+
+- **Text from outside AIDA is shown as written, never as HTML,** in every message box that includes an error, a server or provider reply, a file name or a configured name, in tooltips (conversation titles, paths, skill descriptions, MCP start failures, portability import problems, provider notes), and in the chat header, attachment and artifact names, and the Test on a Page dialog. Qt renders such text as HTML when it contains a tag, so a crafted caption, file name or error message could hide or restyle what a dialog says. 1.1.4 fixed this for confirmations; a new test keeps every message box that interpolates text on the safe path.
 
 ## [1.1.4] - 2026-12-23
 

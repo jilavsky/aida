@@ -19,3 +19,9 @@ def test_line_breaks_and_spaces_are_kept(qapp) -> None:
     document = QTextDocument()
     document.setHtml(plain_text_html(text))
     assert document.toPlainText() == text
+
+
+def test_empty_text_stays_empty(qapp) -> None:
+    """An empty result, not an empty paragraph: a cleared tooltip must not
+    pop up as an empty box."""
+    assert plain_text_html("") == ""

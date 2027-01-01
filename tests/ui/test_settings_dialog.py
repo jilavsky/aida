@@ -573,3 +573,38 @@ def test_settings_asks_before_saving_a_broad_typed_pattern(qapp, monkeypatch) ->
     dialog._on_accept()
     assert len(asked) == 1 and "'sed *'" in asked[0]
     assert dialog.result() != QDialog.DialogCode.Accepted
+
+
+def test_page_test_dialog_shows_document_text_as_written(qapp, tmp_path):
+    """Captions, labels and file names come from the document or the
+    converting model; markup in them must show as text."""
+    from aida.documents.figures import FigureEntry
+    from aida.documents.ocr.standalone import PageFigure, PageTestResult
+    from aida.documents.ocr.vlm import ConversionResult
+    from aida.ui.qt._qt import QLabel, Qt
+    from aida.ui.qt.page_test_dialog import PageTestDialog
+
+    entry = FigureEntry(
+        label="<i>Figure 3</i>",
+        caption='Figure 3. <span style="font-size:1px">hidden</span> I(q).',
+        file="<b>fig</b>.png",
+        page=1,
+        confidence="high",
+    )
+    result = PageTestResult(
+        pdf=tmp_path / "x.pdf",
+        page_index=0,
+        conversion=ConversionResult(pages={0: "text"}, route_label="the chat model"),
+        page_image=b"",
+        seconds=1.0,
+        figures=[PageFigure(entry, b"", "")],
+    )
+    dialog = PageTestDialog(result)
+    labels = dialog.findChildren(QLabel)
+    caption = [label for label in labels if label.text() == entry.caption]
+    assert caption and caption[0].textFormat() == Qt.TextFormat.PlainText
+    header = [label for label in labels if "caption confidence" in label.text()]
+    assert header
+    assert "&lt;i&gt;Figure 3&lt;/i&gt;" in header[0].text()
+    assert "&lt;b&gt;fig&lt;/b&gt;.png" in header[0].text()
+    dialog.close()

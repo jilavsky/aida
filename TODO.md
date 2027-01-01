@@ -66,13 +66,11 @@ from a development machine.
       none (`axis-camera`, `documents`, `moving-and-sharing`,
       `organizing-conversations`, `skills`); a reader takes a missing
       version as "maybe unmaintained".
-- [ ] **Show untrusted text as plain text in the remaining labels**:
-      figure captions in the page-test dialog, model-made conversation
-      titles, `SKILL.md` descriptions in tooltips, artifact and attachment
-      file names, and provider-test and exception messages. Also decide
-      whether the transcript's markdown should drop raw HTML
-      (`MarkdownNoHTML`), which would also drop `<sup>`/`<sub>`.
-      Continues R2 of the 1.1.4 review.
+- [ ] **Decide whether the transcript's Markdown should drop raw HTML**
+      (`MarkdownNoHTML` in `chat_panel.py`). It would stop a reply from
+      hiding or restyling text, and would also drop `<sup>`/`<sub>`.
+      The labels, tooltips and message boxes are done (R2 of the 1.1.4
+      review).
 - [ ] **Portability Tier 3, full backup and restore**: `aida.db`,
       `artifacts/` and `knowledge/` on top of the Tier 1 bundle, rewriting
       the absolute paths stored inside the database through the same

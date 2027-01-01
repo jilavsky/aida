@@ -25,8 +25,12 @@ def plain_text_html(text: str) -> str:
         text: The text to show; may hold anything.
 
     Returns:
-        A ``<p>`` element for a widget in ``AutoText`` or ``RichText`` mode.
+        A ``<p>`` element for a widget in ``AutoText`` or ``RichText`` mode,
+        or ``""`` for empty ``text``, so a cleared tooltip stays cleared
+        rather than showing an empty box.
     """
+    if not text:
+        return ""
     return f'<p style="white-space: pre-wrap;">{html.escape(text, quote=False)}</p>'
 
 

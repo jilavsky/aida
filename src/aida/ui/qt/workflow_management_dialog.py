@@ -58,6 +58,7 @@ from aida.ui.qt._qt import (
 )
 from aida.ui.qt.config_conflict import save_or_warn_conflict
 from aida.ui.qt.forms import form_layout
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 
 NO_PROFILE_LABEL = "(workspace default)"
@@ -465,7 +466,9 @@ class WorkflowManagementDialog(QDialog):
         config = dialog.result_config()
         if config.name in self._names():
             QMessageBox.warning(
-                self, "Already Exists", f"A workflow named {config.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A workflow named {config.name!r} already exists."),
             )
             return
         save_workflow(config)
@@ -500,7 +503,9 @@ class WorkflowManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Workflow",
-            f"Remove workflow {name!r}? Any schedule still referencing it will fail at its next run.",
+            plain_text_html(
+                f"Remove workflow {name!r}? Any schedule still referencing it will fail at its next run."
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

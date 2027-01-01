@@ -397,7 +397,7 @@ class ServerFormDialog(QDialog):
         else:
             self._env_edit.setPlainText(self._raw_env_text)
         QMessageBox.information(
-            self, "Stored", f"{key} now references keyring secret {secret_name!r}."
+            self, "Stored", plain_text_html(f"{key} now references keyring secret {secret_name!r}.")
         )
 
     def _on_header_hide_toggled(self, checked: bool) -> None:
@@ -463,7 +463,7 @@ class ServerFormDialog(QDialog):
         else:
             self._headers_edit.setPlainText(self._raw_headers_text)
         QMessageBox.information(
-            self, "Stored", f"{key} now references keyring secret {secret_name!r}."
+            self, "Stored", plain_text_html(f"{key} now references keyring secret {secret_name!r}.")
         )
 
     def _on_add_group(self) -> None:
@@ -746,7 +746,7 @@ class GroupsDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Group Already Exists",
-                f"{name!r} already exists — add the selected server(s) to it?",
+                plain_text_html(f"{name!r} already exists — add the selected server(s) to it?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -778,7 +778,7 @@ class GroupsDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Delete Group",
-            f"Remove group {name!r} from every server that references it?",
+            plain_text_html(f"Remove group {name!r} from every server that references it?"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -843,8 +843,10 @@ class SkillsBrowserDialog(QDialog):
         folder_row.addWidget(folder_label, stretch=1)
         self._open_folder_button = QPushButton("Open Folder", self)
         self._open_folder_button.setToolTip(
-            f"Reveal {skills_dir} in the system file manager — skills are plain "
-            "Markdown files you can add, edit, or remove there directly."
+            plain_text_html(
+                f"Reveal {skills_dir} in the system file manager — skills are plain "
+                "Markdown files you can add, edit, or remove there directly."
+            )
         )
         self._open_folder_button.clicked.connect(self._on_open_folder)
         folder_row.addWidget(self._open_folder_button)
@@ -918,7 +920,9 @@ class SkillsBrowserDialog(QDialog):
         name = name.strip()
         path = self._skills_dir / f"{name}.md"
         if path.exists():
-            QMessageBox.warning(self, "Already Exists", f"A skill named {name!r} already exists.")
+            QMessageBox.warning(
+                self, "Already Exists", plain_text_html(f"A skill named {name!r} already exists.")
+            )
             return
         self._skills_dir.mkdir(parents=True, exist_ok=True)
         path.write_text(_SKILL_TEMPLATE.format(name=name), encoding="utf-8")
@@ -931,7 +935,7 @@ class SkillsBrowserDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Skills Installed",
-                "Installed: " + ", ".join(sorted(installed, key=str.casefold)),
+                plain_text_html("Installed: " + ", ".join(sorted(installed, key=str.casefold))),
             )
         else:
             QMessageBox.information(
@@ -1373,7 +1377,9 @@ class McpManagementDialog(QDialog):
         config = dialog.result_config()
         if config.name in self._configs():
             QMessageBox.warning(
-                self, "Already Exists", f"A server named {config.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A server named {config.name!r} already exists."),
             )
             return
         self._settings.mcp.servers[config.name] = config
@@ -1431,8 +1437,10 @@ class McpManagementDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Already Configured",
-                f"An MCP server named {name!r} already exists. Replace its configuration "
-                "with the freshly detected one?",
+                plain_text_html(
+                    f"An MCP server named {name!r} already exists. Replace its configuration "
+                    "with the freshly detected one?"
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1455,8 +1463,10 @@ class McpManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Add pyIrena MCP Server",
-            "AIDA will add this MCP server and launch it as a subprocess when a "
-            "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?",
+            plain_text_html(
+                "AIDA will add this MCP server and launch it as a subprocess when a "
+                "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?"
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
@@ -1480,10 +1490,12 @@ class McpManagementDialog(QDialog):
         QMessageBox.information(
             self,
             "pyIrena Added",
-            f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} group."
-            f"{note}\n\nNext: set a workspace's MCP group to "
-            f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
-            "offered to the model, then use “Test Connection” here to check it starts.",
+            plain_text_html(
+                f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} group."
+                f"{note}\n\nNext: set a workspace's MCP group to "
+                f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
+                "offered to the model, then use “Test Connection” here to check it starts."
+            ),
         )
 
     def add_bernardyn(self) -> None:
@@ -1536,8 +1548,10 @@ class McpManagementDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Already Configured",
-                f"An MCP server named {name!r} already exists. Replace its configuration "
-                "with the freshly detected one?",
+                plain_text_html(
+                    f"An MCP server named {name!r} already exists. Replace its configuration "
+                    "with the freshly detected one?"
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1566,8 +1580,10 @@ class McpManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Add Bernardyn MCP Server",
-            "AIDA will add this MCP server and launch it as a subprocess when a "
-            "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?",
+            plain_text_html(
+                "AIDA will add this MCP server and launch it as a subprocess when a "
+                "workspace enables it:\n\n" + "\n".join(summary) + "\n\nAdd it?"
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
@@ -1585,11 +1601,13 @@ class McpManagementDialog(QDialog):
         QMessageBox.information(
             self,
             "Bernardyn Added",
-            f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} "
-            "group(s) — five plotting tools, so it is cheap to leave enabled alongside "
-            "pyIrena's.\n\nNext: set a workspace's MCP group to "
-            f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
-            "offered to the model, then use “Test Connection” here to check it starts.",
+            plain_text_html(
+                f"Configured {config.name!r} in the {', '.join(config.groups) or 'default'} "
+                "group(s) — five plotting tools, so it is cheap to leave enabled alongside "
+                "pyIrena's.\n\nNext: set a workspace's MCP group to "
+                f"{config.groups[0] if config.groups else 'none'!r} so the tools are actually "
+                "offered to the model, then use “Test Connection” here to check it starts."
+            ),
         )
 
     def _active_workspace(self):
@@ -1640,7 +1658,7 @@ class McpManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Server",
-            f"Remove MCP server {name!r}? This stops it if running.",
+            plain_text_html(f"Remove MCP server {name!r}? This stops it if running."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1747,7 +1765,9 @@ class McpManagementDialog(QDialog):
         try:
             raw = json.loads(Path(path_str).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Import Failed", f"Could not read {path_str}: {exc}")
+            QMessageBox.warning(
+                self, "Import Failed", plain_text_html(f"Could not read {path_str}: {exc}")
+            )
             return
 
         result = merge_mcp_config(self._settings.mcp, raw)
@@ -1757,8 +1777,10 @@ class McpManagementDialog(QDialog):
             answer = QMessageBox.question(
                 self,
                 "Conflicting Servers",
-                f"{len(conflicts)} server(s) already exist and were skipped: {', '.join(conflicts)}.\n\n"
-                "Overwrite them with the imported versions instead?",
+                plain_text_html(
+                    f"{len(conflicts)} server(s) already exist and were skipped: {', '.join(conflicts)}.\n\n"
+                    "Overwrite them with the imported versions instead?"
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1773,8 +1795,10 @@ class McpManagementDialog(QDialog):
             QMessageBox.information(
                 self,
                 "Import Complete",
-                f"Added: {', '.join(result.added) or '(none)'}\n"
-                f"Overwritten: {', '.join(result.overwritten) or '(none)'}",
+                plain_text_html(
+                    f"Added: {', '.join(result.added) or '(none)'}\n"
+                    f"Overwritten: {', '.join(result.overwritten) or '(none)'}"
+                ),
             )
 
     def _on_groups(self) -> None:

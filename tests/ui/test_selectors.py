@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 
 from aida.ui.qt._qt import Qt
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.selectors import (
     MCP_PANEL_COLUMNS,
     NO_WORKSPACE_LABEL,
@@ -155,9 +156,8 @@ def test_profile_selector_sets_capability_notes_as_tooltip(qapp):
         capability_notes={"local-ollama": "small local model — prefer lean MCP groups"},
     )
     assert selector._combo.itemData(0, Qt.ItemDataRole.ToolTipRole) is None
-    assert (
-        selector._combo.itemData(1, Qt.ItemDataRole.ToolTipRole)
-        == "small local model — prefer lean MCP groups"
+    assert selector._combo.itemData(1, Qt.ItemDataRole.ToolTipRole) == plain_text_html(
+        "small local model — prefer lean MCP groups"
     )
 
 
@@ -572,7 +572,7 @@ def test_a_long_server_name_is_shortened_to_fit(qapp):
     box.resize(120, box.height())
     qapp.processEvents()
     assert "…" in box.text()
-    assert box.toolTip() == name
+    assert box.toolTip() == plain_text_html(name)
     assert box.minimumSizeHint().width() < 120
 
 

@@ -77,6 +77,7 @@ from aida.ui.qt.forms import (
 )
 from aida.ui.qt.path_list import PathListEdit
 from aida.ui.qt.python_field import PythonInterpreterField
+from aida.ui.qt.rich_text import plain_text_html
 from aida.ui.qt.window_state import remember_dialog_size
 from aida.workspace.safety import relaxed_mode_warning_if_newly_enabled
 from aida.workspace.workspaces import (
@@ -348,7 +349,7 @@ class WorkspaceFormDialog(QDialog):
             answer = QMessageBox.warning(
                 self,
                 "Relaxed Mode",
-                warning,
+                plain_text_html(warning),
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             )
             if answer != QMessageBox.StandardButton.Ok:
@@ -537,7 +538,9 @@ class WorkspaceManagementDialog(QDialog):
         )
         if config.name in self._configs() or config.name in saved_now.workspaces:
             QMessageBox.warning(
-                self, "Already Exists", f"A workspace named {config.name!r} already exists."
+                self,
+                "Already Exists",
+                plain_text_html(f"A workspace named {config.name!r} already exists."),
             )
             return
         self._write(lambda: update_workspace_config(config.name, if_missing=config))
@@ -570,7 +573,9 @@ class WorkspaceManagementDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Remove Workspace",
-            f"Remove workspace {name!r}? Its source/target folders and files are left untouched.",
+            plain_text_html(
+                f"Remove workspace {name!r}? Its source/target folders and files are left untouched."
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -585,7 +590,7 @@ class WorkspaceManagementDialog(QDialog):
         try:
             self._settings.workspaces = save()
         except (ConfigFileError, ConfigLockTimeoutError, OSError) as exc:
-            QMessageBox.warning(self, "Could Not Save Workspaces", str(exc))
+            QMessageBox.warning(self, "Could Not Save Workspaces", plain_text_html(str(exc)))
         self._refresh_workspace_list()
 
 
