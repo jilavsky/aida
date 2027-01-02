@@ -1,6 +1,6 @@
 # AIDA — what is left to do
 
-**Updated 2026-12-25.** The one working list: every open item lives here.
+**Updated 2027-01-02.** The one working list: every open item lives here.
 What shipped is in `CHANGELOG.md` and, with the reasoning,
 `planning/completed/COMPLETED.md`. Why each item is shaped the way it is,
 and everything deferred by decision, is in `PLAN.md` (§1 planned, §2
@@ -65,6 +65,20 @@ from a development machine.
       the absolute paths stored inside the database through the same
       token map. When moving between beamline workstations becomes
       routine. (`PLAN.md` §1.6)
+- [ ] **`fetch_url` reads PDFs and Office documents**: save the body to
+      the conversation's attachments folder and return it through the
+      `read_file` pipeline, never binary decoded as text. An agent could
+      not read a web PDF at all: it got `%PDF-1.6 …` back. Decide the save
+      location first. (`planning/pdf_reading.md` item 1)
+- [ ] **Point the model at `read_file` for documents**: say so in the
+      `read_file` description, and name `pymupdf` in
+      `_available_packages_note` when it is importable. The same agent
+      guessed `import pypdf` in a script. (`planning/pdf_reading.md`
+      item 2)
+- [ ] **Decide the PyMuPDF version**: `pymupdf>=1.24` now installs 2.3,
+      which requires `onnxruntime` (85 MB), `numpy`, `networkx` and
+      `pymupdf4llm`. Either require `>=2.3` on purpose and document the
+      weight, or cap at `<2`. (`planning/pdf_reading.md` item 3)
 
 ## 3. GUI usability pass
 
@@ -93,3 +107,6 @@ Not accepted work yet; each graduates into this list when decided.
   open items).
 - **Credentials for automated browser logins** —
   `planning/credentials_and_browser_automation.md` (analysis, no decision).
+- **Markdown extraction for PDFs with a text layer** (`pymupdf4llm`:
+  tables and exponents kept, about 50× slower) — spike described in
+  `planning/pdf_reading.md` item 4; depends on the PyMuPDF decision in §2.
